@@ -606,3 +606,23 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 /* Gantt vista Día: fecha de los domingos en rojo (el sombreado lo pinta gantt.js) */
 .gantt .lower-text.gantt-domingo-txt,
 .dark .gantt .lower-text.gantt-domingo-txt { fill: var(--bad) !important; font-weight: 700; }
+
+/* Manpower: lista acumulada de actividades antes de Registrar */
+.mp-item-en-lista { opacity: .5; cursor: not-allowed; }
+.mp-item-check { font-size: 10px; color: var(--ok); white-space: nowrap; }
+.mp-barra { display: flex; height: 6px; margin-top: 5px; border-radius: 3px; overflow: hidden; background: var(--bg-chip); }
+.mp-barra-guardado { background: var(--text-muted); }
+.mp-barra-lista { background: var(--accent); }
+.mp-acum { width: 100%; border-collapse: collapse; border: 1px solid var(--border-card); border-radius: 6px 6px 0 0; }
+.mp-acum th { background: var(--bg-table-head); color: var(--text-muted); font-size: 10px; text-transform: uppercase; text-align: left; padding: 5px 6px; }
+.mp-acum td { padding: 6px; border-top: 1px solid var(--border-card); vertical-align: top; color: var(--text-body); }
+.mp-acum-nom { line-height: 1.3; }
+.mp-acum-num { white-space: nowrap; width: 48px; }
+.mp-acum-nota { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+.mp-acum-justif { margin-top: 4px; border-color: var(--warn) !important; }
+.mp-acum-quitar { color: var(--bad); font-weight: 700; padding: 0 4px; }
+.mp-acum-total { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--bg-soft); font-weight: 600; border: 1px solid var(--border-card); border-top: 0; border-radius: 0 0 6px 6px; }
+.mp-acum-vacia { border: 1px dashed var(--border-input); border-radius: 6px; }
+.mp-chip { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 9px; margin-top: 2px; }
+.mp-chip-ok { background: var(--ok-bg); color: var(--ok); }
+.mp-chip-warn { background: var(--warn-bg); color: var(--warn); }
