@@ -2,6 +2,7 @@ import { aplicarTemaCharts } from './tema.js';
 import { supabaseClient, state, fetchCore, fetchVista, fetchAll } from './db.js';
 import { checkUser } from './auth.js';
 import { renderDashboard } from './dashboard.js';
+import './reporte-dashboard.js';
 import { renderTabla, openModal, closeModal, saveTask, editTask, deleteTask, restaurarTask, duplicateTask, openModalCDE, closeModalCDE, confirmarTransicion } from './tabla.js';
 import { renderKanban, onDragStart, onDragEnd, onDragOver, onDragLeave, onDrop } from './kanban.js';
 import { renderEisenhower } from './eisenhower.js';
