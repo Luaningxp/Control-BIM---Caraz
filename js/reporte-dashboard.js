@@ -219,8 +219,15 @@ async function generarPDFDashboard(tema) {
             for (const el of grupo) {
                 const canvas = await window.html2canvas(el, {
                     scale: ESCALA, backgroundColor: fondo, useCORS: true, logging: false, windowWidth: ANCHO_PX + 400,
-                    // Tailwind pone img {display:block}: html2canvas mide mal la línea base y baja el texto
-                    onclone: doc => { const st = doc.createElement('style'); st.textContent = 'img { display: inline-block !important; }'; doc.head.appendChild(st); }
+                    // html2canvas dibuja el texto unos px más abajo que el navegador:
+                    // - Tailwind pone img {display:block} y eso le hace medir mal la línea base.
+                    // - En textos recortados (.truncate) la parte baja de las letras quedaba fuera:
+                    //   se amplía la zona visible hacia abajo sin mover nada (padding y margen negativo).
+                    onclone: doc => {
+                        const st = doc.createElement('style');
+                        st.textContent = 'img { display: inline-block !important; } .truncate { padding-bottom: 4px !important; margin-bottom: -4px !important; }';
+                        doc.head.appendChild(st);
+                    }
                 });
                 bloques.push({ el, canvas, alto: el.getBoundingClientRect().height, cortes: cortesDe(el) });
             }
