@@ -46,8 +46,9 @@ export function detectarReprogramacion(previa, payload) {
     return r;
 }
 
-// Muestra el modal y devuelve { causa_id, comentario } o null si se cancela
-export function pedirMotivoReprogramacion(r) {
+// Muestra el modal y devuelve { causa_id, comentario }, { planificacion: true }
+// (solo admins: "Es planificación, no registrar") o null si se cancela
+export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } = {}) {
     return new Promise(resolve => {
         const causas = (state.causasCache || []).filter(c => c.activo !== false);
         const linea = (label, ant, nuevo) => (!ant || !nuevo || ant === nuevo) ? '' : `
@@ -84,6 +85,13 @@ export function pedirMotivoReprogramacion(r) {
                         <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Comentario</label>
                         <textarea id="rp-comentario" rows="2" class="inp" placeholder="Detalle breve del motivo"></textarea>
                     </div>
+                    ${permitirPlanificacion ? `
+                    <div class="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-1">
+                        <button type="button" id="rp-planificacion" class="w-full px-3 py-1.5 border border-sky-600 text-sky-700 dark:text-sky-300 font-semibold rounded hover:bg-sky-50 dark:hover:bg-slate-700">
+                            <i class="fa-solid fa-calendar-check mr-1"></i> Es planificación, no registrar
+                        </button>
+                        <p class="text-[10px] text-slate-500 dark:text-slate-400">Guarda las fechas sin contarlo como reprogramación. La fecha original pasa a ser la nueva.</p>
+                    </div>` : ''}
                     <div class="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
                         <button type="button" id="rp-cancelar" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300">Cancelar</button>
                         <button type="submit" class="px-4 py-1.5 bg-sky-600 text-white font-semibold rounded hover:bg-sky-700">Confirmar reprogramación</button>
@@ -94,6 +102,8 @@ export function pedirMotivoReprogramacion(r) {
 
         const cerrar = (valor) => { overlay.remove(); resolve(valor); };
         overlay.querySelector('#rp-cancelar').onclick = () => cerrar(null);
+        const btnPlan = overlay.querySelector('#rp-planificacion');
+        if (btnPlan) btnPlan.onclick = () => cerrar({ planificacion: true });
         overlay.querySelector('#rp-form').onsubmit = (e) => {
             e.preventDefault();
             const causaId = overlay.querySelector('#rp-causa').value;
@@ -107,6 +117,12 @@ export function pedirMotivoReprogramacion(r) {
 }
 
 // Devuelve el error de Supabase (o null si salió bien)
+// "Es planificación, no registrar": la línea base pasa a ser la fecha actual (solo admins)
+export async function fijarLineaBasePlanificacion(pendienteId) {
+    const { error } = await supabaseClient.rpc('planificar_linea_base', { p_id: parseInt(pendienteId) });
+    return error;
+}
+
 export async function registrarReprogramacion(pendienteId, r, motivo) {
     const { error } = await supabaseClient.from('reprogramaciones_bim').insert([{
         pendiente_id: parseInt(pendienteId),

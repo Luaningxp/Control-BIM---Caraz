@@ -32,6 +32,7 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 015 | `015_ppc_sin_archivadas.sql` | versión vigente del PPC: las archivadas no cuentan en ninguna semana (recalcula las fotos pasadas una vez) |
 | 016 | `016_unir_diseno_planos_modelado.sql` | une los grupos Diseño Planos y Modelado en DISEÑO - RFCS Y REDISEÑOS |
 | 017 | `017_modeladores_cierran.sql` | modeladores cierran, reabren y corrigen el cierre de sus actividades; historial con fechas de cierre (solo admin lo lee) |
+| 018 | `018_planificar_sin_reprogramar.sql` | opción "Es planificación, no registrar" (solo admin): la línea base pasa a la fecha nueva sin crear reprogramación |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.
