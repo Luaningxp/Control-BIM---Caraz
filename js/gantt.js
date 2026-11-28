@@ -6,6 +6,7 @@ import { getReprogramaciones } from './reprogramaciones.js';
 
 let ganttState = {
     search: '',
+    colorModo: 'estado', // 'estado' | 'recursos' (con / sin recursos asignados)
     searchTerms: [], // fichas "+ O": la actividad aparece si contiene alguna (o el texto escrito)
     filterGrupo: '',
     filterResp: '',
@@ -139,7 +140,7 @@ export function renderGantt(container) {
     const estadosOpts = ['No iniciado', 'En proceso', 'En espera', 'Cerrado'];
 
     const filtrosActivos = Object.entries(ganttState).filter(([k, v]) => {
-        if (['viewMode', 'currentGantt'].includes(k)) return false;
+        if (['viewMode', 'currentGantt', 'colorModo', 'scrollGuardado'].includes(k)) return false;
         if (Array.isArray(v)) return v.length > 0;
         return v !== '' && v !== false && v !== null;
     }).length;
@@ -173,7 +174,13 @@ export function renderGantt(container) {
                     <button onclick="window.setGanttView('Month')" class="px-2.5 py-1.5 text-xs font-medium ${ganttState.viewMode === 'Month' ? 'bg-sky-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}">Mes</button>
                 </div>
                 
-                <button onclick="window.openExportModal()" class="px-3 py-1.5 bg-sky-600 text-white rounded-lg text-xs font-semibold hover:bg-sky-700 transition whitespace-nowrap">
+<div class="flex items-center border border-slate-300 rounded-lg overflow-hidden" title="Colorear las barras">
+                    <span class="px-2 text-[11px] text-slate-500 bg-slate-50 self-stretch flex items-center"><i class="fa-solid fa-palette mr-1"></i>Color</span>
+                    <button onclick="window.setGanttColor('estado')" class="px-2.5 py-1.5 text-xs font-medium ${ganttState.colorModo !== 'recursos' ? 'bg-sky-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}">Estado</button>
+                    <button onclick="window.setGanttColor('recursos')" class="px-2.5 py-1.5 text-xs font-medium ${ganttState.colorModo === 'recursos' ? 'bg-sky-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}">Recursos</button>
+                </div>
+
+                                <button onclick="window.openExportModal()" class="px-3 py-1.5 bg-sky-600 text-white rounded-lg text-xs font-semibold hover:bg-sky-700 transition whitespace-nowrap">
                     <i class="fa-solid fa-file-pdf mr-1"></i> Exportar PDF
                 </button>
                 
@@ -210,7 +217,18 @@ export function renderGantt(container) {
                 <div class="flex items-center justify-between mb-3 pb-3 border-b border-slate-100">
                     <div class="flex flex-wrap items-center gap-3 text-[11px]">
                         <span class="font-bold text-slate-600 uppercase tracking-wide mr-2">Leyenda:</span>
-                        ${estadosOpts.map(estado => `
+                        ${ganttState.colorModo === 'recursos' ? (() => {
+                            const con = tareas.filter(tieneRecursos).length;
+                            return `
+                            <div class="flex items-center gap-1.5">
+                                <div class="w-3 h-3 rounded-sm" style="background: ${colorRecursos(true)};"></div>
+                                <span class="text-slate-600">Con recursos: <b>${con}</b></span>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <div class="w-3 h-3 rounded-sm" style="background: ${colorRecursos(false)};"></div>
+                                <span class="text-slate-600">Sin recursos: <b>${tareas.length - con}</b></span>
+                            </div>`;
+                        })() : estadosOpts.map(estado => `
                             <div class="flex items-center gap-1.5">
                                 <div class="w-3 h-3 rounded-sm" style="background: ${COLORES_ESTADO[estado]};"></div>
                                 <span class="text-slate-600">${estado}</span>
@@ -565,6 +583,30 @@ window.ganttQuitarTermino = function(i) {
 // Cancelar el formulario: no hay que restaurar nada en el próximo dibujo
 window.ganttOlvidarScroll = () => { ganttState.scrollGuardado = null; };
 
+// Recursos asignados = modeladores en actividad_recursos (el responsable no cuenta)
+function tieneRecursos(t) {
+    return (state.actividadRecursosCache || []).some(r => r.pendiente_id === t.id);
+}
+
+function colorRecursos(con) {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(con ? '--ok' : '--warn').trim();
+    return v || (con ? '#15803D' : '#C2410C');
+}
+
+// Color de la barra según el modo elegido (Estado o Recursos)
+function colorBarraGantt(tarea) {
+    if (!tarea) return '#94a3b8';
+    if (ganttState.colorModo === 'recursos') return colorRecursos(tieneRecursos(tarea));
+    return COLORES_ESTADO[tarea.estado] || '#94a3b8';
+}
+
+window.setGanttColor = function(modo) {
+    if (ganttState.colorModo === modo) return;
+    ganttState.colorModo = modo;
+    guardarScrollGantt(); // mismo lugar al volver a dibujar
+    window.renderView();
+};
+
 function pintarBarrasPorEstado(tareas) {
     const aplicar = () => {
         const wrappers = document.querySelectorAll('#gantt-container .bar-wrapper');
@@ -590,8 +632,7 @@ function pintarBarrasPorEstado(tareas) {
                 }
             }
 
-            const estado = tarea?.estado;
-            const color = COLORES_ESTADO[estado] || '#94a3b8';
+            const color = colorBarraGantt(tarea);
 
             bar.style.fill = color;
             bar.setAttribute('fill', color);
@@ -762,7 +803,8 @@ window.clearGanttFilters = function() {
         search: '', searchTerms: [], filterGrupo: '', filterResp: '', filterRecursos: '', estadosOcultos: [],
         iniDesde: '', iniHasta: '', finDesde: '', finHasta: '',
         soloVencidas: false, soloPorVencer: false, soloSinFecha: false,
-        viewMode: ganttState.viewMode, currentGantt: ganttState.currentGantt
+        viewMode: ganttState.viewMode, currentGantt: ganttState.currentGantt,
+        colorModo: ganttState.colorModo
     };
 
     // ▼ Añadir esta línea ▼
