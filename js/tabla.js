@@ -4,7 +4,7 @@ import {
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
     confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
 import { ESTADO_ESPERA, puedeCambiarEstado, llenarSelectMotivo, ultimaCausaEspera, nombreCausaPorId } from './espera.js';
-import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, badgeReprogramada } from './reprogramaciones.js';
+import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, fijarLineaBasePlanificacion, badgeReprogramada } from './reprogramaciones.js';
 
 
 
@@ -1614,7 +1614,7 @@ export async function saveTask(e) {
     if (id && !soloModelador) {
         reprog = detectarReprogramacion(state.tasksCache.find(t => String(t.id) === String(id)), payload);
         if (reprog) {
-            motivo = await pedirMotivoReprogramacion(reprog);
+            motivo = await pedirMotivoReprogramacion(reprog, { permitirPlanificacion: !!state.isAdmin });
             if (!motivo) {
                 toast('Reprogramación cancelada: no se guardaron los cambios.');
                 if (btn) { btn.disabled = false; btn.innerHTML = 'Guardar'; }
@@ -1647,7 +1647,10 @@ export async function saveTask(e) {
             if (btn) { btn.disabled = false; btn.innerHTML = 'Guardar'; }
             return; 
         }
-        if (reprog) {
+        if (reprog && motivo?.planificacion) {
+            const errPlan = await fijarLineaBasePlanificacion(id);
+            if (errPlan) toast('La actividad se guardó, pero no se actualizó la fecha original: ' + errPlan.message);
+        } else if (reprog) {
             const errRep = await registrarReprogramacion(id, reprog, motivo);
             if (errRep) toast('La actividad se guardó, pero no se registró la reprogramación: ' + errRep.message);
         }

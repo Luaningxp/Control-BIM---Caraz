@@ -300,7 +300,16 @@ begin
                 (37, 'Ver el historial de estados y cierres',
                  $q$insert into public.pendientes_estado_historial (pendiente_id, estado_nuevo) values ({X}, 'ZZ PRUEBA DE ROL')$q$,
                  $q$select exists (select 1 from public.pendientes_estado_historial where estado_nuevo = 'ZZ PRUEBA DE ROL')$q$,
-                 null, 'SSNN')
+                 null, 'SSNN'),
+                -- 38-39: sql/018_planificar_sin_reprogramar.sql
+                (38, 'Planificar: la fecha original pasa a ser la fecha nueva, sin reprogramación',
+                 $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} + 20, fecha_fin = {HOY} + 25 where id = {X}$q$,
+                 $q$select public.planificar_linea_base({X})$q$,
+                 $q$select fecha_inicio_original = {HOY} + 20 and fecha_fin_original = {HOY} + 25 from public.pendientes_bim where id = {X}$q$, 'SSNN'),
+                (39, 'Cambiar la fecha original directamente (sin la opción de planificar)',
+                 $q$update public.pendientes_bim set fecha_inicio_programado = coalesce(fecha_inicio_programado, {HOY}), fecha_fin = coalesce(fecha_fin, {HOY} + 5) where id = {X}$q$,
+                 $q$update public.pendientes_bim set fecha_fin_original = {HOY} + 30 where id = {X}$q$,
+                 $q$select fecha_fin_original = {HOY} + 30 from public.pendientes_bim where id = {X}$q$, 'NNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..4 loop
