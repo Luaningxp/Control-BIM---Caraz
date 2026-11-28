@@ -388,7 +388,11 @@ function inicializarGantt(tareas) {
                             <p><b class="text-slate-700">Fin:</b> ${fmtDate(original.fecha_fin)}</p>
                             <p><b class="text-slate-700">Estado:</b> <span style="color: ${color}; font-weight: 700;">${escapeHtml(original.estado)}</span></p>
                         </div>
-                        ${canEdit(original) ? `<p class="mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-400"><i class="fa-solid fa-pen-to-square mr-1"></i>Doble clic para editar</p>` : ''}
+                        ${(canEdit(original) || puedeDuplicar()) ? `
+                        <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                            <span class="text-[10px] text-slate-400">${canEdit(original) ? '<i class="fa-solid fa-pen-to-square mr-1"></i>Doble clic para editar' : ''}</span>
+                            ${puedeDuplicar() ? `<button type="button" onmousedown="event.stopPropagation()" onclick="event.stopPropagation(); window.ganttDuplicar(${original.id})" class="px-2 py-0.5 rounded border border-indigo-200 text-indigo-600 hover:bg-indigo-50 text-[11px] font-semibold whitespace-nowrap"><i class="fa-solid fa-copy mr-1"></i>Duplicar</button>` : ''}
+                        </div>` : ''}
                     </div>
                 `;
             },
@@ -456,6 +460,30 @@ function retrasarFichaGantt(gantt) {
     });
 }
 
+// Duplicar: mismos permisos que en Tabla y Kanban
+function puedeDuplicar() {
+    return !!(state.isAdmin || state.isCoordinador || state.isSupervisor);
+}
+
+function guardarScrollGantt() {
+    const sc = document.querySelector('#gantt-container .gantt-container');
+    ganttState.scrollGuardado = {
+        viewMode: ganttState.viewMode,
+        left: sc ? sc.scrollLeft : 0,
+        top: sc ? sc.scrollTop : 0,
+        ventanaY: window.scrollY
+    };
+}
+
+// Botón Duplicar de la ficha: abre el formulario "Duplicar Actividad" de la Tabla
+window.ganttDuplicar = function(id) {
+    clearTimeout(ganttTimerFicha);
+    ganttState.currentGantt?.hide_popup();
+    if (!puedeDuplicar()) return;
+    guardarScrollGantt();
+    window.duplicateTask(id);
+};
+
 // Doble clic: abre el formulario de edición de la Tabla con los mismos permisos
 function abrirEdicionDesdeGantt(task) {
     clearTimeout(ganttTimerFicha);
@@ -467,13 +495,7 @@ function abrirEdicionDesdeGantt(task) {
         toast('No tienes permiso para editar esta actividad');
         return;
     }
-    const sc = document.querySelector('#gantt-container .gantt-container');
-    ganttState.scrollGuardado = {
-        viewMode: ganttState.viewMode,
-        left: sc ? sc.scrollLeft : 0,
-        top: sc ? sc.scrollTop : 0,
-        ventanaY: window.scrollY
-    };
+    guardarScrollGantt();
     window.editTask(t.id);
 }
 
