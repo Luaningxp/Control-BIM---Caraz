@@ -688,7 +688,7 @@ function pintarListaActividades(valorPreferido) {
 
     const disponibles = new Set(C.grupos.flatMap(g => g.items.map(x => x.id)));
     const deseado = String(valorPreferido ?? '');
-    if (disponibles.has(deseado)) {
+    if (deseado === NINGUNA || disponibles.has(deseado)) {
         input.value = deseado;
         if (aviso) aviso.classList.add('hidden');
     } else {
@@ -719,21 +719,30 @@ function renderItemsActividades() {
 
     const q = (document.getElementById('mp-buscar')?.value || '').toLowerCase().trim();
     const coincide = x => !q || nombreCompleto(x.t).toLowerCase().includes(q);
+    const enLista = new Set((C.lista || []).map(it => it.id));
     const html = C.grupos.filter(g => g.items.length).map(g => {
         const visibles = g.items.filter(coincide);
         if (!visibles.length) return '';
         return `<div class="mp-grupo mp-grupo-${g.clave}"><span>${escapeHtml(g.titulo)}</span><span>${g.items.length}</span></div>` +
-            visibles.map(x => `
-                <button type="button" class="mp-item mp-item-${g.clave}${x.id === String(valor) ? ' mp-item-sel' : ''}" data-id="${escapeHtml(x.id)}">
+            visibles.map(x => {
+                const yaEsta = enLista.has(x.id);
+                return `
+                <button type="button" class="mp-item mp-item-${g.clave}${x.id === String(valor) ? ' mp-item-sel' : ''}${yaEsta ? ' mp-item-en-lista' : ''}" data-id="${escapeHtml(x.id)}"${yaEsta ? ' data-en-lista="1"' : ''}>
                     ${x.t ? `<span class="mp-item-cod">${escapeHtml(x.t.codigo_contenedor || '')}</span><span class="mp-item-nom">${escapeHtml(x.t.actividad || '')}</span>`
                           : '<span class="mp-item-cod">—</span><span class="mp-item-nom">General</span>'}
-                </button>`).join('');
+                    ${yaEsta ? '<span class="mp-item-check">✓ en la lista</span>' : ''}
+                </button>`;
+            }).join('');
     }).join('');
     cont.innerHTML = html || '<p class="mp-lista-vacia">Ninguna actividad coincide con la búsqueda.</p>';
 
     if (elegida) {
-        const t = valor ? tareaPorId(valor) : null;
-        elegida.innerHTML = `<b>Actividad elegida</b>${escapeHtml(nombreCompleto(t))}`;
+        if (valor === NINGUNA) {
+            elegida.innerHTML = '<b>Actividad elegida</b>Elige la siguiente actividad de la lista.';
+        } else {
+            const t = valor ? tareaPorId(valor) : null;
+            elegida.innerHTML = `<b>Actividad elegida</b>${escapeHtml(nombreCompleto(t))}`;
+        }
         elegida.classList.remove('hidden');
     }
 }
@@ -769,6 +778,7 @@ function conectarListaActividades() {
     cont.addEventListener('click', (e) => {
         const btn = e.target.closest('.mp-item');
         if (!btn) return;
+        if (btn.dataset.enLista) { toast('Esa actividad ya está en la lista. Quítala con ✕ si quieres cambiar su %.'); return; }
         window.cambiarActividadManpower(btn.dataset.id);
     });
     cont.addEventListener('mouseover', (e) => {
@@ -781,6 +791,18 @@ function conectarListaActividades() {
 
 /** Al cambiar la fecha: recalcula el % disponible y la lista, conservando la actividad si sigue disponible. */
 window.cambiarFechaManpower = function() {
+    const C = ctxModalManpower;
+    const inputFecha = document.getElementById('mp-fecha');
+    if (C && C.lista?.length && inputFecha.value !== C.fecha) {
+        const n = C.lista.length;
+        if (!confirm(`Tienes ${n} actividad${n === 1 ? '' : 'es'} en la lista para el ${fmtDate(C.fecha)}.\n\nSi cambias la fecha, la lista se vacía. ¿Continuar?`)) {
+            inputFecha.value = C.fecha;
+            return;
+        }
+        C.lista = [];
+        renderListaAcumulada();
+    }
+    if (C) C.fecha = inputFecha.value;
     pintarListaActividades(ctxModalManpower?.preferida ?? '');
     window.actualizarRestanteManpower();
     window.actualizarJustificacionManpower();
@@ -798,6 +820,141 @@ window.cambiarActividadManpower = function(id) {
 window.buscarActividadManpower = function() {
     renderItemsActividades();
 };
+
+// ============================================================
+// LISTA ACUMULADA (solo registros nuevos): se agregan varias
+// actividades con su % y se guardan todas juntas con "Registrar".
+// ============================================================
+const NINGUNA = '__ninguna__';
+
+/** ¿El formulario está en modo lista (registro nuevo, no edición)? */
+const modoLista = () => !!ctxModalManpower && !ctxModalManpower.rEdit;
+
+/** % del día ya guardado en la base (sin contar el registro que se edita). */
+function usadoGuardado(uid, fecha, editId) {
+    return state.manpowerCache
+        .filter(m => m.usuario_id === uid && m.fecha === fecha && String(m.id) !== String(editId))
+        .reduce((s, r) => s + parseFloat(r.porcentaje_dia || 0), 0);
+}
+
+const sumaLista = () => (ctxModalManpower?.lista || []).reduce((s, it) => s + it.pct, 0);
+
+function placeholderJustif(motivo) {
+    return esMotivoSoloAdmin(motivo)
+        ? '¿Por qué se corrige fuera de regla?'
+        : (motivo === MSG_REG_SEMANA_CERRADA ? '¿Por qué se corrige fuera de plazo?' : '¿Por qué no registraste a tiempo?');
+}
+
+/** Agrega la actividad elegida con su % a la lista. Devuelve true si se agregó. */
+window.agregarItemManpower = function() {
+    const C = ctxModalManpower;
+    if (!modoLista() || C.bloqueado) return false;
+    const id = document.getElementById('mp-actividad')?.value ?? '';
+    if (id === NINGUNA) { toast('Elige una actividad de la lista.'); return false; }
+    if (C.lista.some(it => it.id === id)) { toast('Esa actividad ya está en la lista.'); return false; }
+    const pctTxt = document.getElementById('mp-porcentaje')?.value;
+    const pct = parseFloat(pctTxt);
+    if (!pctTxt || !(pct > 0) || pct > 100) { toast('Escribe un % del día entre 1 y 100.'); document.getElementById('mp-porcentaje')?.focus(); return false; }
+    const ev = evaluarFormularioManpower();
+    if (ev.error) { toast(ev.error); return false; }
+    const fecha = document.getElementById('mp-fecha').value;
+    const guardado = usadoGuardado(C.uid, fecha, '');
+    const disponible = 100 - guardado - sumaLista();
+    if (pct > disponible) {
+        toast(`No puedes exceder 100%. Te queda ${Math.max(0, disponible).toFixed(0)}% (${pctAHoras(Math.max(0, disponible)).toFixed(2)} h) disponible.`);
+        return false;
+    }
+    C.lista.push({
+        id, pct,
+        desc: (document.getElementById('mp-desc')?.value || '').trim(),
+        justificar: ev.justificar || null,
+        justificacion: ''
+    });
+    // Limpia para la siguiente actividad
+    document.getElementById('mp-porcentaje').value = '';
+    document.getElementById('mp-desc').value = '';
+    const buscar = document.getElementById('mp-buscar');
+    if (buscar) buscar.value = '';
+    document.getElementById('mp-actividad').value = NINGUNA;
+    C.preferida = NINGUNA;
+    window.actualizarHorasManpower();
+    window.actualizarRestanteManpower();
+    renderItemsActividades();
+    renderListaAcumulada();
+    return true;
+};
+
+window.quitarItemManpower = function(i) {
+    const C = ctxModalManpower;
+    if (!C?.lista) return;
+    C.lista.splice(i, 1);
+    window.actualizarRestanteManpower();
+    renderItemsActividades();
+    renderListaAcumulada();
+};
+
+window.justificarItemManpower = function(i, valor) {
+    const it = ctxModalManpower?.lista?.[i];
+    if (it) it.justificacion = valor;
+};
+
+/** Enter en el % agrega a la lista en vez de enviar el formulario. */
+window.teclaPorcentajeManpower = function(e) {
+    if (e.key !== 'Enter' || !modoLista()) return;
+    e.preventDefault();
+    window.agregarItemManpower();
+};
+
+/** Pinta la tabla de actividades acumuladas y el texto del botón Registrar. */
+function renderListaAcumulada() {
+    const C = ctxModalManpower;
+    const box = document.getElementById('mp-acumulado');
+    const btn = document.getElementById('btn-save-manpower');
+    const agregar = document.getElementById('mp-agregar-box');
+    if (!box) return;
+    agregar?.classList.toggle('hidden', !modoLista());
+    if (!modoLista()) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        if (btn && !guardandoManpower) btn.textContent = 'Guardar';
+        return;
+    }
+    const lista = C.lista;
+    const n = lista.length;
+    if (btn && !guardandoManpower) btn.textContent = n ? `Registrar ${n} actividad${n === 1 ? '' : 'es'}` : 'Registrar';
+    box.classList.remove('hidden');
+    if (!n) {
+        box.innerHTML = '<p class="mp-lista-vacia mp-acum-vacia">Elige una actividad, escribe su % y pulsa <b>Agregar a la lista</b>. Repite con cada actividad y al final pulsa <b>Registrar</b>.</p>';
+        return;
+    }
+    const fecha = document.getElementById('mp-fecha')?.value || '';
+    const total = sumaLista();
+    const guardado = usadoGuardado(C.uid, fecha, '');
+    const filas = lista.map((it, i) => {
+        const t = it.id ? tareaPorId(it.id) : null;
+        const nombre = t ? `<b>${escapeHtml(t.codigo_contenedor || '')}</b> ${escapeHtml(t.actividad || '')}` : '<b>General</b>';
+        const chip = it.justificar
+            ? `<span class="mp-chip mp-chip-warn">Requiere justificación: ${escapeHtml(it.justificar)}</span>`
+            : '<span class="mp-chip mp-chip-ok">Sin justificación</span>';
+        const justif = it.justificar
+            ? `<textarea rows="2" class="inp mp-acum-justif" data-i="${i}" placeholder="${escapeHtml(placeholderJustif(it.justificar))}" oninput="window.justificarItemManpower(${i}, this.value)">${escapeHtml(it.justificacion)}</textarea>`
+            : '';
+        const nota = it.desc ? `<div class="mp-acum-nota">Nota: ${escapeHtml(it.desc)}</div>` : '';
+        return `<tr>
+            <td><div class="mp-acum-nom">${nombre}</div>${chip}${nota}${justif}</td>
+            <td class="mp-acum-num">${it.pct.toFixed(0)}%</td>
+            <td class="mp-acum-num">${pctAHoras(it.pct).toFixed(2)}</td>
+            <td><button type="button" class="mp-acum-quitar" title="Quitar de la lista" onclick="window.quitarItemManpower(${i})">✕</button></td>
+        </tr>`;
+    }).join('');
+    box.innerHTML = `
+        <label class="block font-semibold text-slate-600 mb-1">Actividades a registrar (${n})</label>
+        <table class="mp-acum">
+            <thead><tr><th>Actividad</th><th>%</th><th>h</th><th></th></tr></thead>
+            <tbody>${filas}</tbody>
+        </table>
+        <div class="mp-acum-total"><span>Total en la lista</span><span>${total.toFixed(0)}% = ${pctAHoras(total).toFixed(2)} h${guardado ? ` (+ ${guardado.toFixed(0)}% ya guardado)` : ''}</span></div>`;
+}
 
 export function openManpowerModal(pendienteId, fechaPredefinida, editId) {
     if (!document.getElementById('modal-manpower')) {
@@ -823,19 +980,23 @@ export function openManpowerModal(pendienteId, fechaPredefinida, editId) {
                             </div>
                             <div>
                                 <label class="block font-semibold text-slate-600 mb-1">3. % del Día</label>
-                                <input type="number" step="1" min="1" max="100" id="mp-porcentaje" required class="inp" placeholder="Ej. 25" oninput="window.actualizarHorasManpower()">
+                                <input type="number" step="1" min="1" max="100" id="mp-porcentaje" class="inp" placeholder="Ej. 25" oninput="window.actualizarHorasManpower()" onkeydown="window.teclaPorcentajeManpower(event)">
                                 <p id="mp-horas-equivalentes" class="text-[10px] text-slate-500 mt-1">= 0.00 h</p>
                             </div>
+                            <div>
+                                <label class="block font-semibold text-slate-600 mb-1">Nota (opcional)</label>
+                                <textarea id="mp-desc" rows="2" class="inp" placeholder="¿Qué hiciste?"></textarea>
+                            </div>
+                            <div id="mp-agregar-box" class="flex justify-end">
+                                <button type="button" onclick="window.agregarItemManpower()" class="px-3 py-1.5 bg-slate-800 text-white font-semibold rounded hover:bg-slate-700"><i class="fa-solid fa-plus mr-1"></i> Agregar a la lista</button>
+                            </div>
                         </div>
+                        <div id="mp-acumulado" class="hidden"></div>
                         <p id="mp-actividad-aviso" class="hidden text-[11px] text-red-700 bg-red-50 border border-red-200 rounded p-2"></p>
                         <div id="mp-justif-box" class="hidden bg-amber-50 border border-amber-200 rounded p-2">
                             <label class="block font-semibold text-amber-800 mb-1"><i class="fa-solid fa-scale-balanced mr-1"></i> Justificación (obligatoria)</label>
                             <p id="mp-justif-motivo" class="text-[10px] text-amber-700 mb-1"></p>
                             <textarea id="mp-justif" rows="2" class="inp" placeholder="¿Por qué no registraste a tiempo?"></textarea>
-                        </div>
-                        <div>
-                            <label class="block font-semibold text-slate-600 mb-1">Nota (opcional)</label>
-                            <textarea id="mp-desc" rows="2" class="inp" placeholder="¿Qué hiciste?"></textarea>
                         </div>
                         <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
                             <button type="button" onclick="window.closeManpowerModal()" class="px-3 py-1.5 border border-slate-300 rounded text-slate-600">Cancelar</button>
@@ -855,7 +1016,7 @@ export function openManpowerModal(pendienteId, fechaPredefinida, editId) {
     const uid = rEdit ? rEdit.usuario_id : state.currentUser.id;
     const propias = state.tasksCache.filter(t => t.estado_cde !== 'Archived' && isUserInvolved(t, uid));
     const preferida = rEdit ? (rEdit.pendiente_id || '') : (pendienteId || '');
-    ctxModalManpower = { rEdit, uid, propias, preferida };
+    ctxModalManpower = { rEdit, uid, propias, preferida, lista: [], fecha: '' };
 
     document.getElementById('mp-id').value = rEdit ? rEdit.id : '';
     document.getElementById('mp-titulo').textContent = rEdit ? 'Editar registro' : 'Registrar % del Día';
@@ -864,6 +1025,7 @@ export function openManpowerModal(pendienteId, fechaPredefinida, editId) {
     // Nunca fechas futuras. Hacia atrás no hay límite: fuera de la semana en curso se justifica.
     inputFecha.max = hoy;
     inputFecha.min = '';
+    ctxModalManpower.fecha = inputFecha.value;
     document.getElementById('mp-porcentaje').value = rEdit ? parseFloat(rEdit.porcentaje_dia || 0) : '';
     document.getElementById('mp-desc').value = rEdit ? (rEdit.descripcion || '') : '';
     document.getElementById('mp-justif').value = '';
@@ -875,6 +1037,7 @@ export function openManpowerModal(pendienteId, fechaPredefinida, editId) {
     window.actualizarRestanteManpower();
     window.actualizarJustificacionManpower();
     window.actualizarHorasManpower();
+    renderListaAcumulada();
 
     document.getElementById('modal-manpower').classList.remove('hidden');
     document.getElementById('modal-manpower').classList.add('flex');
@@ -886,12 +1049,19 @@ window.actualizarRestanteManpower = function() {
     if (!fecha) { info.textContent = 'Elige la fecha que vas a registrar.'; return; }
 
     const { editId, uid } = ctxManpower();
-    const totalDia = state.manpowerCache
-        .filter(m => m.usuario_id === uid && m.fecha === fecha && String(m.id) !== String(editId))
-        .reduce((s, r) => s + parseFloat(r.porcentaje_dia || 0), 0);
+    const totalDia = usadoGuardado(uid, fecha, editId);
+    const semana = semanaCerrada(fecha) ? ' <span class="text-amber-700 font-semibold">Semana cerrada: todo registro pide justificación.</span>' : '';
+
+    if (modoLista() && totalDia < 100) {
+        const enLista = sumaLista();
+        const restante = Math.max(0, 100 - totalDia - enLista);
+        const pctBar = Math.min(100, totalDia + enLista);
+        info.innerHTML = `Disponible: <b class="text-sky-700">${restante.toFixed(0)}%</b> (${pctAHoras(restante).toFixed(2)} h) — ya guardado ${totalDia.toFixed(0)}%${enLista ? ` · en la lista ${enLista.toFixed(0)}% (${pctAHoras(enLista).toFixed(2)} h)` : ''}.${semana}
+            <span class="mp-barra"><span class="mp-barra-guardado" style="width:${Math.min(100, totalDia)}%"></span><span class="mp-barra-lista" style="width:${Math.max(0, pctBar - totalDia)}%"></span></span>`;
+        return;
+    }
 
     const restante = Math.max(0, 100 - totalDia);
-    const semana = semanaCerrada(fecha) ? ' <span class="text-amber-700 font-semibold">Semana cerrada: todo registro pide justificación.</span>' : '';
     if (restante === 0) {
         info.innerHTML = `<b class="text-red-600">Ya registraste el 100% de este día.</b> No puedes agregar más.`;
     } else {
@@ -926,13 +1096,12 @@ function evaluarFormularioManpower() {
 window.actualizarJustificacionManpower = function() {
     const box = document.getElementById('mp-justif-box');
     if (!box) return;
+    if (modoLista()) { box.classList.add('hidden'); return; }
     const { justificar } = evaluarFormularioManpower();
     box.classList.toggle('hidden', !justificar);
     document.getElementById('mp-justif-motivo').textContent = justificar || '';
     const txt = document.getElementById('mp-justif');
-    if (txt) txt.placeholder = esMotivoSoloAdmin(justificar)
-        ? '¿Por qué se corrige fuera de regla?'
-        : (justificar === MSG_REG_SEMANA_CERRADA ? '¿Por qué se corrige fuera de plazo?' : '¿Por qué no registraste a tiempo?');
+    if (txt) txt.placeholder = placeholderJustif(justificar);
 };
 
 window.actualizarHorasManpower = function() {
@@ -942,7 +1111,10 @@ window.actualizarHorasManpower = function() {
     if (el) el.textContent = `= ${horas.toFixed(2)} h`;
 };
 
-export function closeManpowerModal() {
+export function closeManpowerModal(forzar) {
+    const n = ctxModalManpower?.lista?.length || 0;
+    if (!forzar && n && !confirm(`Tienes ${n} actividad${n === 1 ? '' : 'es'} en la lista sin registrar. Si cierras, se pierden. ¿Cerrar?`)) return;
+    if (ctxModalManpower) ctxModalManpower.lista = [];
     ocultarTipActividad();
     document.getElementById('modal-manpower').classList.add('hidden');
     document.getElementById('modal-manpower').classList.remove('flex');
@@ -950,13 +1122,86 @@ export function closeManpowerModal() {
 
 let guardandoManpower = false;
 
+/**
+ * Guarda todas las actividades de la lista en UNA sola inserción:
+ * o se guardan todas o ninguna (Supabase valida el 100% fila por fila dentro de la misma operación).
+ */
+async function registrarListaManpower() {
+    if (guardandoManpower) return;
+    const C = ctxModalManpower;
+    const btn = document.getElementById('btn-save-manpower');
+    const fecha = document.getElementById('mp-fecha').value;
+
+    // Si dejó una actividad con % escrito sin agregar, se agrega sola
+    if (document.getElementById('mp-porcentaje')?.value) {
+        if (!window.agregarItemManpower()) return;
+    }
+    if (!C.lista.length) { toast('Agrega al menos una actividad a la lista.'); return; }
+
+    const dia = bloqueoDelDia(C.uid, fecha, '');
+    if (dia) { toast(dia); return; }
+
+    const faltante = C.lista.findIndex(it => it.justificar && !it.justificacion.trim());
+    if (faltante >= 0) {
+        const it = C.lista[faltante];
+        const t = it.id ? tareaPorId(it.id) : null;
+        toast(`Escribe la justificación de "${t ? (t.codigo_contenedor || t.actividad || '') : 'General'}".`);
+        document.querySelector(`#mp-acumulado .mp-acum-justif[data-i="${faltante}"]`)?.focus();
+        return;
+    }
+
+    const guardado = usadoGuardado(C.uid, fecha, '');
+    const total = sumaLista();
+    if (guardado + total > 100) {
+        toast(`No puedes exceder 100%. Ya tienes ${guardado.toFixed(0)}% guardado y la lista suma ${total.toFixed(0)}%.`);
+        return;
+    }
+
+    const payloads = C.lista.map(it => {
+        const p = {
+            pendiente_id: it.id || null,
+            usuario_id: state.currentUser.id,
+            fecha,
+            porcentaje_dia: it.pct,
+            descripcion: it.desc
+        };
+        // Solo se envía cuando corresponde: Supabase la guarda en la auditoría y limpia el campo
+        if (it.justificar) p.justificacion_correccion = it.justificacion.trim();
+        return p;
+    });
+
+    guardandoManpower = true;
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Registrando...';
+    }
+    try {
+        const { error } = await supabaseClient.from('manpower_registros').insert(payloads);
+        if (error) { toast('No se guardó ninguna actividad. ' + error.message); return; }
+        const n = payloads.length;
+        closeManpowerModal(true);
+        await fetchAll();
+        window.renderView();
+        toast(`${n} registro${n === 1 ? '' : 's'} guardado${n === 1 ? '' : 's'}: ${total.toFixed(0)}% = ${pctAHoras(total).toFixed(2)} h`);
+    } catch (err) {
+        toast('No se guardó ninguna actividad. Error inesperado: ' + err.message);
+    } finally {
+        guardandoManpower = false;
+        if (btn) btn.disabled = false;
+        renderListaAcumulada();
+    }
+}
+
 export async function saveManpower(e) {
     e.preventDefault();
     if (guardandoManpower) return; // Evita doble ejecución
 
+    if (modoLista()) return registrarListaManpower();
+
     const btn = document.getElementById('btn-save-manpower');
     const fecha = document.getElementById('mp-fecha').value;
     const porcentaje = parseFloat(document.getElementById('mp-porcentaje').value);
+    if (!(porcentaje > 0)) { toast('Escribe el % del día.'); return; }
 
     const { editId, uid } = ctxManpower();
 
@@ -1014,7 +1259,7 @@ export async function saveManpower(e) {
             if (error) { toast('Error: ' + error.message); return; }
         }
 
-        closeManpowerModal();
+        closeManpowerModal(true);
         await fetchAll();
         window.renderView();
         toast(`${editId ? 'Registro actualizado' : 'Registro guardado'}: ${porcentaje}% = ${pctAHoras(porcentaje).toFixed(2)} h`);
