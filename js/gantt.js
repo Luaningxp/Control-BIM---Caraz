@@ -25,6 +25,24 @@ let ganttState = {
     scrollGuardado: null
 };
 
+// Última lista filtrada y ordenada que se dibujó en pantalla (la usa el PDF)
+let ultimasTareasGantt = [];
+
+// Rango de fechas visible en el recuadro del Gantt (para el PDF por defecto)
+function rangoVisibleGantt() {
+    const g = ganttState.currentGantt;
+    const sc = document.querySelector('#gantt-container .gantt-container');
+    if (!g || !sc || !g.gantt_start) return null;
+    const cw = g.options.column_width, step = g.options.step; // step en horas por columna
+    const fechaEn = (x) => {
+        const d = new Date(g.gantt_start.getTime() + (x / cw) * step * 3600 * 1000);
+        return isoLocal(d);
+    };
+    const ini = fechaEn(sc.scrollLeft);
+    const fin = fechaEn(Math.max(sc.scrollLeft, sc.scrollLeft + sc.clientWidth - 1));
+    return { ini, fin };
+}
+
 // Retardo de la ficha del clic simple: si llega el doble clic antes, no se muestra
 const GANTT_RETARDO_FICHA = 250; // ms
 let ganttTimerFicha = null;
@@ -105,6 +123,7 @@ export function renderGantt(container) {
         const fechaB = b.fecha_inicio_programado || '9999-12-31';
         return fechaA.localeCompare(fechaB);
     });
+    ultimasTareasGantt = tareas; // el PDF exporta exactamente esta lista
 
     const gruposOpts = [...new Set(state.tasksCache.map(t => t.grupo).filter(Boolean))].sort();
     const respOpts = state.perfilesCache
@@ -1073,9 +1092,9 @@ window.openExportModal = function() {
                         <div>
                             <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Vista</label>
                             <select id="exp-vista" class="inp">
-                                <option value="Day">Día</option>
-                                <option value="Week" selected>Semana</option>
-                                <option value="Month">Mes</option>
+                                <option value="Day" ${ganttState.viewMode === 'Day' ? 'selected' : ''}>Día</option>
+                                <option value="Week" ${ganttState.viewMode === 'Week' ? 'selected' : ''}>Semana</option>
+                                <option value="Month" ${ganttState.viewMode === 'Month' ? 'selected' : ''}>Mes</option>
                             </select>
                         </div>
                         <div>
@@ -1110,8 +1129,10 @@ window.openExportModal = function() {
     const haceUnMes = new Date(hoy); haceUnMes.setMonth(hoy.getMonth() - 1);
     const dentroUnMes = new Date(hoy); dentroUnMes.setMonth(hoy.getMonth() + 1);
     
-    document.getElementById('exp-fecha-ini').value = isoLocal(haceUnMes);
-    document.getElementById('exp-fecha-fin').value = isoLocal(dentroUnMes);
+    // Por defecto: las fechas que se ven en pantalla (si no, ±1 mes)
+    const visible = rangoVisibleGantt();
+    document.getElementById('exp-fecha-ini').value = visible?.ini || isoLocal(haceUnMes);
+    document.getElementById('exp-fecha-fin').value = visible?.fin || isoLocal(dentroUnMes);
 
     document.getElementById('form-export-gantt').onsubmit = async (e) => {
         e.preventDefault();
@@ -1143,18 +1164,18 @@ async function generarPDFGantt() {
     // NUEVO: Leer el porcentaje de reducción
     const porcentajeReduccion = parseFloat(document.getElementById('exp-escala').value) / 100;
 
-    // 1. Filtrar tareas sin recortar fechas y ordenadas
-    const tareasReales = state.tasksCache.filter(t => 
-        t.fecha_inicio_programado && 
-        t.fecha_fin && 
-        t.fecha_fin >= t.fecha_inicio_programado &&
-        t.fecha_fin >= fIni && 
+    // 1. Las mismas actividades (filtros, búsqueda y orden) que se ven en pantalla,
+    //    limitadas al rango de fechas elegido
+    const tareasReales = ultimasTareasGantt.filter(t =>
+        t.fecha_fin >= fIni &&
         t.fecha_inicio_programado <= fFin
-    ).sort((a, b) => {
-        const fechaA = a.fecha_inicio_programado || '9999-12-31';
-        const fechaB = b.fecha_inicio_programado || '9999-12-31';
-        return fechaA.localeCompare(fechaB);
-    });
+    );
+
+    // Para volver al mismo lugar del Gantt al terminar
+    const scVista = document.querySelector('#gantt-container .gantt-container');
+    const scrollVista = scVista
+        ? { viewMode: ganttState.viewMode, left: scVista.scrollLeft, top: scVista.scrollTop, ventanaY: window.scrollY }
+        : null;
 
     // 2. TAREAS FANTASMA EXACTAS
     const fFinMasUnDia = new Date(fFin + 'T00:00:00');
@@ -1292,6 +1313,7 @@ async function generarPDFGantt() {
         ganttState.iniDesde = estadoOriginal.iniDesde; ganttState.iniHasta = estadoOriginal.iniHasta;
         ganttState.finDesde = estadoOriginal.finDesde; ganttState.finHasta = estadoOriginal.finHasta;
         ganttState.viewMode = estadoOriginal.viewMode;
+        ganttState.scrollGuardado = scrollVista;
         
         window.renderView();
         btn.innerHTML = htmlOriginal;
@@ -1316,7 +1338,10 @@ function inicializarGanttParaPDF(tasksData) {
         const estadoClase = (t.estado || '').replace(/\s/g, '-').toLowerCase();
         return {
             id: String(t.id),
-            name: t.name || `${t.codigo_contenedor || ''} ${t.actividad || ''}`,
+            name: t._isPhantom ? '' : (() => {
+                const nRep = getReprogramaciones(t.id).length;
+                return `${nRep ? `↻×${nRep} ` : ''}${t.codigo_contenedor || ''} ${t.actividad || ''}`;
+            })(),
             start: t.start || t.fecha_inicio_programado,
             end: t.end || t.fecha_fin,
             progress: t.progress !== undefined ? t.progress : (t.estado === 'Cerrado' ? 100 : t.estado === 'En proceso' ? 50 : 0),
@@ -1344,6 +1369,7 @@ function inicializarGanttParaPDF(tasksData) {
 
         // Pintar barras (ignorando las fantasma)
         pintarBarrasPorEstado(tasksData.filter(t => !t._isPhantom));
+        sombrearDomingos(ganttState.currentGantt); // solo en vista Día, igual que en pantalla
 
         // Ocultar visualmente las barras fantasma
         setTimeout(() => {
