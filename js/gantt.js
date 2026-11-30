@@ -7,7 +7,7 @@ import { getReprogramaciones } from './reprogramaciones.js';
 let ganttState = {
     search: '',
     colorModo: 'estado', // 'estado' | 'recursos' (con / sin recursos asignados)
-    searchTerms: [], // fichas "+ O": la actividad aparece si contiene alguna (o el texto escrito)
+    searchTerms: [], // fichas "+ O": la actividad aparece si cumple alguna (dentro de cada una, todas las palabras)
     filterGrupo: '',
     filterResp: '',
     filterRecursos: '',
@@ -91,26 +91,27 @@ export function renderGantt(container) {
         const matchSinFecha = !ganttState.soloSinFecha || semaforo(t) === 'Sin fecha';
 
         // ▼ LÓGICA DE BÚSQUEDA ▼
+        // Cada ficha (y lo escrito) es una consulta: dentro, todas las palabras (Y);
+        // entre fichas, basta con que se cumpla una (O). Sin tildes ni mayúsculas.
         let matchSearch = true;
-        const terminos = terminosBusquedaGantt();
-        if (terminos.length) {
-            // Texto donde se busca: actividad, código, responsable y recursos
+        const consultas = consultasBusquedaGantt();
+        if (consultas.length) {
             const respPerfil = state.perfilesCache.find(p => p.id === t.responsable_id);
             const recursos = (state.actividadRecursosCache || [])
                 .filter(r => r.pendiente_id === t.id)
                 .map(r => {
                     const p = state.perfilesCache.find(x => x.id === r.usuario_id);
-                    return p ? nombreFormateado(p).toLowerCase() : '';
+                    return p ? nombreFormateado(p) : '';
                 })
-                .join(' ');
-            const campos = [
-                (t.actividad || '').toLowerCase(),
-                (t.codigo_contenedor || '').toLowerCase(),
-                respPerfil ? nombreFormateado(respPerfil).toLowerCase() : '',
-                recursos
-            ];
-            // Lógica O: basta con que un término aparezca en algún campo
-            matchSearch = terminos.some(q => campos.some(c => c.includes(q)));
+                .join(' | ');
+            const esp = (state.especialidadesTodasCache || []).find(x => String(x.id) === String(t.especialidad_id));
+            // Texto donde se busca: actividad, código, responsable, recursos, grupo y especialidad
+            const texto = normalizarBusqueda([
+                t.actividad, t.codigo_contenedor,
+                respPerfil ? nombreFormateado(respPerfil) : '',
+                recursos, t.grupo, esp ? esp.nombre : ''
+            ].filter(Boolean).join(' | '));
+            matchSearch = consultas.some(c => cumpleConsultaGantt(c, texto));
         }
 
         return matchSearch && matchGrupo && matchResp && matchRecursos && matchEstado &&
@@ -156,10 +157,10 @@ export function renderGantt(container) {
                 <div class="relative w-full max-w-xs flex items-center gap-1">
                     <div class="relative flex-1">
                         <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                        <input type="text" id="gantt-search" placeholder="${ganttState.searchTerms.length ? 'O también…' : 'Buscar tarea, responsable...'}" value="${escapeHtml(ganttState.search || '')}" 
+                        <input type="text" id="gantt-search" placeholder="${ganttState.searchTerms.length ? 'O también…' : 'Palabras (Y), &quot;frase&quot;, -excluir'}" value="${escapeHtml(ganttState.search || '')}" 
                                class="w-full border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:border-sky-600">
                     </div>
-                    <button onclick="window.ganttAgregarTermino()" title="Agregar otro término (O). También con Enter." class="px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50 whitespace-nowrap">+ O</button>
+                    <button onclick="window.ganttAgregarTermino()" title="Guardar como ficha y buscar además otra cosa (O). También con Enter. En cada búsqueda deben aparecer todas las palabras; comillas = frase exacta; -palabra = excluir." class="px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50 whitespace-nowrap">+ O</button>
                 </div>
                 ${ganttState.searchTerms.map((term, i) => `<span class="inline-flex items-center gap-1 bg-sky-50 text-sky-700 border border-sky-200 rounded-full pl-2 pr-1 py-0.5 text-[11px] font-medium">${escapeHtml(term)}<button onclick="window.ganttQuitarTermino(${i})" title="Quitar" class="w-4 h-4 rounded-full hover:bg-sky-100"><i class="fa-solid fa-xmark text-[9px]"></i></button></span>`).join('<span class="text-[10px] text-slate-400 font-semibold">O</span>')}
                 <button onclick="window.toggleGanttFilterDrawer()" class="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-50 flex items-center gap-1.5">
@@ -555,19 +556,48 @@ function sombrearDomingos(gantt) {
     });
 }
 
-// Buscador con varios términos: las fichas "+ O" más lo escrito en el cuadro.
-// La coma NO separa: se busca tal cual, por si es parte del nombre.
-function terminosBusquedaGantt() {
+// Buscador: cada ficha "+ O" y lo escrito en el cuadro es una consulta.
+//  - palabras sueltas: deben aparecer TODAS (Y), en cualquier orden y campo
+//  - "frase entre comillas": ese texto seguido
+//  - -palabra o -"frase": excluye las que la contienen
+//  - sin tildes ni mayúsculas; la coma no separa (se busca tal cual)
+// Entre consultas (fichas) basta con que se cumpla una (O).
+function normalizarBusqueda(v) {
+    return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+}
+
+function parsearConsultaGantt(texto) {
+    const incluir = [], excluir = [];
+    const re = /(-?)"([^"]*)"?|(\S+)/g;
+    let m;
+    while ((m = re.exec(normalizarBusqueda(texto))) !== null) {
+        let neg, val;
+        if (m[2] !== undefined) { neg = m[1] === '-'; val = m[2].trim(); }
+        else {
+            val = m[3];
+            neg = val.length > 1 && val.startsWith('-');
+            if (neg) val = val.slice(1);
+        }
+        if (val) (neg ? excluir : incluir).push(val);
+    }
+    return { incluir, excluir };
+}
+
+function cumpleConsultaGantt(c, texto) {
+    return c.incluir.every(q => texto.includes(q)) && !c.excluir.some(q => texto.includes(q));
+}
+
+function consultasBusquedaGantt() {
     return [...ganttState.searchTerms, ganttState.search || '']
-        .map(x => x.toLowerCase().trim())
-        .filter(Boolean);
+        .map(parsearConsultaGantt)
+        .filter(c => c.incluir.length || c.excluir.length);
 }
 
 window.ganttAgregarTermino = function() {
     const inp = document.getElementById('gantt-search');
     const texto = (inp ? inp.value : ganttState.search || '').trim();
     clearTimeout(window.ganttSearchTimeout);
-    if (texto && !ganttState.searchTerms.some(x => x.toLowerCase() === texto.toLowerCase())) {
+    if (texto && !ganttState.searchTerms.some(x => normalizarBusqueda(x) === normalizarBusqueda(texto))) {
         ganttState.searchTerms.push(texto);
     }
     ganttState.search = '';
