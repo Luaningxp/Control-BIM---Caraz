@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -309,7 +309,17 @@ begin
                 (39, 'Cambiar la fecha original directamente (sin la opción de planificar)',
                  $q$update public.pendientes_bim set fecha_inicio_programado = coalesce(fecha_inicio_programado, {HOY}), fecha_fin = coalesce(fecha_fin, {HOY} + 5) where id = {X}$q$,
                  $q$update public.pendientes_bim set fecha_fin_original = {HOY} + 30 where id = {X}$q$,
-                 $q$select fecha_fin_original = {HOY} + 30 from public.pendientes_bim where id = {X}$q$, 'NNNN')
+                 $q$select fecha_fin_original = {HOY} + 30 from public.pendientes_bim where id = {X}$q$, 'NNNN'),
+                -- 40-41: sql/019_manpower_sin_general.sql
+                (40, 'Registrar horas hoy en "General" (sin actividad)', null,
+                 $q$insert into public.manpower_registros (pendiente_id, usuario_id, fecha, porcentaje_dia, descripcion)
+                    values (null, {YO}, {HOY}, 10, 'ZZ PRUEBA DE ROL')$q$,
+                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'NNNN'),
+                (41, 'Pasar un registro propio de una actividad a "General"',
+                 $q$insert into public.manpower_registros (pendiente_id, usuario_id, fecha, porcentaje_dia, descripcion)
+                    values ({X}, {YO}, {HOY}, 10, 'ZZ PRUEBA DE ROL')$q$,
+                 $q$update public.manpower_registros set pendiente_id = null where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL'$q$,
+                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL' and pendiente_id is null)$q$, 'NNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..4 loop

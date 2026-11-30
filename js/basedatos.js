@@ -26,7 +26,9 @@ export const MIGRACIONES = [
     { numero: 14, nombre: '014_recursos_actividad',              titulo: 'Recursos de actividades: admin, coordinador y supervisor' },
     { numero: 15, nombre: '015_ppc_sin_archivadas',              titulo: 'PPC sin actividades archivadas (recalcula semanas pasadas)' },
     { numero: 16, nombre: '016_unir_diseno_planos_modelado',     titulo: 'Unir grupos Diseño Planos y Modelado' },
-    { numero: 17, nombre: '017_modeladores_cierran',             titulo: 'Modeladores cierran, reabren y corrigen sus actividades (con historial)' }
+    { numero: 17, nombre: '017_modeladores_cierran',             titulo: 'Modeladores cierran, reabren y corrigen sus actividades (con historial)' },
+    { numero: 18, nombre: '018_planificar_sin_reprogramar',      titulo: 'Es planificación, no registrar (línea base sin reprogramación)' },
+    { numero: 19, nombre: '019_manpower_sin_general',            titulo: 'Manpower: nadie registra horas en General' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno

@@ -664,8 +664,7 @@ function pintarListaActividades(valorPreferido) {
     const clasificar = t => clasificarRegistroManpower({ fecha, tarea: t, hoy, omitirPlazo: esMismaActividad(C.rEdit, t?.id) });
     const libres = [];
     const conJustif = [];
-    const general = clasificar(null);
-    (general.justificar ? conJustif : libres).push({ id: '', t: null });
+    // "General" (registro sin actividad) ya no admite horas para ningún rol (sql/019)
     const tareas = [];
     C.propias.forEach(t => {
         const c = clasificar(t);
@@ -688,7 +687,18 @@ function pintarListaActividades(valorPreferido) {
 
     const disponibles = new Set(C.grupos.flatMap(g => g.items.map(x => x.id)));
     const deseado = String(valorPreferido ?? '');
-    if (deseado === NINGUNA || disponibles.has(deseado)) {
+    if (deseado === '') {
+        // Sin actividad elegida (o registro viejo en General): hay que elegir una actividad real
+        input.value = NINGUNA;
+        if (aviso) {
+            if (C.rEdit && !C.rEdit.pendiente_id) {
+                aviso.textContent = 'Este registro está en "General", que ya no admite horas. Elige una actividad para reasignarlo o elimínalo.';
+                aviso.classList.remove('hidden');
+            } else {
+                aviso.classList.add('hidden');
+            }
+        }
+    } else if (deseado === NINGUNA || disponibles.has(deseado)) {
         input.value = deseado;
         if (aviso) aviso.classList.add('hidden');
     } else {
@@ -734,11 +744,14 @@ function renderItemsActividades() {
                 </button>`;
             }).join('');
     }).join('');
-    cont.innerHTML = html || '<p class="mp-lista-vacia">Ninguna actividad coincide con la búsqueda.</p>';
+    const hayActividades = C.grupos.some(g => g.items.length);
+    cont.innerHTML = html || (hayActividades
+        ? '<p class="mp-lista-vacia">Ninguna actividad coincide con la búsqueda.</p>'
+        : '<p class="mp-lista-vacia">No tienes actividades asignadas que admitan registros en esta fecha. Pide que te asignen como responsable o recurso.</p>');
 
     if (elegida) {
         if (valor === NINGUNA) {
-            elegida.innerHTML = '<b>Actividad elegida</b>Elige la siguiente actividad de la lista.';
+            elegida.innerHTML = `<b>Actividad elegida</b>${modoLista() && C.lista.length ? 'Elige la siguiente actividad de la lista.' : 'Elige una actividad de la lista.'}`;
         } else {
             const t = valor ? tareaPorId(valor) : null;
             elegida.innerHTML = `<b>Actividad elegida</b>${escapeHtml(nombreCompleto(t))}`;
@@ -1084,6 +1097,8 @@ function evaluarFormularioManpower() {
 
     const dia = bloqueoDelDia(uid, fecha, editId);
     if (dia) return { error: dia, justificar: null };
+    const idAct = document.getElementById('mp-actividad')?.value ?? '';
+    if (!idAct || idAct === NINGUNA) return { error: 'Elige una actividad de la lista: "General" ya no admite horas.', justificar: null };
     const nuevo = clasificarRegistroManpower({ fecha, tarea, hoy, omitirPlazo: esMismaActividad(rEdit, tarea?.id) });
     if (nuevo.bloqueo) return { error: nuevo.bloqueo, justificar: null };
     const existente = rEdit ? bloqueoDe(rEdit) : null;
