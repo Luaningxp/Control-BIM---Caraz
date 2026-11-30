@@ -707,7 +707,7 @@ function calcularWIP(modeladores) {
 
     const idsResp = [...new Set(activas.map(a => a.t.responsable_id).filter(uid => uid && !ids.has(uid)))];
     const filasSup = idsResp.map(uid => {
-        const p = state.perfilesCache.find(x => x.id === uid);
+        const p = state.perfilesTodosCache.find(x => x.id === uid);
         if (!p) return null;
         const serie = porPersona(uid, a => a.t.responsable_id === uid);
         const r = resumen(serie, lim.supervisor);

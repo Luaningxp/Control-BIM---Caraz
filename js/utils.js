@@ -288,6 +288,7 @@ export function colorAvatar(seed) {
 
 // --- MODAL DE CONFIRMACIÓN CON TEXTO ---
 let confirmCallback = null;
+let confirmPalabra = 'Eliminar';
 
 export function confirmDelete(options) {
     return new Promise((resolve) => {
@@ -300,8 +301,17 @@ export function confirmDelete(options) {
         
         if (!modal) { resolve(false); return; }
         
+        // Palabra a escribir: "Eliminar" por defecto; también "Dar de baja", "Cambio"...
+        confirmPalabra = options.palabra || 'Eliminar';
         title.textContent = options.title || 'Confirmar eliminación';
-        message.textContent = options.message || '¿Estás seguro de que quieres eliminar esto?';
+        if (options.messageHtml) message.innerHTML = options.messageHtml;
+        else message.textContent = options.message || '¿Estás seguro de que quieres eliminar esto?';
+        const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+        setTxt('confirm-palabra', confirmPalabra);
+        setTxt('confirm-error-palabra', confirmPalabra);
+        input.placeholder = confirmPalabra;
+        const lbl = document.getElementById('confirm-btn-label');
+        if (lbl) lbl.innerHTML = `<i class="fa-solid ${options.icono || 'fa-trash'} mr-1"></i> ${escapeHtml(options.boton || confirmPalabra)}`;
         input.value = '';
         error.classList.add('hidden');
         btn.disabled = true;
@@ -309,7 +319,7 @@ export function confirmDelete(options) {
         confirmCallback = resolve;
         
         const checkInput = () => {
-            if (input.value.trim() === 'Eliminar') {
+            if (input.value.trim() === confirmPalabra) {
                 btn.disabled = false;
                 error.classList.add('hidden');
             } else {
@@ -335,7 +345,7 @@ window.executeConfirm = function() {
     const input = document.getElementById('confirm-input');
     const error = document.getElementById('confirm-error');
     
-    if (input.value.trim() !== 'Eliminar') {
+    if (input.value.trim() !== confirmPalabra) {
         error.classList.remove('hidden');
         return;
     }

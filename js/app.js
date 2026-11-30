@@ -54,9 +54,17 @@ async function initApp(user) {
     
         const { data: perfil } = await supabaseClient
         .from('perfiles')
-        .select('rol,cargo')
+        .select('*')
         .eq('id', user.id)
         .maybeSingle();
+
+    // Dado de baja (sql/021): Supabase ya no lo deja entrar; si quedó una sesión abierta, se cierra.
+    if (perfil?.dado_de_baja_en) {
+        await supabaseClient.auth.signOut();
+        alert('Tu usuario fue dado de baja. Si crees que es un error, contacta al administrador.');
+        location.reload();
+        return;
+    }
 
     // Normalización estricta del rol.
     // El rol de autorización SOLO viene de `rol`. `cargo` es etiqueta de UI.

@@ -81,18 +81,37 @@ export function renderConfig(container) {
                 <div class="overflow-y-auto max-h-64">
                     <table class="w-full text-left text-xs">
                         <tbody class="divide-y divide-slate-100">
-                            ${(state.perfilesTodosCache || state.perfilesCache).map(p => `
+                            ${usuariosActivos().map(p => `
                                 <tr class="hover:bg-slate-50">
                                     <td class="py-2"><div class="font-semibold">${escapeHtml(p.email)}</div><div class="text-[10px] text-slate-500">${escapeHtml(p.cargo || 'Sin cargo')}</div></td>
                                     <td class="py-2 px-2">${celdaRolUsuario(p)}</td>
                                     <td class="py-2 text-right whitespace-nowrap">
                                         <button onclick="window.openCargoModal('${p.id}')" class="text-sky-600 hover:text-sky-800 mr-2" title="Editar cargo"><i class="fa-solid fa-pen"></i></button>
-                                        ${state.isAdmin ? `<button onclick="window.openPasswordModal('${p.id}')" class="text-amber-600 hover:text-amber-800" title="Cambiar contraseña"><i class="fa-solid fa-key"></i></button>` : ''}
+                                        ${state.isAdmin ? `<button onclick="window.openPasswordModal('${p.id}')" class="text-amber-600 hover:text-amber-800 mr-2" title="Cambiar contraseña"><i class="fa-solid fa-key"></i></button>` : ''}
+                                        ${state.isAdmin && p.id !== state.currentUser?.id ? `
+                                            <button onclick="window.darDeBajaUsuario('${p.id}')" class="text-slate-500 hover:text-slate-800 mr-2" title="Dar de baja"><i class="fa-solid fa-user-slash"></i></button>
+                                            <button onclick="window.eliminarUsuario('${p.id}')" class="text-red-600 hover:text-red-800" title="Eliminar usuario y sus datos"><i class="fa-solid fa-trash"></i></button>` : ''}
                                     </td>
                                 </tr>
                             `).join('')}
                         </tbody>
                     </table>
+                    ${usuariosDeBaja().length ? `
+                    <p class="text-[10px] font-bold text-slate-400 uppercase mt-3 mb-1">Dados de baja</p>
+                    <table class="w-full text-left text-xs">
+                        <tbody class="divide-y divide-slate-100">
+                            ${usuariosDeBaja().map(p => `
+                                <tr class="opacity-70">
+                                    <td class="py-2"><div class="font-semibold line-through">${escapeHtml(p.email)}</div><div class="text-[10px] text-slate-500">${escapeHtml(p.cargo || 'Sin cargo')} · baja ${escapeHtml(String(p.dado_de_baja_en).slice(0, 10))}</div></td>
+                                    <td class="py-2 text-right whitespace-nowrap">
+                                        ${state.isAdmin ? `
+                                            <button onclick="window.reactivarUsuario('${p.id}')" class="text-emerald-600 hover:text-emerald-800 mr-2 text-[10px] font-semibold" title="Reactivar"><i class="fa-solid fa-user-check mr-1"></i>Reactivar</button>
+                                            <button onclick="window.eliminarUsuario('${p.id}')" class="text-red-600 hover:text-red-800" title="Eliminar usuario y sus datos"><i class="fa-solid fa-trash"></i></button>` : ''}
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>` : ''}
                 </div>
             </div>
 
@@ -932,7 +951,12 @@ window.cambiarRolUsuario = async function(userId, sel) {
     if (!state.isAdmin) { sel.value = anterior; toast('Solo los administradores pueden cambiar roles.'); return; }
     const p = (state.perfilesTodosCache || []).find(x => x.id === userId);
     const nombre = (ROLES_USUARIO.find(([v]) => v === nuevo) || [])[1] || nuevo;
-    if (!confirm(`¿Cambiar el rol de ${p?.email || 'este usuario'} a ${nombre}?`)) { sel.value = anterior; return; }
+    const ok = await confirmDelete({
+        title: 'Cambiar rol',
+        messageHtml: `Se cambiará el rol de <b>${escapeHtml(p?.email || 'este usuario')}</b> a <b>${escapeHtml(nombre)}</b>. Sus permisos cambian desde su próximo ingreso.`,
+        palabra: 'Cambio', boton: 'Cambiar rol', icono: 'fa-user-gear'
+    });
+    if (!ok) { sel.value = anterior; return; }
     const { error } = await supabaseClient.rpc('admin_cambiar_rol', { p_usuario: userId, p_rol: nuevo });
     if (error) { sel.value = anterior; toast('Error: ' + error.message); return; }
     await fetchAll(); window.renderView(); toast('Rol actualizado');
@@ -971,4 +995,65 @@ window.saveUsuario = async function(e) {
     window.closeUsuarioModal();
     await fetchAll(); window.renderView();
     toast(`Usuario ${email} creado`);
+};
+
+// --- USUARIOS: DAR DE BAJA, REACTIVAR Y ELIMINAR (solo rol admin; sql/021) ---
+function usuariosActivos() { return (state.perfilesTodosCache || state.perfilesCache || []).filter(p => !p.dado_de_baja_en); }
+function usuariosDeBaja() { return (state.perfilesTodosCache || []).filter(p => p.dado_de_baja_en); }
+const perfilPorId = (id) => (state.perfilesTodosCache || []).find(x => x.id === id);
+
+window.darDeBajaUsuario = async function(userId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden dar de baja usuarios.'); return; }
+    const p = perfilPorId(userId);
+    const ok = await confirmDelete({
+        title: 'Dar de baja',
+        messageHtml: `<b>${escapeHtml(p?.email || '')}</b> ya no podrá iniciar sesión y saldrá de las listas del equipo. Su historial (horas, actividades, reprogramaciones) se conserva y puedes reactivarlo cuando quieras.`,
+        palabra: 'Dar de baja', icono: 'fa-user-slash'
+    });
+    if (!ok) return;
+    const { error } = await supabaseClient.rpc('admin_dar_de_baja', { p_usuario: userId });
+    if (error) { toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Usuario dado de baja');
+};
+
+window.reactivarUsuario = async function(userId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden reactivar usuarios.'); return; }
+    const { error } = await supabaseClient.rpc('admin_reactivar_usuario', { p_usuario: userId });
+    if (error) { toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Usuario reactivado');
+};
+
+window.eliminarUsuario = async function(userId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden eliminar usuarios.'); return; }
+    const p = perfilPorId(userId);
+    const { data: r, error: e1 } = await supabaseClient.rpc('admin_resumen_eliminar', { p_usuario: userId });
+    if (e1) { toast('Error: ' + e1.message); return; }
+    const n = (k) => Number(r?.[k] || 0);
+    const li = (txt) => `<li>${txt}</li>`;
+    const borra = [
+        n('horas_registros') ? li(`<b>${n('horas_registros')}</b> registros de Manpower (${r.horas_total} h)`) : '',
+        n('descansos') ? li(`<b>${n('descansos')}</b> descansos del Roster`) : '',
+        n('descansos_medicos') ? li(`<b>${n('descansos_medicos')}</b> descansos médicos`) : '',
+        n('trabajos_extra') ? li(`<b>${n('trabajos_extra')}</b> trabajos extra`) : '',
+        n('recurso_en') ? li(`Sale como recurso de <b>${n('recurso_en')}</b> actividades`) : '',
+        n('responsable_de') ? li(`<b>${n('responsable_de')}</b> actividades quedan <b>sin responsable</b>`) : ''
+    ].join('');
+    const conserva = [
+        n('actividades_creadas') ? li(`${n('actividades_creadas')} actividades que creó`) : '',
+        n('reprogramaciones') ? li(`${n('reprogramaciones')} reprogramaciones`) : '',
+        n('cambios_cde') ? li(`${n('cambios_cde')} cambios CDE`) : ''
+    ].join('');
+    const ok = await confirmDelete({
+        title: 'Eliminar usuario',
+        messageHtml: `
+            <p>Se eliminará <b>${escapeHtml(p?.email || '')}</b> y <b>toda su data registrada</b>. <b>No se puede deshacer.</b></p>
+            ${borra ? `<p class="mt-2 font-semibold text-red-600">Se borra:</p><ul class="list-disc pl-5 text-xs">${borra}</ul>` : '<p class="mt-2 text-xs">No tiene horas, Roster ni actividades asignadas.</p>'}
+            ${conserva ? `<p class="mt-2 font-semibold">Se conserva sin su nombre:</p><ul class="list-disc pl-5 text-xs">${conserva}</ul>` : ''}
+            <p class="mt-2 text-xs">Las fotos del PPC de semanas cerradas no cambian. Si quieres conservar su historial, mejor dalo de baja.</p>`,
+        palabra: 'Eliminar', icono: 'fa-trash'
+    });
+    if (!ok) return;
+    const { error } = await supabaseClient.rpc('admin_eliminar_usuario', { p_usuario: userId });
+    if (error) { toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Usuario eliminado');
 };

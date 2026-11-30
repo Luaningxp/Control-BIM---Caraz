@@ -96,11 +96,11 @@ export function renderGantt(container) {
         let matchSearch = true;
         const consultas = consultasBusquedaGantt();
         if (consultas.length) {
-            const respPerfil = state.perfilesCache.find(p => p.id === t.responsable_id);
+            const respPerfil = state.perfilesTodosCache.find(p => p.id === t.responsable_id);
             const recursos = (state.actividadRecursosCache || [])
                 .filter(r => r.pendiente_id === t.id)
                 .map(r => {
-                    const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+                    const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
                     return p ? nombreFormateado(p) : '';
                 })
                 .join(' | ');

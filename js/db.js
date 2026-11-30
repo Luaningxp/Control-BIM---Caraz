@@ -16,7 +16,7 @@ export const state = {
     tasksTodasCache: [],     // Incluye archivadas: para nombres en HH históricas y la vista "Archivadas"
     gruposCache: [],
     perfilesCache: [],       // Equipo (sin visitantes): listas de responsables, recursos, Roster, Recursos...
-    perfilesTodosCache: [],  // Todos los usuarios, visitantes incluidos: Configuración > Usuarios
+    perfilesTodosCache: [],  // Todos (visitantes y dados de baja incluidos): Config > Usuarios y nombres en el historial
     propDefsCache: [],
     propValsCache: [],
     manpowerCache: [],
@@ -77,7 +77,8 @@ function setPerfiles(data) {
     state.perfilesTodosCache = data || [];
     // Sin rol o con rol desconocido = visitante (sql/020)
     const EQUIPO = ['admin', 'coordinador_bim', 'supervisor_bim', 'operador'];
-    state.perfilesCache = state.perfilesTodosCache.filter(p => EQUIPO.includes(String(p.rol || '').trim().toLowerCase()));
+    // Dados de baja (sql/021) tampoco: su historial se conserva y se nombra con perfilesTodosCache
+    state.perfilesCache = state.perfilesTodosCache.filter(p => !p.dado_de_baja_en && EQUIPO.includes(String(p.rol || '').trim().toLowerCase()));
 }
 
 export async function fetchCore() {
@@ -85,7 +86,7 @@ export async function fetchCore() {
         const [t, g, p, pd, ar, sub, esp] = await Promise.all([
             supabaseClient.from('pendientes_bim').select('*').order('id', { ascending: false }),
             supabaseClient.from('grupos_bim').select('*').order('nombre'),
-            supabaseClient.from('perfiles').select('id,email,rol,cargo,avatar_url').order('email'),
+            supabaseClient.from('perfiles').select('*').order('email'),
             supabaseClient.from('propiedades_def').select('*').eq('activo', true).order('orden'),
             supabaseClient.from('actividad_recursos').select('*'),
             supabaseClient.from('subcontratas').select('*').eq('activo', true).order('nombre'),
@@ -339,7 +340,7 @@ export async function fetchAll() {
             const [t, g, p, pd, pv, m, ar, pl, ap, ca, tc, sn, de, fe, te, sub, dm, rp, esp] = await Promise.all([
             supabaseClient.from('pendientes_bim').select('*').order('id', { ascending: false }),
             supabaseClient.from('grupos_bim').select('*').order('nombre'),
-            supabaseClient.from('perfiles').select('id,email,rol,cargo,avatar_url').order('email'),
+            supabaseClient.from('perfiles').select('*').order('email'),
             supabaseClient.from('propiedades_def').select('*').eq('activo', true).order('orden'),
             supabaseClient.from('propiedades_valores').select('*'),
             supabaseClient.from('manpower_registros').select('*').order('fecha', { ascending: false }),

@@ -29,7 +29,8 @@ export const MIGRACIONES = [
     { numero: 17, nombre: '017_modeladores_cierran',             titulo: 'Modeladores cierran, reabren y corrigen sus actividades (con historial)' },
     { numero: 18, nombre: '018_planificar_sin_reprogramar',      titulo: 'Es planificación, no registrar (línea base sin reprogramación)' },
     { numero: 19, nombre: '019_manpower_sin_general',            titulo: 'Manpower: nadie registra horas en General' },
-    { numero: 20, nombre: '020_rol_visitante_usuarios',          titulo: 'Rol visitante (solo lectura) y alta de usuarios con rol' }
+    { numero: 20, nombre: '020_rol_visitante_usuarios',          titulo: 'Rol visitante (solo lectura) y alta de usuarios con rol' },
+    { numero: 21, nombre: '021_usuarios_baja_eliminar',          titulo: 'Usuarios: dar de baja, reactivar y eliminar' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno

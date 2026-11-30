@@ -35,6 +35,7 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 018 | `018_planificar_sin_reprogramar.sql` | opción "Es planificación, no registrar" (solo admin): la línea base pasa a la fecha nueva sin crear reprogramación |
 | 019 | `019_manpower_sin_general.sql` | Manpower: nadie registra horas en "General" (sin actividad); lo ya registrado se conserva. Consulta de apoyo: `consulta_hh_general.sql` |
 | 020 | `020_rol_visitante_usuarios.sql` | rol visitante (solo lectura: no escribe en ninguna tabla); Configuración > Usuarios: añadir usuario con rol y cambiar rol (solo admin). Al final lista los usuarios sin rol válido, que quedan como visitantes |
+| 021 | `021_usuarios_baja_eliminar.sql` | Configuración > Usuarios (solo admin): dar de baja (sin acceso, historial intacto, se reactiva) y eliminar (borra horas, Roster y asignaciones; no se deshace) |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.

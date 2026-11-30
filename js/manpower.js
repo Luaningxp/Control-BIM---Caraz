@@ -139,7 +139,7 @@ export function renderMiTrabajo(container) {
                         <div class="flex items-center gap-1 mt-2">
                             <span class="text-[10px] text-slate-400 mr-1">Equipo:</span>
                             ${equipo.map(r => {
-                                const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+                                const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
                                 if (!p) return '';
                                 return `<div class="w-5 h-5 rounded-full ${colorAvatar(p.id)} text-white text-[8px] font-bold flex items-center justify-center ring-1 ring-white" title="${escapeHtml(nombreFormateado(p))}">${getIniciales(nombreFormateado(p)).toUpperCase()}</div>`;
                             }).join('') || '<span class="text-[10px] text-slate-300 italic">Sin recursos</span>'}
@@ -430,7 +430,7 @@ export function renderManpower(container) {
 
     registros = registros.filter(r => {
         const t = tareaPorId(r.pendiente_id);
-        const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+        const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
         const nombre = p ? nombreFormateado(p) : 'Desconocido';
         const grupo = t ? (t.grupo || '') : '';
         const actividad = t ? t.actividad : 'General';
@@ -496,7 +496,7 @@ export function renderManpower(container) {
                 <tbody class="divide-y divide-slate-100">
                     ${registros.map(r => {
                         const t = tareaPorId(r.pendiente_id);
-                        const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+                        const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
                         const nombre = p ? nombreFormateado(p) : 'Desconocido';
                         const pct = parseFloat(r.porcentaje_dia || 0);
                         const horas = pctAHoras(pct);
@@ -1305,7 +1305,7 @@ window.deleteManpower = async function(id) {
     const bloqueoEl = registroBloqueadoPara(r);
     if (bloqueoEl) { toast(bloqueoEl + ' Pide la corrección a un administrador.'); return; }
     
-    const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+    const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
     const t = tareaPorId(r.pendiente_id);
     const nombreUsuario = p ? nombreFormateado(p) : 'Desconocido';
     const nombreActividad = t ? t.actividad : 'General';

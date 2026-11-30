@@ -12,7 +12,7 @@ import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramac
 function getRecursosDeTarea(pendienteId) {
     return (state.actividadRecursosCache || [])
         .filter(r => r.pendiente_id === pendienteId)
-        .map(r => state.perfilesCache.find(p => p.id === r.usuario_id))
+        .map(r => state.perfilesTodosCache.find(p => p.id === r.usuario_id))
         .filter(Boolean);
 }
 
@@ -42,7 +42,7 @@ function actualizarChipsUI() {
     }
     const { carga } = calcularCargaModeladores();
     box.innerHTML = Array.from(recursosSeleccionados).map(uid => {
-        const p = state.perfilesCache.find(x => x.id === uid);
+        const p = state.perfilesTodosCache.find(x => x.id === uid);
         if (!p) return '';
         const nombre = nombreFormateado(p);
         const info = carga[p.id];
@@ -520,13 +520,13 @@ function getProcessedTasks() {
         const q = tableState.filters.search.toLowerCase().trim();
         result = result.filter(t => {
             // 1. Nombre del responsable
-            const nombreResp = (nombreResponsable(t, state.perfilesCache) || '').toLowerCase();
+            const nombreResp = (nombreResponsable(t, state.perfilesTodosCache) || '').toLowerCase();
             
             // 2. Nombres de los recursos
             const nombresRecursos = state.actividadRecursosCache
                 .filter(r => r.pendiente_id === t.id)
                 .map(r => {
-                    const perfil = state.perfilesCache.find(p => p.id === r.usuario_id);
+                    const perfil = state.perfilesTodosCache.find(p => p.id === r.usuario_id);
                     return perfil ? nombreFormateado(perfil).toLowerCase() : '';
                 })
                 .join(' ');
@@ -632,7 +632,7 @@ function renderArchivadas(container) {
         .filter(t => t.archivada_en)
         .filter(t => !q || String(t.actividad || '').toLowerCase().includes(q) || String(t.codigo_contenedor || '').toLowerCase().includes(q))
         .sort((a, b) => String(b.archivada_en).localeCompare(String(a.archivada_en)));
-    const quien = (uid) => { const p = state.perfilesCache.find(x => x.id === uid); return p ? nombreFormateado(p) : '—'; };
+    const quien = (uid) => { const p = state.perfilesTodosCache.find(x => x.id === uid); return p ? nombreFormateado(p) : '—'; };
     const cuando = (ts) => ts ? new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ts)) : '–';
 
     container.innerHTML = `
@@ -795,7 +795,7 @@ export function renderTabla(container) {
                                         case 'actividad': contenido = `<td data-col="actividad" class="p-3 truncate ${stickyClass}" style="${colStyle('actividad')} ${stickyStyle}" title="${escapeHtml(t.actividad)}"><div class="font-medium text-slate-900 dark:text-slate-100 text-[12px] flex items-center gap-1.5"><span class="truncate">${escapeHtml(t.actividad)}</span>${badgeReprogramada(t.id)}</div>${t.nota ? `<div class="text-[10px] text-slate-400 italic mt-0.5 line-clamp-1">${escapeHtml(t.nota)}</div>` : ''}</td>`; break;
                                         case 'especialidad': contenido = `<td data-col="especialidad" class="p-3 text-slate-500 dark:text-slate-400 text-[11px] truncate" style="${colStyle('especialidad')}">${escapeHtml(nombreEspecialidad(t.especialidad_id))}</td>`; break;
                                         case 'grupo': contenido = `<td data-col="grupo" class="p-3 text-slate-500 dark:text-slate-400 text-[11px] truncate" style="${colStyle('grupo')}">${escapeHtml(t.grupo || '-')}</td>`; break;
-                                        case 'responsable': contenido = `<td data-col="responsable" class="p-3 text-slate-600 dark:text-slate-300 text-[11px] truncate" style="${colStyle('responsable')}">${escapeHtml(nombreResponsable(t, state.perfilesCache))}</td>`; break;
+                                        case 'responsable': contenido = `<td data-col="responsable" class="p-3 text-slate-600 dark:text-slate-300 text-[11px] truncate" style="${colStyle('responsable')}">${escapeHtml(nombreResponsable(t, state.perfilesTodosCache))}</td>`; break;
                                         case 'recursos': contenido = `<td data-col="recursos" class="p-3 truncate" style="${colStyle('recursos')}"><div class="flex -space-x-2">${getRecursosDeTarea(t.id).map(p => `<div class="w-6 h-6 rounded-full ${colorAvatar(p.id)} text-white text-[9px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-slate-800" title="${escapeHtml(nombreFormateado(p))}">${getIniciales(nombreFormateado(p)).toUpperCase()}</div>`).join('') || '<span class="text-slate-300 text-[10px] italic">-</span>'}</div></td>`; break;
                                         case 'planos': contenido = `<td data-col="planos" class="p-3 truncate" style="${colStyle('planos')}"><div class="flex flex-wrap gap-1">${(state.actividadPlanosCache||[]).filter(ap => ap.pendiente_id === t.id).map(ap => { const plano = (state.planosCache||[]).find(p => p.id === ap.plano_id); return plano ? `<span class="px-1.5 py-0.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 rounded text-[10px] font-medium" title="${escapeHtml(plano.titulo)}">${escapeHtml(plano.codigo.split('-').pop())}</span>` : ''; }).join('') || '<span class="text-slate-300 text-[10px]">-</span>'}</div></td>`; break;
                                         case 'importancia': contenido = `<td data-col="importancia" class="p-3 text-slate-600 dark:text-slate-300 text-[11px] truncate" style="${colStyle('importancia')}">${t.importancia || 'Medio'}</td>`; break;
@@ -1415,7 +1415,7 @@ async function renderHistorialEstados(pendienteId) {
     }
     const quien = (uid) => {
         if (!uid) return 'Sistema / SQL';
-        const p = (state.perfilesCache || []).find(x => x.id === uid);
+        const p = (state.perfilesTodosCache || []).find(x => x.id === uid);
         return p ? (nombreFormateado(p) || p.email) : 'Usuario desconocido';
     };
     const fecha = (d) => d ? fmtDate(d) : '—';
@@ -1543,7 +1543,7 @@ export async function saveTask(e) {
 
     const id = document.getElementById('task-id').value;
     const respId = document.getElementById('task-responsable').value || null;
-    const respPerfil = respId ? state.perfilesCache.find(p => p.id === respId) : null;
+    const respPerfil = respId ? state.perfilesTodosCache.find(p => p.id === respId) : null;
     
     const fechaFinProgramada = document.getElementById('task-fecha-fin').value;
     const previaTarea = id ? state.tasksCache.find(t => String(t.id) === String(id)) : null;

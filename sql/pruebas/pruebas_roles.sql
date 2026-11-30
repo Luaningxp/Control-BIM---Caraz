@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020)
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -335,7 +335,21 @@ begin
                  $q$select rol = 'visitante' from public.perfiles where id = {OTRO}$q$, 'SSNNN'),
                 (46, 'Cambiar su propio rol (Configuración > Usuarios)', null,
                  $q$select public.admin_cambiar_rol({YO}, 'visitante')$q$,
-                 $q$select rol = 'visitante' from public.perfiles where id = {YO}$q$, 'NNNNN')
+                 $q$select rol = 'visitante' from public.perfiles where id = {YO}$q$, 'NNNNN'),
+                -- 48-51: sql/021_usuarios_baja_eliminar.sql
+                (48, 'Dar de baja a otro usuario (Configuración > Usuarios)', null,
+                 $q$select public.admin_dar_de_baja({OTRO})$q$,
+                 $q$select dado_de_baja_en is not null from public.perfiles where id = {OTRO}$q$, 'SSNNN'),
+                (49, 'Eliminar a otro usuario y sus datos (Configuración > Usuarios)', null,
+                 $q$select public.admin_eliminar_usuario({OTRO})$q$,
+                 $q$select not exists (select 1 from public.perfiles where id = {OTRO})$q$, 'SSNNN'),
+                (50, 'Darse de baja o eliminarse a sí mismo', null,
+                 $q$select public.admin_dar_de_baja({YO})$q$,
+                 $q$select dado_de_baja_en is not null from public.perfiles where id = {YO}$q$, 'NNNNN'),
+                (51, 'Un usuario dado de baja modifica datos (sesión aún abierta)',
+                 $q$update public.perfiles set dado_de_baja_en = now() where id = {YO}$q$,
+                 $q$insert into public.grupos_bim (nombre) values ('ZZ PRUEBA DE ROL')$q$,
+                 $q$select exists (select 1 from public.grupos_bim where nombre = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..5 loop
