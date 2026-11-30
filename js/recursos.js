@@ -1,7 +1,7 @@
 import { state, tareaPorId } from './db.js';
 import { toast, fmtDate, escapeHtml, nombreFormateado, getIniciales, colorAvatar, today, hoyLima, isoLocal, sumarDias, lunesDeSemana, domingoDeSemana, latenciaPromedio } from './utils.js';
 import { esDiaLaborable, tipoDia } from './roster.js';
-import { armarReporteModeladores, exportarPDFModeladores } from './reporte-modeladores.js';
+import { armarReporteModeladores, exportarPDFModeladores, PERIODOS_REPORTE } from './reporte-modeladores.js';
 
 const HORAS_POR_100 = 9.3333;
 function pctAHoras(pct) { return (parseFloat(pct || 0) * HORAS_POR_100) / 100; }
@@ -859,9 +859,20 @@ function seccionRiesgo(rg) {
                 <div class="flex flex-wrap items-center gap-3 text-xs whitespace-nowrap">
                     <div class="flex items-center gap-1" title="Actividades planificadas por modelador y semana, para presentar a residencia">
                         <select id="rep-mod-semanas" class="text-xs border rounded px-1 py-1">
-                            <option value="4" selected>4 semanas + en curso</option>
-                            <option value="8">8 semanas + en curso</option>
-                            <option value="12">12 semanas + en curso</option>
+                            <optgroup label="Historial">
+                                <option value="h4">4 semanas + en curso</option>
+                                <option value="h8">8 semanas + en curso</option>
+                                <option value="h12">12 semanas + en curso</option>
+                            </optgroup>
+                            <optgroup label="Proyección">
+                                <option value="p2">En curso + 2 próximas</option>
+                                <option value="p4" selected>En curso + 4 próximas</option>
+                                <option value="p6">En curso + 6 próximas (lookahead)</option>
+                                <option value="p8">En curso + 8 próximas</option>
+                            </optgroup>
+                            <optgroup label="Ventana">
+                                <option value="v4">4 atrás + en curso + 4 adelante</option>
+                            </optgroup>
                         </select>
                         <button onclick="window.exportarReporteModeladores()" class="px-3 py-1.5 bg-sky-600 text-white rounded-lg text-xs font-semibold hover:bg-sky-700 transition"><i class="fa-solid fa-file-pdf mr-1"></i>Exportar PDF</button>
                     </div>
@@ -896,14 +907,16 @@ function seccionRiesgo(rg) {
 // Botón "Exportar PDF": actividades planificadas por modelador y semana (para residencia).
 window.exportarReporteModeladores = function () {
     try {
-        const nCerradas = Number(document.getElementById('rep-mod-semanas')?.value) || 4;
+        const periodo = PERIODOS_REPORTE[document.getElementById('rep-mod-semanas')?.value] || PERIODOS_REPORTE.p4;
         const datos = armarReporteModeladores({
             modeladores: state.perfilesCache.filter(esModeladorPerfil),
             tareas: state.tasksCache,
             recursos: state.actividadRecursosCache,
             especialidades: state.especialidadesTodasCache,
-            nCerradas,
-            esLaborable: esDiaLaborable
+            atras: periodo.atras,
+            adelante: periodo.adelante,
+            esLaborable: esDiaLaborable,
+            limiteWIP: limitesWIP().modelador
         });
         exportarPDFModeladores(datos);
     } catch (e) {
