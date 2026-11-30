@@ -27,7 +27,7 @@ export function renderEisenhower(container) {
                             <div class="bg-white rounded border border-slate-200 p-2 text-[11px]">
                                 <p class="font-medium text-slate-800 leading-snug line-clamp-2">${escapeHtml(t.actividad)}</p>
                                 <div class="flex justify-between items-center mt-1 text-[10px] text-slate-500">
-                                    <span>${escapeHtml(nombreResponsable(t, state.perfilesCache))}</span>
+                                    <span>${escapeHtml(nombreResponsable(t, state.perfilesTodosCache))}</span>
                                     <span>${t.fecha_fin ? fmtDate(t.fecha_fin) : 'sin fecha'}</span>
                                 </div>
                             </div>

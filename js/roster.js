@@ -10,6 +10,7 @@ let rosterState = {
 };
 
 function puedeEditarRoster() {
+    if (state.isVisitante) return false;   // solo lectura (sql/020)
     const cargo = (state.currentCargo || '').toLowerCase();
     return state.isAdmin
         || state.isCoordinador

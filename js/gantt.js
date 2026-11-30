@@ -96,11 +96,11 @@ export function renderGantt(container) {
         let matchSearch = true;
         const consultas = consultasBusquedaGantt();
         if (consultas.length) {
-            const respPerfil = state.perfilesCache.find(p => p.id === t.responsable_id);
+            const respPerfil = state.perfilesTodosCache.find(p => p.id === t.responsable_id);
             const recursos = (state.actividadRecursosCache || [])
                 .filter(r => r.pendiente_id === t.id)
                 .map(r => {
-                    const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+                    const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
                     return p ? nombreFormateado(p) : '';
                 })
                 .join(' | ');
@@ -407,9 +407,9 @@ function inicializarGantt(tareas) {
                             <p><b class="text-slate-700">Fin:</b> ${fmtDate(original.fecha_fin)}</p>
                             <p><b class="text-slate-700">Estado:</b> <span style="color: ${color}; font-weight: 700;">${escapeHtml(original.estado)}</span></p>
                         </div>
-                        ${(canEdit(original) || puedeDuplicar()) ? `
+                        ${(canEdit(original) || puedeDuplicar() || state.isVisitante) ? `
                         <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                            <span class="text-[10px] text-slate-400">${canEdit(original) ? '<i class="fa-solid fa-pen-to-square mr-1"></i>Doble clic para editar' : ''}</span>
+                            <span class="text-[10px] text-slate-400">${canEdit(original) ? '<i class="fa-solid fa-pen-to-square mr-1"></i>Doble clic para editar' : state.isVisitante ? '<i class="fa-solid fa-eye mr-1"></i>Doble clic para ver la ficha' : ''}</span>
                             ${puedeDuplicar() ? `<button type="button" onmousedown="event.stopPropagation()" onclick="event.stopPropagation(); window.ganttDuplicar(${original.id})" class="px-2 py-0.5 rounded border border-indigo-200 text-indigo-600 hover:bg-indigo-50 text-[11px] font-semibold whitespace-nowrap"><i class="fa-solid fa-copy mr-1"></i>Duplicar</button>` : ''}
                         </div>` : ''}
                     </div>
@@ -510,7 +510,7 @@ function abrirEdicionDesdeGantt(task) {
     if (!task || task._isToday || task.id === 'today-line') return;
     const t = state.tasksCache.find(x => String(x.id) === String(task.id));
     if (!t) return;
-    if (!canEdit(t)) {
+    if (!canEdit(t) && !state.isVisitante) {
         toast('No tienes permiso para editar esta actividad');
         return;
     }

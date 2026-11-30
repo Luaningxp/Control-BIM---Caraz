@@ -74,21 +74,44 @@ export function renderConfig(container) {
 
             <!-- 3. USUARIOS -->
             <div class="card p-4">
-                <h3 class="font-bold text-sm text-slate-800 mb-3">Usuarios</h3>
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="font-bold text-sm text-slate-800">Usuarios</h3>
+                    ${state.isAdmin ? `<button onclick="window.openUsuarioModal()" class="px-2 py-1 bg-sky-600 text-white text-xs rounded hover:bg-sky-700">+ Añadir usuario</button>` : ''}
+                </div>
                 <div class="overflow-y-auto max-h-64">
                     <table class="w-full text-left text-xs">
                         <tbody class="divide-y divide-slate-100">
-                            ${state.perfilesCache.map(p => `
+                            ${usuariosActivos().map(p => `
                                 <tr class="hover:bg-slate-50">
                                     <td class="py-2"><div class="font-semibold">${escapeHtml(p.email)}</div><div class="text-[10px] text-slate-500">${escapeHtml(p.cargo || 'Sin cargo')}</div></td>
+                                    <td class="py-2 px-2">${celdaRolUsuario(p)}</td>
                                     <td class="py-2 text-right whitespace-nowrap">
                                         <button onclick="window.openCargoModal('${p.id}')" class="text-sky-600 hover:text-sky-800 mr-2" title="Editar cargo"><i class="fa-solid fa-pen"></i></button>
-                                        ${state.isAdmin ? `<button onclick="window.openPasswordModal('${p.id}')" class="text-amber-600 hover:text-amber-800" title="Cambiar contraseña"><i class="fa-solid fa-key"></i></button>` : ''}
+                                        ${state.isAdmin ? `<button onclick="window.openPasswordModal('${p.id}')" class="text-amber-600 hover:text-amber-800 mr-2" title="Cambiar contraseña"><i class="fa-solid fa-key"></i></button>` : ''}
+                                        ${state.isAdmin && p.id !== state.currentUser?.id ? `
+                                            <button onclick="window.darDeBajaUsuario('${p.id}')" class="text-slate-500 hover:text-slate-800 mr-2" title="Dar de baja"><i class="fa-solid fa-user-slash"></i></button>
+                                            <button onclick="window.eliminarUsuario('${p.id}')" class="text-red-600 hover:text-red-800" title="Eliminar usuario y sus datos"><i class="fa-solid fa-trash"></i></button>` : ''}
                                     </td>
                                 </tr>
                             `).join('')}
                         </tbody>
                     </table>
+                    ${usuariosDeBaja().length ? `
+                    <p class="text-[10px] font-bold text-slate-400 uppercase mt-3 mb-1">Dados de baja</p>
+                    <table class="w-full text-left text-xs">
+                        <tbody class="divide-y divide-slate-100">
+                            ${usuariosDeBaja().map(p => `
+                                <tr class="opacity-70">
+                                    <td class="py-2"><div class="font-semibold line-through">${escapeHtml(p.email)}</div><div class="text-[10px] text-slate-500">${escapeHtml(p.cargo || 'Sin cargo')} · baja ${escapeHtml(String(p.dado_de_baja_en).slice(0, 10))}</div></td>
+                                    <td class="py-2 text-right whitespace-nowrap">
+                                        ${state.isAdmin ? `
+                                            <button onclick="window.reactivarUsuario('${p.id}')" class="text-emerald-600 hover:text-emerald-800 mr-2 text-[10px] font-semibold" title="Reactivar"><i class="fa-solid fa-user-check mr-1"></i>Reactivar</button>
+                                            <button onclick="window.eliminarUsuario('${p.id}')" class="text-red-600 hover:text-red-800" title="Eliminar usuario y sus datos"><i class="fa-solid fa-trash"></i></button>` : ''}
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>` : ''}
                 </div>
             </div>
 
@@ -481,13 +504,33 @@ function renderModales() {
             </div>
         </div>
 
+        <div id="modal-usuario" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-40">
+            <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
+                <h3 class="font-bold text-sm text-slate-800">Añadir usuario</h3>
+                <form onsubmit="window.saveUsuario(event)" class="space-y-3 text-xs">
+                    <div><label class="block font-semibold text-slate-600 mb-1">Correo *</label><input type="email" id="usuario-email" required class="inp" placeholder="nombre@empresa.com"></div>
+                    <div><label class="block font-semibold text-slate-600 mb-1">Contraseña inicial *</label><input type="text" id="usuario-password" required minlength="6" class="inp" placeholder="Mínimo 6 caracteres"></div>
+                    <div><label class="block font-semibold text-slate-600 mb-1">Rol *</label><select id="usuario-rol" required class="inp">${opcionesRol('operador')}</select></div>
+                    <div><label class="block font-semibold text-slate-600 mb-1">Cargo</label><select id="usuario-cargo" class="inp"><option value="">— Sin cargo —</option><option>BIM Manager</option><option>Coordinador BIM</option><option>Supervisor BIM</option><option>Modelador BIM</option><option>Visitante</option></select></div>
+                    <div class="text-[10px] text-slate-500 bg-slate-50 p-2 rounded border border-slate-200">
+                        <i class="fa-solid fa-circle-info mr-1 text-sky-600"></i>
+                        El usuario queda activo al instante (no se envía correo). Comparte la contraseña de forma privada.
+                    </div>
+                    <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                        <button type="button" onclick="window.closeUsuarioModal()" class="px-3 py-1.5 border border-slate-300 rounded text-slate-600">Cancelar</button>
+                        <button type="submit" id="btn-save-usuario" class="px-4 py-1.5 bg-sky-600 text-white font-semibold rounded hover:bg-sky-700">Crear usuario</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <div id="modal-cargo" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-40">
             <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
                 <h3 class="font-bold text-sm text-slate-800">Editar cargo</h3>
                 <form onsubmit="window.saveCargo(event)" class="space-y-3 text-xs">
                     <input type="hidden" id="cargo-user-id">
                     <p id="cargo-user-email" class="text-slate-500"></p>
-                    <div><label class="block font-semibold text-slate-600 mb-1">Cargo</label><select id="cargo-value" class="inp"><option value="">— Sin cargo —</option><option>BIM Manager</option><option>Coordinador BIM</option><option>Supervisor BIM</option><option>Modelador BIM</option></select></div>
+                    <div><label class="block font-semibold text-slate-600 mb-1">Cargo</label><select id="cargo-value" class="inp"><option value="">— Sin cargo —</option><option>BIM Manager</option><option>Coordinador BIM</option><option>Supervisor BIM</option><option>Modelador BIM</option><option>Visitante</option></select></div>
                     <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
                         <button type="button" onclick="window.closeCargoModal()" class="px-3 py-1.5 border border-slate-300 rounded text-slate-600">Cancelar</button>
                         <button type="submit" class="px-4 py-1.5 bg-sky-600 text-white font-semibold rounded hover:bg-sky-700">Guardar</button>
@@ -618,7 +661,7 @@ export async function deleteProp(id) {
     toast('Parámetro eliminado');
 }
 export function openCargoModal(userId) {
-    const p = state.perfilesCache.find(x => x.id === userId);
+    const p = (state.perfilesTodosCache || state.perfilesCache).find(x => x.id === userId);
     if (!p) return;
     document.getElementById('cargo-user-id').value = p.id;
     document.getElementById('cargo-user-email').innerText = p.email;
@@ -762,7 +805,7 @@ window.reactivarEspecialidad = async function(id) {
 // --- CAMBIO DE CONTRASEÑA (solo admin) ---
 window.openPasswordModal = function(userId) {
     if (!state.isAdmin) { toast('Solo el administrador puede cambiar contraseñas.'); return; }
-    const p = state.perfilesCache.find(x => x.id === userId);
+    const p = (state.perfilesTodosCache || state.perfilesCache).find(x => x.id === userId);
     if (!p) return;
     document.getElementById('password-user-id').value = p.id;
     document.getElementById('password-user-email').innerText = p.email;
@@ -871,4 +914,146 @@ window.guardarMetaPPC = async () => {
     if (error) { toast('No se pudo guardar: ' + error.message + ' (¿ejecutaste sql/003_parametros_app.sql?)'); return; }
     await fetchParametros();
     toast('Meta de PPC guardada.');
+};
+
+// --- USUARIOS: ROL Y ALTA (solo rol admin = admin o coordinador; sql/020) ---
+// El rol interno "operador" se muestra como Modelador.
+const ROLES_USUARIO = [
+    ['admin', 'Admin'],
+    ['coordinador_bim', 'Coordinador BIM'],
+    ['supervisor_bim', 'Supervisor BIM'],
+    ['operador', 'Modelador'],
+    ['visitante', 'Visitante (solo lectura)']
+];
+
+function rolNormalizado(p) {
+    const r = String(p?.rol || '').trim().toLowerCase();
+    return ROLES_USUARIO.some(([v]) => v === r) ? r : 'visitante';
+}
+
+function opcionesRol(sel) {
+    return ROLES_USUARIO.map(([v, n]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${n}</option>`).join('');
+}
+
+function celdaRolUsuario(p) {
+    const rol = rolNormalizado(p);
+    const nombre = (ROLES_USUARIO.find(([v]) => v === rol) || [])[1] || rol;
+    const esYo = p.id === state.currentUser?.id;
+    if (!state.isAdmin || esYo) {
+        return `<span class="text-[10px] font-semibold text-slate-600" ${esYo && state.isAdmin ? 'title="No puedes cambiar tu propio rol"' : ''}>${escapeHtml(nombre)}</span>`;
+    }
+    return `<select onchange="window.cambiarRolUsuario('${p.id}', this)" data-rol-actual="${rol}" class="border border-slate-300 rounded px-1 py-0.5 text-[10px]">${opcionesRol(rol)}</select>`;
+}
+
+window.cambiarRolUsuario = async function(userId, sel) {
+    const nuevo = sel.value;
+    const anterior = sel.dataset.rolActual;
+    if (!state.isAdmin) { sel.value = anterior; toast('Solo los administradores pueden cambiar roles.'); return; }
+    const p = (state.perfilesTodosCache || []).find(x => x.id === userId);
+    const nombre = (ROLES_USUARIO.find(([v]) => v === nuevo) || [])[1] || nuevo;
+    const ok = await confirmDelete({
+        title: 'Cambiar rol',
+        messageHtml: `Se cambiará el rol de <b>${escapeHtml(p?.email || 'este usuario')}</b> a <b>${escapeHtml(nombre)}</b>. Sus permisos cambian desde su próximo ingreso.`,
+        palabra: 'Cambio', boton: 'Cambiar rol', icono: 'fa-user-gear'
+    });
+    if (!ok) { sel.value = anterior; return; }
+    const { error } = await supabaseClient.rpc('admin_cambiar_rol', { p_usuario: userId, p_rol: nuevo });
+    if (error) { sel.value = anterior; toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Rol actualizado');
+};
+
+window.openUsuarioModal = function() {
+    if (!state.isAdmin) { toast('Solo los administradores pueden crear usuarios.'); return; }
+    document.getElementById('usuario-email').value = '';
+    document.getElementById('usuario-password').value = '';
+    document.getElementById('usuario-rol').value = 'operador';
+    document.getElementById('usuario-cargo').value = '';
+    document.getElementById('modal-usuario').classList.remove('hidden');
+    document.getElementById('modal-usuario').classList.add('flex');
+};
+
+window.closeUsuarioModal = function() {
+    document.getElementById('modal-usuario').classList.add('hidden');
+    document.getElementById('modal-usuario').classList.remove('flex');
+};
+
+window.saveUsuario = async function(e) {
+    e.preventDefault();
+    if (!state.isAdmin) { toast('Solo los administradores pueden crear usuarios.'); return; }
+    const email = document.getElementById('usuario-email').value.trim().toLowerCase();
+    const password = document.getElementById('usuario-password').value;
+    const rol = document.getElementById('usuario-rol').value;
+    const cargo = document.getElementById('usuario-cargo').value || null;
+    if (password.length < 6) { toast('La contraseña debe tener al menos 6 caracteres.'); return; }
+    const btn = document.getElementById('btn-save-usuario');
+    if (btn) btn.disabled = true;
+    const { error } = await supabaseClient.rpc('admin_crear_usuario', {
+        p_email: email, p_password: password, p_rol: rol, p_cargo: cargo
+    });
+    if (btn) btn.disabled = false;
+    if (error) { toast('Error: ' + error.message); return; }
+    window.closeUsuarioModal();
+    await fetchAll(); window.renderView();
+    toast(`Usuario ${email} creado`);
+};
+
+// --- USUARIOS: DAR DE BAJA, REACTIVAR Y ELIMINAR (solo rol admin; sql/021) ---
+function usuariosActivos() { return (state.perfilesTodosCache || state.perfilesCache || []).filter(p => !p.dado_de_baja_en); }
+function usuariosDeBaja() { return (state.perfilesTodosCache || []).filter(p => p.dado_de_baja_en); }
+const perfilPorId = (id) => (state.perfilesTodosCache || []).find(x => x.id === id);
+
+window.darDeBajaUsuario = async function(userId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden dar de baja usuarios.'); return; }
+    const p = perfilPorId(userId);
+    const ok = await confirmDelete({
+        title: 'Dar de baja',
+        messageHtml: `<b>${escapeHtml(p?.email || '')}</b> ya no podrá iniciar sesión y saldrá de las listas del equipo. Su historial (horas, actividades, reprogramaciones) se conserva y puedes reactivarlo cuando quieras.`,
+        palabra: 'Dar de baja', icono: 'fa-user-slash'
+    });
+    if (!ok) return;
+    const { error } = await supabaseClient.rpc('admin_dar_de_baja', { p_usuario: userId });
+    if (error) { toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Usuario dado de baja');
+};
+
+window.reactivarUsuario = async function(userId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden reactivar usuarios.'); return; }
+    const { error } = await supabaseClient.rpc('admin_reactivar_usuario', { p_usuario: userId });
+    if (error) { toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Usuario reactivado');
+};
+
+window.eliminarUsuario = async function(userId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden eliminar usuarios.'); return; }
+    const p = perfilPorId(userId);
+    const { data: r, error: e1 } = await supabaseClient.rpc('admin_resumen_eliminar', { p_usuario: userId });
+    if (e1) { toast('Error: ' + e1.message); return; }
+    const n = (k) => Number(r?.[k] || 0);
+    const li = (txt) => `<li>${txt}</li>`;
+    const borra = [
+        n('horas_registros') ? li(`<b>${n('horas_registros')}</b> registros de Manpower (${r.horas_total} h)`) : '',
+        n('descansos') ? li(`<b>${n('descansos')}</b> descansos del Roster`) : '',
+        n('descansos_medicos') ? li(`<b>${n('descansos_medicos')}</b> descansos médicos`) : '',
+        n('trabajos_extra') ? li(`<b>${n('trabajos_extra')}</b> trabajos extra`) : '',
+        n('recurso_en') ? li(`Sale como recurso de <b>${n('recurso_en')}</b> actividades`) : '',
+        n('responsable_de') ? li(`<b>${n('responsable_de')}</b> actividades quedan <b>sin responsable</b>`) : ''
+    ].join('');
+    const conserva = [
+        n('actividades_creadas') ? li(`${n('actividades_creadas')} actividades que creó`) : '',
+        n('reprogramaciones') ? li(`${n('reprogramaciones')} reprogramaciones`) : '',
+        n('cambios_cde') ? li(`${n('cambios_cde')} cambios CDE`) : ''
+    ].join('');
+    const ok = await confirmDelete({
+        title: 'Eliminar usuario',
+        messageHtml: `
+            <p>Se eliminará <b>${escapeHtml(p?.email || '')}</b> y <b>toda su data registrada</b>. <b>No se puede deshacer.</b></p>
+            ${borra ? `<p class="mt-2 font-semibold text-red-600">Se borra:</p><ul class="list-disc pl-5 text-xs">${borra}</ul>` : '<p class="mt-2 text-xs">No tiene horas, Roster ni actividades asignadas.</p>'}
+            ${conserva ? `<p class="mt-2 font-semibold">Se conserva sin su nombre:</p><ul class="list-disc pl-5 text-xs">${conserva}</ul>` : ''}
+            <p class="mt-2 text-xs">Las fotos del PPC de semanas cerradas no cambian. Si quieres conservar su historial, mejor dalo de baja.</p>`,
+        palabra: 'Eliminar', icono: 'fa-trash'
+    });
+    if (!ok) return;
+    const { error } = await supabaseClient.rpc('admin_eliminar_usuario', { p_usuario: userId });
+    if (error) { toast('Error: ' + error.message); return; }
+    await fetchAll(); window.renderView(); toast('Usuario eliminado');
 };

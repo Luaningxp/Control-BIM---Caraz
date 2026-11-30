@@ -743,7 +743,7 @@ function renderFlujo() {
 // PERSONAS
 // ------------------------------------------------------------------
 function perfilDe(uid) {
-    return uid ? state.perfilesCache.find(x => x.id === uid) : null;
+    return uid ? state.perfilesTodosCache.find(x => x.id === uid) : null;
 }
 
 function nombreResponsableDash(t) {

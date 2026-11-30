@@ -164,7 +164,7 @@ window.verHistorialReprogramaciones = function(pendienteId) {
         return c ? c.nombre : null;
     };
     const quien = (uid) => {
-        const p = state.perfilesCache.find(x => x.id === uid);
+        const p = state.perfilesTodosCache.find(x => x.id === uid);
         return p ? nombreFormateado(p) : 'Usuario desconocido';
     };
     const cambio = (label, ant, nuevo) => {

@@ -64,13 +64,13 @@ export function renderKanban(container) {
                const searchLower = (kanbanState.search || '').toLowerCase().trim();
         
         // 1. Obtener nombre del responsable
-        const nombreResp = (nombreResponsable(t, state.perfilesCache) || '').toLowerCase();
+        const nombreResp = (nombreResponsable(t, state.perfilesTodosCache) || '').toLowerCase();
         
         // 2. Obtener nombres de los recursos asignados a esta tarea
         const nombresRecursos = state.actividadRecursosCache
             .filter(r => r.pendiente_id === t.id)
             .map(r => {
-                const perfil = state.perfilesCache.find(p => p.id === r.usuario_id);
+                const perfil = state.perfilesTodosCache.find(p => p.id === r.usuario_id);
                 return perfil ? nombreFormateado(perfil).toLowerCase() : '';
             })
             .join(' '); // Los unimos en un solo string para buscar fácil
@@ -175,7 +175,7 @@ export function renderKanban(container) {
                                 return `
                                 <div class="kb-card bg-white rounded-lg border border-slate-200 p-3 shadow-sm hover:shadow-md transition-shadow ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'opacity-70 cursor-not-allowed'}" 
                                      draggable="${canDrag}" 
-                                     ${canEditCard ? `ondblclick="window.editTask(${t.id})"` : ''}
+                                     ${(canEditCard || state.isVisitante) ? `ondblclick="window.editTask(${t.id})"` : ''}
                                      ondragstart="window.onDragStart(event, ${t.id})" 
                                      ondragend="window.onDragEnd(event)">
                                     <div class="flex justify-between items-start mb-2">
@@ -189,14 +189,14 @@ export function renderKanban(container) {
                                     ${t.estado === ESTADO_ESPERA ? `<p class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 mb-2" title="Motivo de espera"><i class="fa-solid fa-pause mr-1"></i>${escapeHtml(nombreCausaPorId(t.motivo_espera_id))}</p>` : ''}
                                     
                                     <div class="flex items-center justify-between text-[10px] text-slate-500 mb-2">
-                                        <span class="flex items-center gap-1"><i class="fa-solid fa-user text-[9px]"></i> ${escapeHtml(nombreResponsable(t, state.perfilesCache))}</span>
+                                        <span class="flex items-center gap-1"><i class="fa-solid fa-user text-[9px]"></i> ${escapeHtml(nombreResponsable(t, state.perfilesTodosCache))}</span>
                                         <span class="font-bold ${critColor(crit)}">${crit}</span>
                                     </div>
 
                                                                         <div class="flex items-center justify-between pt-2 border-t border-slate-100">
                                         <div class="flex -space-x-1.5">
                                             ${equipo.map(r => {
-                                                const p = state.perfilesCache.find(x => x.id === r.usuario_id);
+                                                const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
                                                 if (!p) return '';
                                                 return `<div class="w-5 h-5 rounded-full ${colorAvatar(p.id)} text-white text-[8px] font-bold flex items-center justify-center ring-2 ring-white" title="${escapeHtml(nombreFormateado(p))}">${getIniciales(nombreFormateado(p)).toUpperCase()}</div>`;
                                             }).join('')}

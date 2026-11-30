@@ -5,16 +5,18 @@ export const supabaseClient = window.supabase.createClient(
 
 export const state = {
     currentUser: null,
-    currentRol: 'operador',
+    currentRol: 'visitante',
     currentCargo: '',
     isAdmin: false,
     isCoordinador: false,
     isSupervisor: false,
     isModelador: false,
+    isVisitante: false,
     tasksCache: [],          // Solo actividades vigentes (sin archivar): lo que ven todas las vistas
     tasksTodasCache: [],     // Incluye archivadas: para nombres en HH históricas y la vista "Archivadas"
     gruposCache: [],
-    perfilesCache: [],
+    perfilesCache: [],       // Equipo (sin visitantes): listas de responsables, recursos, Roster, Recursos...
+    perfilesTodosCache: [],  // Todos (visitantes y dados de baja incluidos): Config > Usuarios y nombres en el historial
     propDefsCache: [],
     propValsCache: [],
     manpowerCache: [],
@@ -70,12 +72,21 @@ export function tareaPorId(id) {
 // ------------------------------------------------------------------
 // Núcleo: lo que TODAS las vistas necesitan. Se carga una vez al login.
 // ------------------------------------------------------------------
+// Los visitantes (solo lectura) no son parte del equipo: no aparecen en ninguna lista de personas.
+function setPerfiles(data) {
+    state.perfilesTodosCache = data || [];
+    // Sin rol o con rol desconocido = visitante (sql/020)
+    const EQUIPO = ['admin', 'coordinador_bim', 'supervisor_bim', 'operador'];
+    // Dados de baja (sql/021) tampoco: su historial se conserva y se nombra con perfilesTodosCache
+    state.perfilesCache = state.perfilesTodosCache.filter(p => !p.dado_de_baja_en && EQUIPO.includes(String(p.rol || '').trim().toLowerCase()));
+}
+
 export async function fetchCore() {
     try {
         const [t, g, p, pd, ar, sub, esp] = await Promise.all([
             supabaseClient.from('pendientes_bim').select('*').order('id', { ascending: false }),
             supabaseClient.from('grupos_bim').select('*').order('nombre'),
-            supabaseClient.from('perfiles').select('id,email,rol,cargo,avatar_url').order('email'),
+            supabaseClient.from('perfiles').select('*').order('email'),
             supabaseClient.from('propiedades_def').select('*').eq('activo', true).order('orden'),
             supabaseClient.from('actividad_recursos').select('*'),
             supabaseClient.from('subcontratas').select('*').eq('activo', true).order('nombre'),
@@ -88,7 +99,7 @@ export async function fetchCore() {
 
         setTareas(t.data);
         state.gruposCache = g.data || [];
-        state.perfilesCache = p.data || [];
+        setPerfiles(p.data);
         state.propDefsCache = pd.data || [];
         state.actividadRecursosCache = ar.data || [];
         state.subcontratasCache = sub.data || [];
@@ -329,7 +340,7 @@ export async function fetchAll() {
             const [t, g, p, pd, pv, m, ar, pl, ap, ca, tc, sn, de, fe, te, sub, dm, rp, esp] = await Promise.all([
             supabaseClient.from('pendientes_bim').select('*').order('id', { ascending: false }),
             supabaseClient.from('grupos_bim').select('*').order('nombre'),
-            supabaseClient.from('perfiles').select('id,email,rol,cargo,avatar_url').order('email'),
+            supabaseClient.from('perfiles').select('*').order('email'),
             supabaseClient.from('propiedades_def').select('*').eq('activo', true).order('orden'),
             supabaseClient.from('propiedades_valores').select('*'),
             supabaseClient.from('manpower_registros').select('*').order('fecha', { ascending: false }),
@@ -363,7 +374,7 @@ export async function fetchAll() {
 
         setTareas(t.data);
         state.gruposCache = g.data || [];
-        state.perfilesCache = p.data || [];
+        setPerfiles(p.data);
         state.propDefsCache = pd.data || [];
         state.propValsCache = pv.data || [];
         state.manpowerCache = m.data || [];
