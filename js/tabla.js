@@ -824,6 +824,7 @@ export function renderTabla(container) {
                                     class="p-3 text-center whitespace-nowrap sticky right-0 z-10 bg-white dark:bg-slate-800 group-hover:bg-slate-50 dark:group-hover:bg-slate-700/50 border-l border-slate-200 dark:border-slate-700 shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.15)]">
                                     <div class="flex items-center justify-center gap-0.5">
                                         ${canEdit(t) ? `<button onclick="event.stopPropagation(); window.editTask(${t.id})" class="p-1.5 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded transition" title="Editar"><i class="fa-solid fa-pen text-[11px]"></i></button>` : ''}
+                                        ${state.isVisitante ? `<button onclick="event.stopPropagation(); window.editTask(${t.id})" class="p-1.5 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded transition" title="Ver ficha"><i class="fa-solid fa-eye text-[11px]"></i></button>` : ''}
                                         ${(state.isAdmin || state.isCoordinador || state.isSupervisor) ? `<button onclick="event.stopPropagation(); window.duplicateTask(${t.id})" class="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 rounded transition" title="Duplicar"><i class="fa-solid fa-copy text-[11px]"></i></button>` : ''}
                                         ${canTransition() ? `<button onclick="event.stopPropagation(); window.openModalCDE(${t.id})" class="p-1.5 text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-900/30 rounded transition" title="Transición CDE"><i class="fa-solid fa-arrows-rotate text-[11px]"></i></button>` : ''}
                                         ${canDelete() ? `<button onclick="event.stopPropagation(); window.deleteTask(${t.id})" class="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded transition" title="Eliminar"><i class="fa-solid fa-trash text-[11px]"></i></button>` : ''}
@@ -1056,7 +1057,8 @@ export function openModal() {
 
 export function editTask(id) {
     const t = state.tasksCache.find(x => x.id === id);
-    if (!t || !canEdit(t)) return;
+    // Visitante: abre la ficha completa en solo lectura (sin Guardar)
+    if (!t || (!canEdit(t) && !state.isVisitante)) return;
     
     document.getElementById('modal-title').innerText = "Editar Actividad";
     document.getElementById('task-id').value = t.id;
@@ -1128,6 +1130,7 @@ export function editTask(id) {
 
     aplicarBloqueoModelador();
     prepararHistorialEstados(t.id);
+    if (state.isVisitante) aplicarSoloLectura();
 
     document.getElementById('modal-task').classList.remove('hidden');
     document.getElementById('modal-task').classList.add('flex');
@@ -1511,8 +1514,23 @@ export function closeModal() {
     document.getElementById('modal-task').classList.remove('flex'); 
 }
 
+// Visitante: todo el formulario deshabilitado, sin Guardar; solo se puede cerrar.
+function aplicarSoloLectura() {
+    const modal = document.getElementById('modal-task');
+    modal.classList.add('modo-lectura');
+    document.getElementById('modal-title').innerText = 'Ver actividad (solo lectura)';
+    modal.querySelectorAll('form input, form select, form textarea, form button').forEach(el => {
+        if (el.id === 'btn-cancel-task') return;
+        el.disabled = true;
+    });
+    document.getElementById('btn-save-task')?.classList.add('hidden');
+    const cancelar = document.getElementById('btn-cancel-task');
+    if (cancelar) cancelar.innerText = 'Cerrar';
+}
+
 export async function saveTask(e) {
     e.preventDefault();
+    if (state.isVisitante) { toast('Tu usuario es visitante (solo lectura).'); return; }
     
     const btn = document.getElementById('btn-save-task');
     if (btn && btn.disabled) return; // Evitar doble ejecución

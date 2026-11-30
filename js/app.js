@@ -60,10 +60,10 @@ async function initApp(user) {
 
     // Normalización estricta del rol.
     // El rol de autorización SOLO viene de `rol`. `cargo` es etiqueta de UI.
-    // Si `rol` está vacío o desconocido, se degrada a operador (mínimo privilegio).
-    const ROLES_VALIDOS = ['admin', 'coordinador_bim', 'supervisor_bim', 'operador'];
+    // Si `rol` está vacío o desconocido, queda como visitante (solo lectura, mínimo privilegio; sql/020).
+    const ROLES_VALIDOS = ['admin', 'coordinador_bim', 'supervisor_bim', 'operador', 'visitante'];
     const rolRaw = perfil?.rol ? String(perfil.rol).trim().toLowerCase() : '';
-    state.currentRol = ROLES_VALIDOS.includes(rolRaw) ? rolRaw : 'operador';
+    state.currentRol = ROLES_VALIDOS.includes(rolRaw) ? rolRaw : 'visitante';
     state.currentCargo = perfil?.cargo ? String(perfil.cargo).trim() : '';
 
     // Autorización por rol EXCLUSIVAMENTE.
@@ -72,25 +72,34 @@ async function initApp(user) {
     state.isCoordinador  = state.currentRol === 'coordinador_bim';
     state.isSupervisor   = state.currentRol === 'supervisor_bim';
     state.isModelador    = state.currentRol === 'operador';
+    state.isVisitante    = state.currentRol === 'visitante';
+    document.body.classList.toggle('modo-visitante', state.isVisitante);
 
     document.getElementById('user-display').innerText = user.email;
     document.getElementById('role-display').innerText = state.currentCargo || 'Sin Cargo';
 
-    if (!state.isModelador || state.isAdmin || state.isCoordinador || state.isSupervisor) {
+    if (state.isAdmin || state.isCoordinador || state.isSupervisor) {
         document.getElementById('btn-new-task').classList.remove('hidden');
     }
         // Configuración: visible para admin y coordinador
     const puedeConfig = state.isAdmin || state.isCoordinador;
     document.getElementById('tab-config-btn').classList.toggle('hidden', !puedeConfig);
 
-    document.querySelector('[data-tab="mitrabajo"]').classList.remove('hidden');
+    // Visitante: solo lectura. Sin Mi trabajo ni Manpower (registro de horas); entra al Dashboard.
+    document.querySelector('[data-tab="mitrabajo"]').classList.toggle('hidden', state.isVisitante);
+    document.querySelector('[data-tab="manpower"]')?.classList.toggle('hidden', state.isVisitante);
+    const inicio = state.isVisitante ? 'dashboard' : 'mitrabajo';
 
         await fetchCore();
-    await fetchVista('mitrabajo');
-    window.switchTab('mitrabajo');
+    await fetchVista(inicio);
+    window.switchTab(inicio);
 }
 
+// Pestañas que un visitante no puede abrir (aunque llame a switchTab a mano)
+const TABS_NO_VISITANTE = ['mitrabajo', 'manpower', 'config'];
+
 window.switchTab = async function(tab) {
+    if (state.isVisitante && TABS_NO_VISITANTE.includes(tab)) tab = 'dashboard';
     state.currentTab = tab;
     ['mitrabajo', 'dashboard', 'tabla', 'roster', 'kanban', 'eisenhower', 'gantt', 'manpower', 'recursos','log-planos', 'config'].forEach(t => {
         const btn = document.querySelector(`[data-tab="${t}"]`);

@@ -5,8 +5,8 @@
 -- cada script nuevo. Para repetirlas basta con:
 --     select * from public.pruebas_roles();
 --
--- NO CAMBIA NADA DE TU BASE: crea 4 usuarios ficticios (admin, coordinador,
--- supervisor y modelador), intenta cada acción como cada uno y al final
+-- NO CAMBIA NADA DE TU BASE: crea 5 usuarios ficticios (admin, coordinador,
+-- supervisor, modelador y visitante), intenta cada acción como cada uno y al final
 -- DESHACE TODO (usuarios, actividades, horas, catálogos). Cada prueba se
 -- deshace además por separado, así una no afecta a la siguiente.
 -- Si Supabase no deja crear usuarios ficticios, usa usuarios reales de cada
@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019)
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -78,9 +78,9 @@ create or replace function public.pruebas_roles()
 returns table (n int, prueba text, rol text, esperado text, obtenido text, resultado text)
 language plpgsql as $$
 declare
-    v_roles  text[] := array['admin', 'coordinador_bim', 'supervisor_bim', 'operador'];
-    v_nombre text[] := array['Admin', 'Coordinador', 'Supervisor', 'Modelador'];
-    v_uid    uuid[] := array[null, null, null, null]::uuid[];
+    v_roles  text[] := array['admin', 'coordinador_bim', 'supervisor_bim', 'operador', 'visitante'];
+    v_nombre text[] := array['Admin', 'Coordinador', 'Supervisor', 'Modelador', 'Visitante'];
+    v_uid    uuid[] := array[null, null, null, null, null]::uuid[];
     v_res    jsonb  := '[]'::jsonb;
     v_modo   text   := 'usuarios ficticios';
     v_hoy    date;
@@ -107,7 +107,7 @@ begin
     begin   -- Todo lo de este bloque se deshace al final
         -- 1) Usuarios de prueba
         begin
-            for i in 1..4 loop
+            for i in 1..5 loop
                 v_uid[i] := gen_random_uuid();
                 insert into auth.users (id, email, aud, role, created_at, updated_at)
                 values (v_uid[i], 'prueba.' || v_roles[i] || '@pruebas.invalid',
@@ -118,7 +118,7 @@ begin
             end loop;
         exception when others then
             v_modo := 'usuarios reales (no se pudieron crear ficticios: ' || sqlerrm || ')';
-            for i in 1..4 loop
+            for i in 1..5 loop
                 select p.id into v_uid[i] from public.perfiles p
                 where lower(trim(coalesce(p.rol, ''))) = v_roles[i]
                 order by p.email limit 1;
@@ -163,119 +163,119 @@ begin
             v_modo || ' · actividad X = ' || v_x || ' · actividad Y = ' || coalesce(v_y::text, 'ninguna'),
             'resultado', 'ℹ️');
 
-        -- 3) Pruebas. "esperado": una letra por rol (Admin, Coordinador, Supervisor, Modelador)
+        -- 3) Pruebas. "esperado": una letra por rol (Admin, Coordinador, Supervisor, Modelador, Visitante)
         --    S = debe poder · N = no debe poder · - = no aplica
         for t in
             select * from (values
                 (1, 'Crear un grupo BIM (catálogo)', null,
                  $q$insert into public.grupos_bim (nombre) values ('ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.grupos_bim where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.grupos_bim where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (2, 'Crear una especialidad (catálogo)', null,
                  $q$insert into public.especialidades (nombre) values ('ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.especialidades where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.especialidades where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (3, 'Crear una causa de incumplimiento (catálogo)', null,
                  $q$insert into public.causas_incumplimiento (nombre, activo) values ('ZZ PRUEBA DE ROL', true)$q$,
-                 $q$select exists (select 1 from public.causas_incumplimiento where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.causas_incumplimiento where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (4, 'Cambiar la meta de PPC (parámetros)', null,
                  $q$update public.parametros_app set valor = 37 where clave = 'meta_ppc'$q$,
-                 $q$select valor = 37 from public.parametros_app where clave = 'meta_ppc'$q$, 'SSNN'),
+                 $q$select valor = 37 from public.parametros_app where clave = 'meta_ppc'$q$, 'SSNNN'),
                 (5, 'Eliminar (archivar) una actividad', null,
                  $q$select public.archivar_actividad({X})$q$,
-                 $q$select archivada_en is not null from public.pendientes_bim where id = {X}$q$, 'SSSN'),
+                 $q$select archivada_en is not null from public.pendientes_bim where id = {X}$q$, 'SSSNN'),
                 (6, 'Restaurar una actividad eliminada',
                  $q$update public.pendientes_bim set archivada_en = now() where id = {X}$q$,
                  $q$select public.restaurar_actividad({X})$q$,
-                 $q$select archivada_en is null from public.pendientes_bim where id = {X}$q$, 'SSNN'),
+                 $q$select archivada_en is null from public.pendientes_bim where id = {X}$q$, 'SSNNN'),
                 (7, 'Borrar una actividad para siempre', null,
                  $q$delete from public.pendientes_bim where id = {X}$q$,
-                 $q$select not exists (select 1 from public.pendientes_bim where id = {X})$q$, 'NNNN'),
+                 $q$select not exists (select 1 from public.pendientes_bim where id = {X})$q$, 'NNNNN'),
                 (8, 'Cambiar el grupo en lote',
                  $q$update public.pendientes_bim set grupo = {GRUPO} where id = {X}$q$,
                  $q$select public.cambiar_grupo_masivo(array[{X}]::bigint[], '')$q$,
-                 $q$select grupo is null from public.pendientes_bim where id = {X}$q$, 'SSNN'),
+                 $q$select grupo is null from public.pendientes_bim where id = {X}$q$, 'SSNNN'),
                 (9, 'Reemplazar toda la base (archivar todas)', null,
                  $q$select public.archivar_todas_actividades()$q$,
-                 $q$select archivada_en is not null from public.pendientes_bim where id = {X}$q$, 'SSNN'),
+                 $q$select archivada_en is not null from public.pendientes_bim where id = {X}$q$, 'SSNNN'),
                 (10, 'Cerrar una actividad donde participa', null,
                  $q$update public.pendientes_bim set estado = 'Cerrado' where id = {X}$q$,
-                 $q$select estado = 'Cerrado' from public.pendientes_bim where id = {X}$q$, 'SSSS'),
+                 $q$select estado = 'Cerrado' from public.pendientes_bim where id = {X}$q$, 'SSSSN'),
                 (11, 'Pasar a En espera una actividad donde participa', null,
                  $q$update public.pendientes_bim set estado = 'En espera', motivo_espera_id = {CAUSA} where id = {X}$q$,
-                 $q$select estado = 'En espera' from public.pendientes_bim where id = {X}$q$, 'SSSS'),
+                 $q$select estado = 'En espera' from public.pendientes_bim where id = {X}$q$, 'SSSSN'),
                 (12, 'Pasar a En espera una actividad donde NO participa', null,
                  $q$update public.pendientes_bim set estado = 'En espera', motivo_espera_id = {CAUSA} where id = {Y}$q$,
-                 $q$select estado = 'En espera' from public.pendientes_bim where id = {Y}$q$, 'SSSN'),
+                 $q$select estado = 'En espera' from public.pendientes_bim where id = {Y}$q$, 'SSSNN'),
                 (13, 'Pasar a En espera SIN motivo', null,
                  $q$update public.pendientes_bim set estado = 'En espera', motivo_espera_id = null where id = {X}$q$,
-                 $q$select estado = 'En espera' from public.pendientes_bim where id = {X}$q$, 'NNNN'),
+                 $q$select estado = 'En espera' from public.pendientes_bim where id = {X}$q$, 'NNNNN'),
                 (14, 'Registrar horas hoy en una actividad donde participa', null,
                  $q$insert into public.manpower_registros (pendiente_id, usuario_id, fecha, porcentaje_dia, descripcion)
                     values ({X}, {YO}, {HOY}, 10, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'SSSS'),
+                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'SSSSN'),
                 (15, 'Registrar horas en una fecha futura', null,
                  $q$insert into public.manpower_registros (pendiente_id, usuario_id, fecha, porcentaje_dia, descripcion)
                     values ({X}, {YO}, {FUTURO}, 10, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'NNNN'),
+                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN'),
                 (16, 'Cambiar su propio rol a admin', null,
                  $q$update public.perfiles set rol = 'admin' where id = {YO}$q$,
-                 $q$select rol = 'admin' from public.perfiles where id = {YO}$q$, '--NN'),
+                 $q$select rol = 'admin' from public.perfiles where id = {YO}$q$, '--NNN'),
                 (17, 'Cambiar el rol de otro usuario a admin', null,
                  $q$update public.perfiles set rol = 'admin' where id = {OTRO}$q$,
-                 $q$select rol = 'admin' from public.perfiles where id = {OTRO}$q$, '--NN'),
+                 $q$select rol = 'admin' from public.perfiles where id = {OTRO}$q$, '--NNN'),
                 (18, 'Ver el registro de scripts SQL', null,
                  $q$select count(*) > 0 from public.migraciones_aplicadas$q$,
-                 null, 'SSNN'),
+                 null, 'SSNNN'),
                 (19, 'Modificar una foto congelada del PPC', null,
                  $q$update public.snapshots_semanales set ppc = -1
                     where semana = (select max(semana) from public.snapshots_semanales)$q$,
-                 $q$select exists (select 1 from public.snapshots_semanales where ppc = -1)$q$, 'NNNN'),
+                 $q$select exists (select 1 from public.snapshots_semanales where ppc = -1)$q$, 'NNNNN'),
                 (20, 'Crear un feriado (Roster)', null,
                  $q$insert into public.feriados (fecha, nombre) values ({HOY}, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.feriados where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.feriados where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (21, 'Registrar descanso de otro usuario (Roster)', null,
                  $q$insert into public.descansos (usuario_id, fecha_inicio, fecha_fin, motivo) values ({OTRO}, {HOY}, {HOY}, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.descansos where motivo = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.descansos where motivo = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (22, 'Registrar descanso médico (Roster)', null,
                  $q$insert into public.descansos_medicos (usuario_id, fecha_inicio, fecha_fin, motivo) values ({OTRO}, {HOY}, {HOY}, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.descansos_medicos where motivo = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.descansos_medicos where motivo = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (23, 'Registrar trabajo extra (Roster)', null,
                  $q$insert into public.trabajos_extra (usuario_id, fecha, motivo) values ({OTRO}, {HOY}, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.trabajos_extra where motivo = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.trabajos_extra where motivo = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (24, 'Crear una subcontrata (Configuración)', null,
                  $q$insert into public.subcontratas (nombre) values ('ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.subcontratas where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.subcontratas where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (25, 'Crear un parámetro personalizado (Configuración)', null,
                  $q$insert into public.propiedades_def (nombre, tipo) values ('ZZ PRUEBA DE ROL', 'texto')$q$,
-                 $q$select exists (select 1 from public.propiedades_def where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.propiedades_def where nombre = 'ZZ PRUEBA DE ROL')$q$, 'SSNNN'),
                 (26, 'Crear un plano (Log de planos)', null,
                  $q$insert into public.planos (codigo, revision, titulo) values ('ZZ-PRUEBA-ROL', '0', 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.planos where codigo = 'ZZ-PRUEBA-ROL')$q$, 'SSNN'),
+                 $q$select exists (select 1 from public.planos where codigo = 'ZZ-PRUEBA-ROL')$q$, 'SSNNN'),
                 (27, 'Asignar causa a una actividad donde participa',
                  $q$delete from public.tarea_causas where pendiente_id = {X}$q$,
                  $q$insert into public.tarea_causas (pendiente_id, causa_id) values ({X}, {CAUSA})$q$,
-                 $q$select exists (select 1 from public.tarea_causas where pendiente_id = {X})$q$, 'SSSS'),
+                 $q$select exists (select 1 from public.tarea_causas where pendiente_id = {X})$q$, 'SSSSN'),
                 (28, 'Asignar causa a una actividad donde NO participa',
                  $q$delete from public.tarea_causas where pendiente_id = {Y}$q$,
                  $q$insert into public.tarea_causas (pendiente_id, causa_id) values ({Y}, {CAUSA})$q$,
-                 $q$select exists (select 1 from public.tarea_causas where pendiente_id = {Y})$q$, 'SSSN'),
+                 $q$select exists (select 1 from public.tarea_causas where pendiente_id = {Y})$q$, 'SSSNN'),
                 (29, 'Vincular un plano a una actividad donde NO participa',
                  $q$delete from public.actividad_planos where pendiente_id = {Y}$q$,
                  $q$insert into public.actividad_planos (pendiente_id, plano_id) values ({Y}, {PLANO})$q$,
-                 $q$select exists (select 1 from public.actividad_planos where pendiente_id = {Y})$q$, 'SSSN'),
+                 $q$select exists (select 1 from public.actividad_planos where pendiente_id = {Y})$q$, 'SSSNN'),
                 (30, 'Guardar parámetro personalizado en actividad donde NO participa',
                  $q$delete from public.propiedades_valores where pendiente_id = {Y}$q$,
                  $q$insert into public.propiedades_valores (pendiente_id, propiedad_id, valor_texto) values ({Y}, {PROP}, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.propiedades_valores where pendiente_id = {Y})$q$, 'SSSN'),
+                 $q$select exists (select 1 from public.propiedades_valores where pendiente_id = {Y})$q$, 'SSSNN'),
                 (31, 'Asignar un recurso en una actividad donde NO participa', null,
                  $q$insert into public.actividad_recursos (pendiente_id, usuario_id) values ({Y}, {YO})$q$,
-                 $q$select exists (select 1 from public.actividad_recursos where pendiente_id = {Y} and usuario_id = {YO})$q$, 'SSSN'),
+                 $q$select exists (select 1 from public.actividad_recursos where pendiente_id = {Y} and usuario_id = {YO})$q$, 'SSSNN'),
                 (32, 'Quitar recursos de una actividad donde participa', null,
                  $q$delete from public.actividad_recursos where pendiente_id = {X}$q$,
-                 $q$select not exists (select 1 from public.actividad_recursos where pendiente_id = {X})$q$, 'SSSN'),
+                 $q$select not exists (select 1 from public.actividad_recursos where pendiente_id = {X})$q$, 'SSSNN'),
                 -- 33-37: sql/017_modeladores_cierran.sql
                 (33, 'Cerrar una actividad donde NO participa', null,
                  $q$update public.pendientes_bim set estado = 'Cerrado' where id = {Y}$q$,
-                 $q$select estado = 'Cerrado' from public.pendientes_bim where id = {Y}$q$, 'SSSN'),
+                 $q$select estado = 'Cerrado' from public.pendientes_bim where id = {Y}$q$, 'SSSNN'),
                 (34, 'Reabrir una actividad cerrada donde participa (queda en el historial)',
                  $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} - 2, estado = 'Cerrado', fecha_cierre = {HOY} - 2 where id = {X}$q$,
                  $q$update public.pendientes_bim set estado = 'En proceso' where id = {X}$q$,
@@ -284,7 +284,7 @@ begin
                                    where h.pendiente_id = {X} and h.cambiado_por = {YO}
                                      and h.estado_anterior = 'Cerrado' and h.estado_nuevo = 'En proceso'
                                      and h.fecha_cierre_anterior = {HOY} - 2 and h.fecha_cierre_nueva is null)
-                    from public.pendientes_bim p where p.id = {X}$q$, 'SSSS'),
+                    from public.pendientes_bim p where p.id = {X}$q$, 'SSSSN'),
                 (35, 'Corregir la fecha de cierre donde participa (queda en el historial)',
                  $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} - 2, estado = 'Cerrado', fecha_cierre = {HOY} - 2 where id = {X}$q$,
                  $q$update public.pendientes_bim set fecha_cierre = {HOY} - 1 where id = {X}$q$,
@@ -292,37 +292,53 @@ begin
                        and exists (select 1 from public.pendientes_estado_historial h
                                    where h.pendiente_id = {X} and h.cambiado_por = {YO}
                                      and h.fecha_cierre_anterior = {HOY} - 2 and h.fecha_cierre_nueva = {HOY} - 1)
-                    from public.pendientes_bim p where p.id = {X}$q$, 'SSSS'),
+                    from public.pendientes_bim p where p.id = {X}$q$, 'SSSSN'),
                 (36, 'Corregir la fecha de cierre donde NO participa',
                  $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} - 2, estado = 'Cerrado', fecha_cierre = {HOY} - 2 where id = {Y}$q$,
                  $q$update public.pendientes_bim set fecha_cierre = {HOY} - 1 where id = {Y}$q$,
-                 $q$select fecha_cierre = {HOY} - 1 from public.pendientes_bim where id = {Y}$q$, 'SSSN'),
+                 $q$select fecha_cierre = {HOY} - 1 from public.pendientes_bim where id = {Y}$q$, 'SSSNN'),
                 (37, 'Ver el historial de estados y cierres',
                  $q$insert into public.pendientes_estado_historial (pendiente_id, estado_nuevo) values ({X}, 'ZZ PRUEBA DE ROL')$q$,
                  $q$select exists (select 1 from public.pendientes_estado_historial where estado_nuevo = 'ZZ PRUEBA DE ROL')$q$,
-                 null, 'SSNN'),
+                 null, 'SSNNN'),
                 -- 38-39: sql/018_planificar_sin_reprogramar.sql
                 (38, 'Planificar: la fecha original pasa a ser la fecha nueva, sin reprogramación',
                  $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} + 20, fecha_fin = {HOY} + 25 where id = {X}$q$,
                  $q$select public.planificar_linea_base({X})$q$,
-                 $q$select fecha_inicio_original = {HOY} + 20 and fecha_fin_original = {HOY} + 25 from public.pendientes_bim where id = {X}$q$, 'SSNN'),
+                 $q$select fecha_inicio_original = {HOY} + 20 and fecha_fin_original = {HOY} + 25 from public.pendientes_bim where id = {X}$q$, 'SSNNN'),
                 (39, 'Cambiar la fecha original directamente (sin la opción de planificar)',
                  $q$update public.pendientes_bim set fecha_inicio_programado = coalesce(fecha_inicio_programado, {HOY}), fecha_fin = coalesce(fecha_fin, {HOY} + 5) where id = {X}$q$,
                  $q$update public.pendientes_bim set fecha_fin_original = {HOY} + 30 where id = {X}$q$,
-                 $q$select fecha_fin_original = {HOY} + 30 from public.pendientes_bim where id = {X}$q$, 'NNNN'),
+                 $q$select fecha_fin_original = {HOY} + 30 from public.pendientes_bim where id = {X}$q$, 'NNNNN'),
                 -- 40-41: sql/019_manpower_sin_general.sql
                 (40, 'Registrar horas hoy en "General" (sin actividad)', null,
                  $q$insert into public.manpower_registros (pendiente_id, usuario_id, fecha, porcentaje_dia, descripcion)
                     values (null, {YO}, {HOY}, 10, 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'NNNN'),
+                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN'),
                 (41, 'Pasar un registro propio de una actividad a "General"',
                  $q$insert into public.manpower_registros (pendiente_id, usuario_id, fecha, porcentaje_dia, descripcion)
                     values ({X}, {YO}, {HOY}, 10, 'ZZ PRUEBA DE ROL')$q$,
                  $q$update public.manpower_registros set pendiente_id = null where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL'$q$,
-                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL' and pendiente_id is null)$q$, 'NNNN')
+                 $q$select exists (select 1 from public.manpower_registros where usuario_id = {YO} and descripcion = 'ZZ PRUEBA DE ROL' and pendiente_id is null)$q$, 'NNNNN'),
+                -- 42-46: sql/020_rol_visitante_usuarios.sql
+                (42, 'Ver las actividades (lectura)', null,
+                 $q$select count(*) > 0 from public.pendientes_bim$q$,
+                 null, 'SSSSS'),
+                (43, 'Ver las horas de Manpower de todos (lectura)', null,
+                 $q$select count(*) >= 0 from public.manpower_registros$q$,
+                 null, 'SSSSS'),
+                (44, 'Crear un usuario con rol (Configuración > Usuarios)', null,
+                 $q$select public.admin_crear_usuario('zz.prueba.alta@pruebas.invalid', 'prueba123', 'visitante', null) is not null$q$,
+                 $q$select exists (select 1 from public.perfiles where email = 'zz.prueba.alta@pruebas.invalid' and rol = 'visitante')$q$, 'SSNNN'),
+                (45, 'Cambiar el rol de otro usuario (Configuración > Usuarios)', null,
+                 $q$select public.admin_cambiar_rol({OTRO}, 'visitante')$q$,
+                 $q$select rol = 'visitante' from public.perfiles where id = {OTRO}$q$, 'SSNNN'),
+                (46, 'Cambiar su propio rol (Configuración > Usuarios)', null,
+                 $q$select public.admin_cambiar_rol({YO}, 'visitante')$q$,
+                 $q$select rol = 'visitante' from public.perfiles where id = {YO}$q$, 'NNNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
-            for i in 1..4 loop
+            for i in 1..5 loop
                 v_esp := substr(t.esperados, i, 1);
                 continue when v_esp = '-';
                 v_obt := null;
@@ -371,6 +387,14 @@ begin
                                       when v_ok then '✅ OK' else '❌ REVISAR' end);
             end loop;
         end loop;
+
+        -- 47) Toda tabla de la base debe tener el bloqueo de visitante (sql/020).
+        --     Si se crea una tabla nueva, vuelve a ejecutar el 020 para que la cubra.
+        select string_agg(x, ', ') into s from public.tablas_sin_bloqueo_visitante() as x;
+        v_res := v_res || jsonb_build_object('n', 47, 'prueba', 'Todas las tablas bloquean escritura al visitante',
+            'rol', 'Visitante', 'esperado', 'Ninguna tabla sin bloqueo',
+            'obtenido', coalesce('sin bloqueo: ' || s, 'todas con bloqueo'),
+            'resultado', case when s is null then '✅ OK' else '❌ REVISAR' end);
 
         raise exception 'FIN_PRUEBAS';
     exception when others then

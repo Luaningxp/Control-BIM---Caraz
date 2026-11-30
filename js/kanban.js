@@ -175,7 +175,7 @@ export function renderKanban(container) {
                                 return `
                                 <div class="kb-card bg-white rounded-lg border border-slate-200 p-3 shadow-sm hover:shadow-md transition-shadow ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'opacity-70 cursor-not-allowed'}" 
                                      draggable="${canDrag}" 
-                                     ${canEditCard ? `ondblclick="window.editTask(${t.id})"` : ''}
+                                     ${(canEditCard || state.isVisitante) ? `ondblclick="window.editTask(${t.id})"` : ''}
                                      ondragstart="window.onDragStart(event, ${t.id})" 
                                      ondragend="window.onDragEnd(event)">
                                     <div class="flex justify-between items-start mb-2">
