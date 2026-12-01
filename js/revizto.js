@@ -27,7 +27,7 @@ const VISTAS = [
     ['empresa', 'Resolución por empresa', 'fa-building'],
     ['abiertos', 'Abiertos / En progreso', 'fa-folder-open']
 ];
-const ESTADOS = ['Open', 'In progress', 'Solved', 'Closed'];
+const ESTADOS = ['Open', 'Closed', 'In progress', 'Solved'];   // orden de tarjetas, gráficas y filtro (Closed junto a Open)
 const COLOR_ESTADO = { 'Open': '#dc2626', 'In progress': '#F59E0B', 'Solved': '#0284c7', 'Closed': '#059669' };
 const PRIORIDADES = ['Blocker', 'Critical', 'Major', 'Minor', 'Trivial', 'Sin prioridad'];
 const PALETA = ['#0284c7', '#F59E0B', '#059669', '#7c3aed', '#dc2626', '#db2777', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#0d9488', '#a16207', '#9333ea', '#475569'];
