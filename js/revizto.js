@@ -109,7 +109,7 @@ function dibujar(container) {
         { label: 'Creados', value: creadosSem.length, sub: 'esta semana', color: 'amber' },
         { label: 'Cerrados', value: cerradosSem.length, sub: 'esta semana', color: 'emerald' },
         { label: 'Antigüedad', value: edadProm + ' d', sub: 'promedio de los abiertos', color: 'slate' },
-        { label: 'Requieren especialista', value: conEspecialista, sub: 'abiertos con C-requiere', color: 'violet' }
+        { label: 'Requieren especialista', value: conEspecialista, sub: 'abiertos con C-REQ. ESPECIALISTAS', color: 'violet' }
     ];
 
     const estadoSync = cfg.ultima_sync_estado === 'ok'

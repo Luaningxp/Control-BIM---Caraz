@@ -200,13 +200,14 @@ function normalizar(i: any, previo: Map<string, string | null>) {
         if (letra === 'A') subcontratas.push(resto);
         else if (letra === 'B') tipos.push(resto);
         else {
+            // "C-REQ. ESPECIALISTAS" / "C-NO REQ. ESPECIALISTAS" (también "requiere" / "no requiere")
             const n = sinTildes(resto);
-            if (/\bno\b/.test(n) && n.includes('requiere')) especialista = 'No';
-            else if (n.includes('requiere') && especialista !== 'No') especialista = 'Sí';
+            if (/^no\b/.test(n) || /\bno\s+req/.test(n)) especialista = 'No';
+            else if (/\breq/.test(n) && especialista !== 'No') especialista = 'Sí';
         }
     }
     const estadoObj = i.customStatus && typeof v(i.customStatus) === 'object' ? v(i.customStatus) : null;
-    const estado = texto(estadoObj?.name ?? estadoObj?.title) || texto(primero(i, ['statusName', 'status', 'statusAuto'])) || 'Sin estado';
+    const estado = texto(estadoObj?.name ?? estadoObj?.title) || texto(primero(i, ['customStatusName', 'statusName', 'status', 'statusAuto'])) || 'Sin estado';
     const cerrado = /closed|cerrad/i.test(estado) || (estadoObj && /closed|cerrad/i.test(String(estadoObj.category || estadoObj.type || '')));
     const uuid = String(v(i.uuid) || v(i.id));
     const actualizado = fecha(primero(i, ['updated', 'updatedAt', 'modified', 'lastModified']));
