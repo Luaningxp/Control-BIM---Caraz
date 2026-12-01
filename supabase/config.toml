@@ -1,0 +1,4 @@
+# Solo para quien despliegue con la CLI de Supabase (supabase functions deploy revizto).
+# La función valida ella misma al usuario (admin) o la clave de la tarea diaria.
+[functions.revizto]
+verify_jwt = false
