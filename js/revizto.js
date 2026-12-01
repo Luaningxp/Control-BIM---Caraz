@@ -15,6 +15,7 @@ const REGIONES = ['virginia', 'canada', 'ireland', 'frankfurt', 'london', 'sydne
 let cache = { cargado: false, cfg: null, issues: [] };
 let filtro = { semanas: 8, sello: '' };
 let ocupado = false;
+let ultimoResumen = null;   // para el PDF del resumen gerencial
 
 // ---------------------------------------------------------------------
 // Utilidades
@@ -94,23 +95,11 @@ function dibujar(container) {
     const sellos = [...new Set(issues.map(selloDe))].sort((a, b) => a.localeCompare(b, 'es'));
     const lista = filtro.sello ? issues.filter(i => selloDe(i) === filtro.sello) : issues;
     const hoy = hoyLima();
-    const lunes = lunesDeSemana(hoy);
     const abiertos = lista.filter(i => !i.cerrado);
     const vencidos = abiertos.filter(i => i.vence && i.vence < hoy);
-    const creadosSem = lista.filter(i => diaLima(i.creado) >= lunes);
-    const cerradosSem = lista.filter(i => i.cerrado && diaLima(i.cerrado_en) >= lunes);
     const edades = abiertos.filter(i => i.creado).map(i => diasEntre(diaLima(i.creado), hoy));
-    const edadProm = edades.length ? Math.round(edades.reduce((a, b) => a + b, 0) / edades.length) : 0;
-    const conEspecialista = abiertos.filter(i => i.especialista === 'Sí').length;
-
-    const tarjetas = [
-        { label: 'Abiertos', value: abiertos.length, sub: `de ${lista.length} issues`, color: 'sky' },
-        { label: 'Vencidos', value: vencidos.length, sub: 'abiertos con fecha límite pasada', color: 'red' },
-        { label: 'Creados', value: creadosSem.length, sub: 'esta semana', color: 'amber' },
-        { label: 'Cerrados', value: cerradosSem.length, sub: 'esta semana', color: 'emerald' },
-        { label: 'Antigüedad', value: edadProm + ' d', sub: 'promedio de los abiertos', color: 'slate' },
-        { label: 'Requieren especialista', value: conEspecialista, sub: 'abiertos con C-REQ. ESPECIALISTAS', color: 'violet' }
-    ];
+    const k = calcularKpis(lista, hoy);
+    ultimoResumen = { k, proyecto: cfg.proyecto_nombre || '', sello: filtro.sello };
 
     const estadoSync = cfg.ultima_sync_estado === 'ok'
         ? `<span class="text-emerald-700">✓ Actualizado ${fmtHora(cfg.ultima_sync)}</span>`
@@ -145,15 +134,9 @@ function dibujar(container) {
                     ${state.isAdmin ? `<button onclick="window.sincronizarRevizto()" class="px-3 py-1.5 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-rotate"></i> Actualizar ahora</button>` : ''}
                 </div>
             </div>
-            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mt-4">
-                ${tarjetas.map(x => `
-                    <div class="rounded-lg bg-${x.color}-50 border border-${x.color}-100 p-3">
-                        <p class="text-[10px] font-semibold uppercase tracking-wider text-${x.color}-800">${x.label}</p>
-                        <p class="text-3xl font-bold text-${x.color}-700 leading-tight">${x.value}</p>
-                        <p class="text-[10px] text-slate-500">${x.sub}</p>
-                    </div>`).join('')}
-            </div>
         </div>
+
+        ${htmlResumen(k)}
 
         ${caja('rvz-tendencia', 'Tendencia semanal', 'Creados y cerrados por semana (lunes a domingo) y abiertos al cierre de cada semana', 300)}
         <div class="grid lg:grid-cols-2 gap-4 mt-4">
@@ -183,6 +166,160 @@ function dibujar(container) {
     graficaAntiguedad(edades, c);
     graficaTendencia(lista, hoy, c);
 }
+
+// ---------------------------------------------------------------------
+// RESUMEN GERENCIAL (KPIs con semáforo y variación contra la semana pasada)
+// Foto a una fecha D: abierto = creado <= D y (no cerrado o cerrado después de D).
+// ---------------------------------------------------------------------
+const UMBRAL = {
+    vencidos:   { verde: 10, ambar: 25 },   // % de abiertos vencidos
+    resolucion: { verde: 14, ambar: 30 },   // mediana de días creado → cerrado
+    antiguos:   { verde: 20, ambar: 40 }    // % de abiertos con más de 30 días
+};
+const SEM = { verde: 'emerald', ambar: 'amber', rojo: 'red', neutro: 'slate' };
+const semaforoMenor = (v, u) => v == null ? 'neutro' : v < u.verde ? 'verde' : v <= u.ambar ? 'ambar' : 'rojo';
+const pct = (a, b) => b ? Math.round(a * 1000 / b) / 10 : 0;
+
+function fotoA(lista, d) {
+    const creados = lista.filter(i => { const c = diaLima(i.creado); return c && c <= d; });
+    const abiertos = creados.filter(i => !(i.cerrado && diaLima(i.cerrado_en) <= d));
+    const vencidos = abiertos.filter(i => i.vence && i.vence < d);
+    const antiguos = abiertos.filter(i => diasEntre(diaLima(i.creado), d) > 30);
+    return {
+        total: creados.length, abiertos: abiertos.length,
+        avance: pct(creados.length - abiertos.length, creados.length),
+        pctVencidos: pct(vencidos.length, abiertos.length),
+        pctAntiguos: pct(antiguos.length, abiertos.length),
+        vencidos, abiertosLista: abiertos
+    };
+}
+
+function mediana(xs) {
+    if (!xs.length) return null;
+    const a = [...xs].sort((x, y) => x - y), m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : Math.round((a[m - 1] + a[m]) / 2);
+}
+
+export function calcularKpis(lista, hoy) {
+    const lunes = lunesDeSemana(hoy);
+    const domPasado = sumarDias(lunes, -1);
+    const ahora = fotoA(lista, hoy);
+    const antes = fotoA(lista, domPasado);
+
+    // Ritmo neto: 4 semanas COMPLETAS (sin la semana en curso)
+    let neto = 0;
+    for (let w = 1; w <= 4; w++) {
+        const l = sumarDias(lunes, -7 * w), dm = sumarDias(l, 6);
+        const cr = lista.filter(i => { const c = diaLima(i.creado); return c && c >= l && c <= dm; }).length;
+        const ce = lista.filter(i => { const c = i.cerrado && diaLima(i.cerrado_en); return c && c >= l && c <= dm; }).length;
+        neto += ce - cr;
+    }
+    const ritmo = Math.round(neto / 4 * 10) / 10;
+    const semanasVaciar = ritmo > 0 ? Math.ceil(ahora.abiertos / ritmo) : null;
+
+    // Tiempo de resolución: cerrados en las últimas 8 semanas (incluye la en curso)
+    const desde8 = sumarDias(lunes, -49);
+    const desde8Ant = sumarDias(desde8, -7);
+    const dias = (desde, hasta) => lista
+        .filter(i => { const c = i.cerrado && diaLima(i.cerrado_en); return c && c >= desde && c <= hasta && i.creado; })
+        .map(i => Math.max(0, diasEntre(diaLima(i.creado), diaLima(i.cerrado_en))));
+    const resol = mediana(dias(desde8, hoy));
+    const resolAnt = mediana(dias(desde8Ant, domPasado));
+
+    const sinFecha = ahora.abiertosLista.filter(i => !i.vence).length;
+    const porVerificar = ahora.abiertosLista.filter(i => /solved|resuelt/i.test(i.estado || '')).length;
+    const especialista = ahora.abiertosLista.filter(i => i.especialista === 'Sí').length;
+
+    const top = (pares) => pares.filter(p => p[0] !== 'Sin definir' && p[0] !== 'Sin asignar').slice(0, 3);
+    return {
+        hoy, domPasado, ahora, antes, ritmo, semanasVaciar, resol, resolAnt,
+        sinFecha, pctSinFecha: pct(sinFecha, ahora.abiertos), porVerificar, especialista,
+        focos: {
+            sellos: contar(ahora.vencidos, selloDe).slice(0, 3),
+            subcontratas: top(contar(ahora.abiertosLista, i => i.subcontratas)),
+            responsables: top(contar(ahora.vencidos, i => nombrePersona(i.asignado)))
+        }
+    };
+}
+
+function variacion(actual, previo, menosEsMejor, sufijo = '') {
+    if (previo == null || actual == null) return '<span class="text-slate-400">sin dato anterior</span>';
+    const d = Math.round((actual - previo) * 10) / 10;
+    if (!d) return '<span class="text-slate-500">= igual que la semana pasada</span>';
+    const bueno = menosEsMejor ? d < 0 : d > 0;
+    return `<span class="${bueno ? 'text-emerald-700' : 'text-red-600'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d)}${sufijo} vs. semana pasada</span>`;
+}
+
+function htmlResumen(k) {
+    const { ahora: a, antes: b } = k;
+    const kpis = [
+        { t: 'Avance de resolución', v: a.avance + '%', s: `${a.total - a.abiertos} de ${a.total} cerrados`, sem: 'neutro', d: variacion(a.avance, b.avance, false, ' pts') },
+        { t: 'Backlog abierto', v: a.abiertos, s: 'issues abiertos hoy', sem: a.abiertos > b.abiertos ? 'ambar' : 'verde', d: variacion(a.abiertos, b.abiertos, true) },
+        { t: 'Ritmo neto (4 sem)', v: (k.ritmo > 0 ? '+' : '') + k.ritmo + '/sem', s: k.semanasVaciar ? `≈ ${k.semanasVaciar} semanas para vaciar el backlog` : 'entra más de lo que se cierra', sem: k.ritmo > 0 ? 'verde' : k.ritmo === 0 ? 'ambar' : 'rojo', d: '<span class="text-slate-500">cerrados − creados por semana</span>' },
+        { t: 'Vencidos', v: a.pctVencidos + '%', s: `${a.vencidos.length} abiertos vencidos · ${k.pctSinFecha}% sin fecha límite`, sem: semaforoMenor(a.pctVencidos, UMBRAL.vencidos), d: variacion(a.pctVencidos, b.pctVencidos, true, ' pts') },
+        { t: 'Tiempo de resolución', v: k.resol == null ? '–' : k.resol + ' d', s: 'mediana creado → cerrado (8 sem)', sem: semaforoMenor(k.resol, UMBRAL.resolucion), d: variacion(k.resol, k.resolAnt, true, ' d') },
+        { t: 'Antigüedad > 30 d', v: a.pctAntiguos + '%', s: 'de los abiertos', sem: semaforoMenor(a.pctAntiguos, UMBRAL.antiguos), d: variacion(a.pctAntiguos, b.pctAntiguos, true, ' pts') },
+        { t: 'Por verificar', v: k.porVerificar, s: 'en "Solved", falta cerrarlos', sem: 'neutro', d: '' },
+        { t: 'Requieren especialista', v: k.especialista, s: 'abiertos con C-REQ. ESPECIALISTAS', sem: 'neutro', d: '' }
+    ];
+    const foco = (titulo, pares, unidad) => `
+        <div>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1">${titulo}</p>
+            ${pares.length ? `<ol class="text-xs space-y-0.5">${pares.map(([n, c], i) => `<li><b>${i + 1}.</b> ${escapeHtml(n)} <span class="text-slate-500">· ${c} ${unidad}</span></li>`).join('')}</ol>`
+                           : '<p class="text-xs text-slate-400 italic">Nada que destacar.</p>'}
+        </div>`;
+    return `
+        <div class="card p-4 mb-4" id="rvz-resumen">
+            <div class="flex flex-wrap justify-between items-start gap-2 mb-3">
+                <div>
+                    <h4 class="font-bold text-sm text-slate-800">Resumen gerencial${filtro.sello ? ' · ' + escapeHtml(filtro.sello) : ''}</h4>
+                    <p class="text-[10px] text-slate-500">Al ${fmtDate(k.hoy)} · variación contra el domingo ${fmtDate(k.domPasado)} · semáforo: verde bien, ámbar atención, rojo actuar</p>
+                </div>
+                <button onclick="window.pdfResumenRevizto()" data-no-pdf class="px-3 py-1.5 text-xs border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-file-pdf text-red-600"></i> PDF del resumen</button>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                ${kpis.map(x => `
+                    <div class="rounded-lg bg-${SEM[x.sem]}-50 border border-${SEM[x.sem]}-200 p-3">
+                        <p class="text-[10px] font-semibold uppercase tracking-wider text-${SEM[x.sem]}-800">${x.sem !== 'neutro' ? '● ' : ''}${x.t}</p>
+                        <p class="text-3xl font-bold text-${SEM[x.sem]}-700 leading-tight">${x.v}</p>
+                        <p class="text-[10px] text-slate-600">${x.s}</p>
+                        <p class="text-[10px] mt-1">${x.d}</p>
+                    </div>`).join('')}
+            </div>
+            <div class="mt-4 pt-3 border-t border-slate-200">
+                <p class="text-xs font-bold text-slate-800 mb-2"><i class="fa-solid fa-crosshairs text-red-600"></i> Dónde actuar</p>
+                <div class="grid md:grid-cols-3 gap-4">
+                    ${foco('Especialidades con más vencidos', k.focos.sellos, 'vencidos')}
+                    ${foco('Subcontratas con más abiertos', k.focos.subcontratas, 'abiertos')}
+                    ${foco('Responsables con más vencidos', k.focos.responsables, 'vencidos')}
+                </div>
+            </div>
+        </div>`;
+}
+
+window.pdfResumenRevizto = async function () {
+    const el = document.getElementById('rvz-resumen');
+    if (!el || !window.html2canvas || !window.jspdf) { toast('No se pudo preparar el PDF.'); return; }
+    toast('Generando PDF…');
+    try {
+        const fondo = getComputedStyle(el).backgroundColor || '#ffffff';
+        const canvas = await html2canvas(el, { scale: 2, backgroundColor: fondo, ignoreElements: n => n.hasAttribute?.('data-no-pdf') });
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+        const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), m = 10;
+        pdf.setFontSize(14); pdf.setFont(undefined, 'bold');
+        pdf.text(`Issues Revizto · ${ultimoResumen?.proyecto || ''}`, m, m + 4);
+        pdf.setFontSize(9); pdf.setFont(undefined, 'normal');
+        pdf.text(`Resumen gerencial${ultimoResumen?.sello ? ' · ' + ultimoResumen.sello : ''} · generado ${fmtHora(new Date().toISOString())} (hora Lima)`, m, m + 10);
+        const anchoMax = W - 2 * m, altoMax = H - m - (m + 14);
+        let w = anchoMax, h = canvas.height * w / canvas.width;
+        if (h > altoMax) { h = altoMax; w = canvas.width * h / canvas.height; }
+        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', m, m + 14, w, h);
+        pdf.save(`resumen-issues-revizto-${hoyLima()}.pdf`);
+    } catch (e) {
+        toast('No se pudo generar el PDF: ' + e.message);
+    }
+};
 
 const alto = (n) => Math.max(160, Math.min(60 + n * 26, 520));
 
