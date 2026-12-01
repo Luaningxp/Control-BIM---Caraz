@@ -931,8 +931,14 @@ function ajustarCabecera() {
     const nav = document.querySelector('#app-screen nav');
     const top = nav ? Math.max(0, Math.round(nav.getBoundingClientRect().bottom)) : 0;
     cab.style.top = top + 'px';
+    // Con margen (histéresis): al compactarse cambia el alto de la cabecera y el
+    // navegador mueve un poco el scroll; sin margen, cerca del tope parpadea.
     const marca = document.getElementById('rvz-cabecera-marca');
-    cab.classList.toggle('compacta', !!marca && marca.getBoundingClientRect().top < top);
+    if (!marca) return;
+    const pasado = top - marca.getBoundingClientRect().top;
+    const compacta = cab.classList.contains('compacta');
+    if (!compacta && pasado > 40) cab.classList.add('compacta');
+    else if (compacta && pasado <= 0) cab.classList.remove('compacta');
 }
 function activarCabeceraFija() {
     const cab = document.getElementById('rvz-cabecera');
