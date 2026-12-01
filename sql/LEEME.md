@@ -37,6 +37,7 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 020 | `020_rol_visitante_usuarios.sql` | rol visitante (solo lectura: no escribe en ninguna tabla); Configuración > Usuarios: añadir usuario con rol y cambiar rol (solo admin). Al final lista los usuarios sin rol válido, que quedan como visitantes |
 | 021 | `021_usuarios_baja_eliminar.sql` | Configuración > Usuarios (solo admin): dar de baja (sin acceso, historial intacto, se reactiva) y eliminar (borra horas, Roster y asignaciones; no se deshace) |
 | 022 | `022_revizto_issues.sql` | pestaña Issues Revizto: tablas de issues, conexión (tokens ocultos a la app) y actualización diaria 11 pm Lima. Requiere desplegar la función `supabase/functions/revizto` (ver su LEEME) |
+| 023 | `023_revizto_empresas_historial.sql` | Issues Revizto: empresa del asignado/reportador, zona, nivel, enlace al issue y fecha de resolución desde el historial de estados (como la plantilla Power BI de Revizto); corrige fechas 01/01/2000 = sin fecha. Requiere la función `revizto` actualizada |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.

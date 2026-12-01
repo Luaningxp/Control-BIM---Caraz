@@ -31,7 +31,8 @@ export const MIGRACIONES = [
     { numero: 19, nombre: '019_manpower_sin_general',            titulo: 'Manpower: nadie registra horas en General' },
     { numero: 20, nombre: '020_rol_visitante_usuarios',          titulo: 'Rol visitante (solo lectura) y alta de usuarios con rol' },
     { numero: 21, nombre: '021_usuarios_baja_eliminar',          titulo: 'Usuarios: dar de baja, reactivar y eliminar' },
-    { numero: 22, nombre: '022_revizto_issues',                titulo: 'Dashboard de issues de Revizto (tablas y actualización diaria)' }
+    { numero: 22, nombre: '022_revizto_issues',                titulo: 'Dashboard de issues de Revizto (tablas y actualización diaria)' },
+    { numero: 23, nombre: '023_revizto_empresas_historial',    titulo: 'Issues Revizto: empresa, zona, nivel y fechas de resolución (historial)' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno

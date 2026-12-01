@@ -178,8 +178,11 @@ const fecha = (x: any): string | null => {
     if (typeof x === 'number') return new Date(x < 1e12 ? x * 1000 : x).toISOString();
     const s = String(x).trim().replace(' ', 'T');
     const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) || s.length <= 10 ? s : s + 'Z');
-    return isNaN(d.getTime()) ? null : d.toISOString();
+    // Revizto usa 2000-01-01 cuando el campo NO tiene fecha
+    return isNaN(d.getTime()) || d.getUTCFullYear() < 2001 ? null : d.toISOString();
 };
+/** Fecha del último cambio de un campo ({value, timestamp}). */
+const marca = (x: any): string | null => (x && typeof x === 'object' && 'timestamp' in x) ? fecha(x.timestamp) : null;
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 function etiquetas(raw: any): string[] {
@@ -189,7 +192,42 @@ function etiquetas(raw: any): string[] {
     return [...new Set(t.map((x: any) => texto(x)).filter(Boolean).map((s: string) => s.trim()).filter(Boolean))];
 }
 
-function normalizar(i: any, previo: Map<string, string | null>) {
+// ---------------------------------------------------------------------
+// Ubicación: positionProperties es un mensaje protobuf en base64.
+// Campo 1 = nivel, 2 = ambiente, 3 = zona, 4 = área (texto).
+// ---------------------------------------------------------------------
+function ubicacion(b64: any): { nivel: string | null; zona: string | null; area: string | null } {
+    const out = { nivel: null as string | null, zona: null as string | null, area: null as string | null };
+    if (typeof b64 !== 'string' || !b64) return out;
+    try {
+        const bin = atob(b64);
+        const b = Uint8Array.from(bin, ch => ch.charCodeAt(0));
+        let p = 0;
+        const varint = () => { let r = 0, m = 1; while (p < b.length) { const x = b[p++]; r += (x & 127) * m; if (x < 128) break; m *= 128; } return r; };
+        const dec = new TextDecoder();
+        while (p < b.length) {
+            const tag = varint(), campo = Math.floor(tag / 8), tipo = tag & 7;
+            if (tipo === 0) varint();
+            else if (tipo === 1) p += 8;
+            else if (tipo === 5) p += 4;
+            else if (tipo === 2) {
+                const n = varint(), trozo = b.subarray(p, p + n); p += n;
+                const t = () => dec.decode(trozo).trim() || null;
+                if (campo === 1) out.nivel = t();
+                else if (campo === 3) out.zona = t();
+                else if (campo === 4) out.area = t();
+            } else break;
+        }
+    } catch { /* ubicación ilegible: se deja vacía */ }
+    return out;
+}
+
+const PRIORIDAD: Record<string, string> = { blocker: 'Blocker', critical: 'Critical', major: 'Major', minor: 'Minor', trivial: 'Trivial', none: 'Sin prioridad' };
+
+type Miembro = { nombre: string | null; empresa: string | null };
+type Previo = { resuelto_en: string | null; historial_en: string | null };
+
+function normalizar(i: any, previo: Map<string, Previo>, miembros: Map<string, Miembro>) {
     const tags = etiquetas(i.tags ?? i.tag);
     const subcontratas: string[] = [], tipos: string[] = [];
     let especialista: string | null = null;
@@ -206,34 +244,140 @@ function normalizar(i: any, previo: Map<string, string | null>) {
             else if (/\breq/.test(n) && especialista !== 'No') especialista = 'Sí';
         }
     }
-    const estadoObj = i.customStatus && typeof v(i.customStatus) === 'object' ? v(i.customStatus) : null;
-    const estado = texto(estadoObj?.name ?? estadoObj?.title) || texto(primero(i, ['customStatusName', 'statusName', 'status', 'statusAuto'])) || 'Sin estado';
-    const cerrado = /closed|cerrad/i.test(estado) || (estadoObj && /closed|cerrad/i.test(String(estadoObj.category || estadoObj.type || '')));
     const uuid = String(v(i.uuid) || v(i.id));
-    const actualizado = fecha(primero(i, ['updated', 'updatedAt', 'modified', 'lastModified']));
-    let cerradoEn = fecha(primero(i, ['closed', 'closedAt', 'closeDate', 'dateClosed']));
-    if (cerrado && !cerradoEn) cerradoEn = previo.get(uuid) || actualizado || new Date().toISOString();
-    if (!cerrado) cerradoEn = null;
+    // Estado: nombre visible (customStatusName) y estado base (open / in_progress / solved / closed)
+    const base = String(v(i.status) || '').toLowerCase();
+    const estado = texto(primero(i, ['customStatusName', 'statusName'])) || texto(base) || 'Sin estado';
+    const cerrado = base === 'closed' || /closed|cerrad/i.test(estado);
+    const resuelto = cerrado || base === 'solved' || /solved|resuelt/i.test(estado);
+    // Fecha real del último cambio de estado (no la última modificación del issue)
+    const cambioEstado = marca(i.status) || fecha(primero(i, ['updated']));
+    const cerradoEn = cerrado ? cambioEstado : null;
+
+    // Resuelto: primera vez que pasó a Solved según el historial (se completa aparte).
+    // Mientras no se lea el historial: fecha del último cambio de estado.
+    const p = previo.get(uuid);
+    let resueltoEn: string | null = null, historialEn: string | null = null;
+    if (resuelto) {
+        const vigente = !!(p?.historial_en && p.resuelto_en && (!cambioEstado || Date.parse(cambioEstado) <= Date.parse(p.historial_en)));
+        resueltoEn = vigente ? p!.resuelto_en : cambioEstado;
+        historialEn = vigente ? p!.historial_en : null;
+    }
+
+    const asigEmail = (texto(i.assignee) || '').toLowerCase() || null;
+    const autorEmail = (texto(i.reporter) || '').toLowerCase() || null;
+    const ma = asigEmail ? miembros.get(asigEmail) : undefined;
+    const mr = autorEmail ? miembros.get(autorEmail) : undefined;
+    const ub = ubicacion(v(i.positionProperties));
     const venceIso = fecha(primero(i, ['deadline', 'dueDate', 'due']));
+    const prio = String(texto(primero(i, ['priority'])) || 'none').toLowerCase();
     const selloObj = v(i.stamp);
     return {
         uuid,
         numero: Number(v(i.id)) || null,
         titulo: texto(primero(i, ['title', 'name'])),
         estado,
-        cerrado: !!cerrado,
-        prioridad: texto(primero(i, ['priority'])) || 'Sin prioridad',
-        asignado: texto(primero(i, ['assignee', 'assignedTo', 'assigned'])),
-        autor: texto(primero(i, ['reporter', 'author', 'createdBy', 'creator'])),
+        cerrado,
+        prioridad: PRIORIDAD[prio] || prio,
+        asignado: ma?.nombre || asigEmail,
+        asignado_email: asigEmail,
+        empresa_asignado: asigEmail ? (ma?.empresa || 'Sin empresa') : null,
+        autor: mr?.nombre || autorEmail || texto(i.author),
+        autor_email: autorEmail,
+        empresa_autor: autorEmail ? (mr?.empresa || 'Sin empresa') : null,
         sello: texto(primero(i, ['stampAbbr'])) || (selloObj && typeof selloObj === 'object' ? texto(selloObj.abbr ?? selloObj.key) : null),
         sello_nombre: texto(primero(i, ['stampTitle', 'stampName'])) || (selloObj && typeof selloObj === 'object' ? texto(selloObj.title ?? selloObj.name) : null),
         tags, subcontratas, tipos, especialista,
+        zona: ub.zona, nivel: ub.nivel, area: ub.area,
         creado: fecha(primero(i, ['created', 'createdAt', 'dateCreated'])),
-        actualizado,
+        actualizado: fecha(primero(i, ['updated', 'updatedAt', 'modified', 'lastModified'])),
         vence: venceIso ? venceIso.slice(0, 10) : null,
         cerrado_en: cerradoEn,
+        resuelto_en: resueltoEn,
+        historial_en: historialEn,
+        enlace: typeof i.openLinks?.web === 'string' ? i.openLinks.web : null,
         datos: i
     };
+}
+
+// ---------------------------------------------------------------------
+// Miembros del proyecto (empresa de cada correo)
+// ---------------------------------------------------------------------
+async function leerMiembros(region: string, proyecto: string): Promise<Map<string, Miembro>> {
+    const mapa = new Map<string, Miembro>();
+    try {
+        const d = await apiGet(region, `/project/${encodeURIComponent(proyecto)}/team`);
+        const filas: any[] = [];
+        for (const m of lista(d)) {
+            const email = String(m.email || m.member?.user?.email || '').trim().toLowerCase();
+            if (!email) continue;
+            const nombre = (m.fullname || [m.firstname, m.lastname].filter(Boolean).join(' ') || '').trim() || null;
+            const empresa = String(m.company || '').trim() || null;
+            mapa.set(email, { nombre, empresa });
+            filas.push({ email, nombre, empresa, departamento: String(m.department || '').trim() || null, actualizado_en: new Date().toISOString() });
+        }
+        if (filas.length) await db.from('revizto_miembros').upsert(filas, { onConflict: 'email' });
+    } catch (_) {
+        // Si Revizto no entrega el equipo, se usa lo guardado la vez anterior
+    }
+    if (!mapa.size) {
+        const { data } = await db.from('revizto_miembros').select('email, nombre, empresa');
+        (data || []).forEach((m: any) => mapa.set(m.email, { nombre: m.nombre, empresa: m.empresa }));
+    }
+    return mapa;
+}
+
+// ---------------------------------------------------------------------
+// Historial de estados (comentarios tipo "diff"). Se lee una sola vez por
+// issue resuelto y de nuevo solo si su estado cambió después.
+// resuelto_en = primera vez que pasó a Solved; si nunca pasó, fecha de cierre.
+// ---------------------------------------------------------------------
+const LOTE_HIST = 40;
+
+async function completarHistorial(region: string, proyecto: string, limiteMs: number) {
+    const t0 = Date.now();
+    let procesados = 0;
+    while (Date.now() - t0 < limiteMs) {
+        const { data: pend } = await db.from('revizto_issues')
+            .select('uuid, cerrado_en, resuelto_en')
+            .not('resuelto_en', 'is', null).is('historial_en', null)
+            .order('creado', { ascending: true }).limit(LOTE_HIST);
+        if (!pend?.length) break;
+        const cambios = new Map<string, { t: string; de: string; a: string }[]>();
+        pend.forEach((r: any) => cambios.set(r.uuid, []));
+        const ids = pend.map((r: any) => 'issueUuids[]=' + encodeURIComponent(r.uuid)).join('&');
+        for (let page = 1; page <= 50; page++) {
+            const d = await apiGet(region, `/project/${encodeURIComponent(proyecto)}/comments?page=${page}&limit=100&commentTypes[]=diff&${ids}`);
+            const items = lista(d);
+            for (const c of items) {
+                const st = c?.diff?.status;
+                const t = fecha(c?.created);
+                if (!st || !t || !cambios.has(c.issueUuid)) continue;
+                cambios.get(c.issueUuid)!.push({ t, de: String(st.old ?? ''), a: String(st.new ?? '') });
+            }
+            if (items.length < 100) break;
+        }
+        const ahora = new Date().toISOString();
+        const filas = pend.map((r: any) => {
+            const cs = cambios.get(r.uuid)!.sort((x, y) => x.t.localeCompare(y.t));
+            const solved = cs.find(x => x.a === 'solved');
+            const closed = cs.find(x => x.a === 'closed');
+            return {
+                uuid: r.uuid,
+                resuelto_en: solved?.t || closed?.t || r.cerrado_en || r.resuelto_en,
+                cambios_estado: cs,
+                historial_en: ahora
+            };
+        });
+        for (const f of filas) {
+            const { error } = await db.from('revizto_issues').update({ resuelto_en: f.resuelto_en, cambios_estado: f.cambios_estado, historial_en: f.historial_en }).eq('uuid', f.uuid);
+            if (error) throw new ErrorApp('No se pudo guardar el historial: ' + error.message, 500);
+        }
+        procesados += filas.length;
+    }
+    const { count } = await db.from('revizto_issues').select('uuid', { count: 'exact', head: true })
+        .not('resuelto_en', 'is', null).is('historial_en', null);
+    return { historial_leidos: procesados, historial_pendientes: count ?? null };
 }
 
 // ---------------------------------------------------------------------
@@ -245,8 +389,13 @@ async function sincronizar(origen: string) {
     const t0 = Date.now();
     const inicio = new Date().toISOString();
     try {
-        const { data: prev } = await db.from('revizto_issues').select('uuid, cerrado_en');
-        const previo = new Map<string, string | null>((prev || []).map((r: any) => [r.uuid, r.cerrado_en]));
+        const previo = new Map<string, Previo>();
+        for (let desde = 0; desde < 100000; desde += 1000) {
+            const { data: prev } = await db.from('revizto_issues').select('uuid, resuelto_en, historial_en').order('uuid').range(desde, desde + 999);
+            (prev || []).forEach((r: any) => previo.set(r.uuid, { resuelto_en: r.resuelto_en, historial_en: r.historial_en }));
+            if (!prev || prev.length < 1000) break;
+        }
+        const miembros = await leerMiembros(cfg.region, cfg.proyecto_uuid);
 
         const LIM = 100;
         const filas: any[] = [];
@@ -257,7 +406,7 @@ async function sincronizar(origen: string) {
             const items = lista(d);
             paginas++;
             if (page === 0 && items[0]) ejemplo = Object.keys(items[0]).sort();
-            items.forEach((i: any) => filas.push({ ...normalizar(i, previo), sincronizado_en: inicio }));
+            items.forEach((i: any) => filas.push({ ...normalizar(i, previo, miembros), sincronizado_en: inicio }));
             const total = Number(d?.pages ?? 0);
             if (items.length < LIM || (total && page + 1 >= total)) break;
         }
@@ -269,7 +418,10 @@ async function sincronizar(origen: string) {
         // Lo que ya no está en Revizto (borrado) sale del dashboard
         await db.from('revizto_issues').delete().lt('sincronizado_en', inicio);
 
-        const detalle = { origen, issues: filas.length, paginas, segundos: Math.round((Date.now() - t0) / 100) / 10, campos_ejemplo: ejemplo };
+        // Historial de estados con el tiempo que quede (la función tiene ~150 s)
+        const hist = await completarHistorial(cfg.region, cfg.proyecto_uuid, Math.max(0, 100000 - (Date.now() - t0)));
+
+        const detalle = { origen, issues: filas.length, paginas, miembros: miembros.size, ...hist, segundos: Math.round((Date.now() - t0) / 100) / 10, campos_ejemplo: ejemplo };
         await db.from('revizto_config').update({ ultima_sync: new Date().toISOString(), ultima_sync_estado: 'ok', ultima_sync_detalle: detalle }).eq('id', 1);
         return detalle;
     } catch (e) {
@@ -277,6 +429,16 @@ async function sincronizar(origen: string) {
         await db.from('revizto_config').update({ ultima_sync: new Date().toISOString(), ultima_sync_estado: 'error: ' + msg.slice(0, 300), ultima_sync_detalle: { origen } }).eq('id', 1);
         throw e;
     }
+}
+
+async function historial() {
+    const cfg = await leerConfig();
+    if (!cfg.region || !cfg.proyecto_uuid) throw new ErrorApp('Falta elegir el proyecto de Revizto en Configuración.', 409);
+    const r = await completarHistorial(cfg.region, cfg.proyecto_uuid, 100000);
+    if (cfg.ultima_sync_detalle) {
+        await db.from('revizto_config').update({ ultima_sync_detalle: { ...cfg.ultima_sync_detalle, historial_pendientes: r.historial_pendientes } }).eq('id', 1);
+    }
+    return r;
 }
 
 // ---------------------------------------------------------------------
@@ -290,8 +452,9 @@ Deno.serve(async (req) => {
         const accion = String(body.accion || '');
 
         if (await esCron(req)) {
-            if (accion !== 'sincronizar') throw new ErrorApp('Acción no permitida.', 403);
-            return json({ ok: true, ...(await sincronizar('diaria')) });
+            if (accion === 'sincronizar') return json({ ok: true, ...(await sincronizar('diaria')) });
+            if (accion === 'historial') return json({ ok: true, ...(await historial()) });
+            throw new ErrorApp('Acción no permitida.', 403);
         }
 
         const uid = await adminDe(req);
@@ -320,6 +483,7 @@ Deno.serve(async (req) => {
             return json({ ok: true, ...(await sincronizar('al elegir proyecto')) });
         }
         if (accion === 'sincronizar') return json({ ok: true, ...(await sincronizar('botón')) });
+        if (accion === 'historial') return json({ ok: true, ...(await historial()) });
         if (accion === 'desconectar') {
             await db.from('revizto_secreto').update({ access_token: null, refresh_token: null, expira_en: null }).eq('id', 1);
             await db.from('revizto_config').update({ conectado_por: null, conectado_en: null }).eq('id', 1);
