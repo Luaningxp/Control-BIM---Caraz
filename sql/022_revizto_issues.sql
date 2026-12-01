@@ -17,7 +17,7 @@
 -- Se puede ejecutar varias veces sin perder datos.
 -- =====================================================================
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 create extension if not exists pg_net;
 
 -- ---------------------------------------------------------------------
@@ -44,7 +44,7 @@ alter table public.revizto_config enable row level security;
 drop policy if exists revizto_config_select on public.revizto_config;
 create policy revizto_config_select on public.revizto_config
     for select to authenticated using (true);
-revoke insert, update, delete on public.revizto_config from anon, authenticated;
+revoke insert, update, delete, truncate, references, trigger on public.revizto_config from anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 2. Secretos (una sola fila). Sin políticas: invisible para la app.
@@ -54,7 +54,7 @@ create table if not exists public.revizto_secreto (
     access_token   text,
     refresh_token  text,
     expira_en      timestamptz,
-    cron_secret    text not null default encode(gen_random_bytes(24), 'hex')
+    cron_secret    text not null default encode(extensions.gen_random_bytes(24), 'hex')
 );
 
 insert into public.revizto_secreto (id) values (1) on conflict (id) do nothing;
@@ -96,7 +96,7 @@ alter table public.revizto_issues enable row level security;
 drop policy if exists revizto_issues_select on public.revizto_issues;
 create policy revizto_issues_select on public.revizto_issues
     for select to authenticated using (true);
-revoke insert, update, delete on public.revizto_issues from anon, authenticated;
+revoke insert, update, delete, truncate, references, trigger on public.revizto_issues from anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 4. Tarea diaria
