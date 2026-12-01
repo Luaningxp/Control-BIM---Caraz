@@ -119,13 +119,13 @@ function dibujar(container) {
         </div>`;
 
     container.innerHTML = `
-        <div class="card p-4 mb-4">
+        <div class="card p-4 mb-4 rvz-cabecera" id="rvz-cabecera">
             <div class="flex flex-wrap justify-between items-start gap-3">
                 <div>
                     <h3 class="font-bold text-base text-slate-800 flex items-center gap-2"><img src="assets/revizto.png" alt="Revizto" class="h-6 w-auto rounded">Issues de Revizto · ${escapeHtml(cfg.proyecto_nombre || '')}</h3>
-                    <p class="text-[11px] text-slate-500">${estadoSync} · se actualiza solo cada día a las 11:00 pm (hora Lima)</p>
+                    <p class="text-[11px] text-slate-500 rvz-solo-completa">${estadoSync} · se actualiza solo cada día a las 11:00 pm (hora Lima)</p>
                 </div>
-                <div class="flex flex-wrap gap-2 items-center text-xs">
+                <div class="flex flex-wrap gap-2 items-center text-xs rvz-filtros">
                     <label>Especialidad (sello)
                         <select class="inp text-xs ml-1" onchange="window.setFiltroRevizto('sello', this.value)">
                             <option value="">Todas</option>
@@ -178,6 +178,7 @@ function dibujar(container) {
     barras('rvz-asignado', contar(abiertos, i => nombrePersona(i.asignado)).slice(0, 15), c.acc);
     graficaEspecialista(abiertos, c);
     graficaAntiguedad(edades, c);
+    activarCabeceraFija();
     graficaTendencia(lista, hoy, c);
     if (filtro.modoEvol === 'comparar') graficaComparar(porSello, subcontratas, hoy);
     else graficaBurnup(lista, hoy, c);
@@ -485,6 +486,33 @@ window.toggleCompararRevizto = function (sub, on) {
     filtro.comparar = [...set];
     redibujarConservandoScroll();
 };
+
+// ---------------------------------------------------------------------
+// Cabecera fija: queda pegada bajo las pestañas al bajar y se compacta.
+// ---------------------------------------------------------------------
+let escuchandoScroll = false;
+function ajustarCabecera() {
+    const cab = document.getElementById('rvz-cabecera');
+    if (!cab) return;
+    const nav = document.querySelector('#app-screen nav');
+    const top = nav ? Math.max(0, Math.round(nav.getBoundingClientRect().bottom)) : 0;
+    cab.style.top = top + 'px';
+    // Compacta cuando la tarjeta ya está pegada (su posición natural quedó arriba del borde)
+    const marca = document.getElementById('rvz-cabecera-marca');
+    cab.classList.toggle('compacta', !!marca && marca.getBoundingClientRect().top < top);
+}
+function activarCabeceraFija() {
+    const cab = document.getElementById('rvz-cabecera');
+    if (cab && !document.getElementById('rvz-cabecera-marca')) {
+        cab.insertAdjacentHTML('beforebegin', '<div id="rvz-cabecera-marca" style="height:0"></div>');
+    }
+    if (!escuchandoScroll) {
+        escuchandoScroll = true;
+        window.addEventListener('scroll', ajustarCabecera, { passive: true });
+        window.addEventListener('resize', ajustarCabecera);
+    }
+    ajustarCabecera();
+}
 
 const alto = (n) => Math.max(160, Math.min(60 + n * 26, 520));
 

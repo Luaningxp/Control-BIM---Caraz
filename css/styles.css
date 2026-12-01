@@ -632,3 +632,14 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 #modal-task.modo-lectura form [ondblclick] {
     pointer-events: none;
 }
+
+/* Issues Revizto: cabecera con filtros fija al bajar (js/revizto.js) */
+.rvz-cabecera { position: sticky; z-index: 15; transition: padding .15s ease, box-shadow .15s ease; }
+.rvz-cabecera.compacta { padding-top: .5rem !important; padding-bottom: .5rem !important; box-shadow: 0 4px 12px rgba(15, 29, 48, .12); }
+.rvz-cabecera.compacta .rvz-solo-completa { display: none; }
+.rvz-cabecera.compacta h3 { font-size: .875rem; }
+.rvz-cabecera.compacta h3 img { height: 1.1rem; }
+@media (max-width: 767px) {
+    .rvz-cabecera .rvz-filtros { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
+    .rvz-cabecera .rvz-filtros > * { flex-shrink: 0; }
+}
