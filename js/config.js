@@ -1,6 +1,7 @@
 import { escapeHtml, toast, confirmDelete, hoyLima } from './utils.js';
 import { supabaseClient, state, fetchAll, fetchParametros } from './db.js';
 import { renderTarjetaBaseDatos, cargarEstadoBaseDatos } from './basedatos.js';
+import { renderTarjetaRevizto, cargarTarjetaRevizto } from './revizto.js';
 
 export function renderConfig(container) {
     container.innerHTML = `
@@ -253,11 +254,13 @@ export function renderConfig(container) {
             </div>
         </div>
 
+        ${renderTarjetaRevizto()}
+
         ${renderTarjetaBaseDatos()}
 
         ${renderModales()}
     `;
-    if (state.isAdmin) cargarEstadoBaseDatos();
+    if (state.isAdmin) { cargarEstadoBaseDatos(); cargarTarjetaRevizto(); }
 }
 
 // --- LÓGICA DE EXPORTAR ---
