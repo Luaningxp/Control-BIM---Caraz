@@ -13,7 +13,9 @@ const SIN_SELLO = 'GENERAL (sin sello)';
 const REGIONES = ['virginia', 'canada', 'ireland', 'frankfurt', 'london', 'sydney', 'tokyo', 'singapore', 'seoul', 'mumbai', 'saopaulo', 'dubai'];
 
 let cache = { cargado: false, cfg: null, issues: [] };
-let filtro = { semanas: 8, sello: '' };
+let filtro = { semanas: 8, sello: '', subcontrata: '', modoEvol: 'curva', comparar: null };
+const MAX_COMPARAR = 5;
+const COLORES_COMPARAR = ['#0284c7', '#F59E0B', '#059669', '#7c3aed', '#dc2626'];
 let ocupado = false;
 let ultimoResumen = null;   // para el PDF del resumen gerencial
 
@@ -93,13 +95,17 @@ function dibujar(container) {
     }
 
     const sellos = [...new Set(issues.map(selloDe))].sort((a, b) => a.localeCompare(b, 'es'));
-    const lista = filtro.sello ? issues.filter(i => selloDe(i) === filtro.sello) : issues;
+    const porSello = filtro.sello ? issues.filter(i => selloDe(i) === filtro.sello) : issues;
+    const subcontratas = contar(porSello, i => i.subcontratas).map(p => p[0]).filter(x => x !== 'Sin definir');
+    if (filtro.subcontrata && !subcontratas.includes(filtro.subcontrata)) filtro.subcontrata = '';
+    const lista = filtro.subcontrata ? porSello.filter(i => (i.subcontratas || []).includes(filtro.subcontrata)) : porSello;
+    const etiquetaFiltro = [filtro.sello, filtro.subcontrata].filter(Boolean).join(' · ');
     const hoy = hoyLima();
     const abiertos = lista.filter(i => !i.cerrado);
     const vencidos = abiertos.filter(i => i.vence && i.vence < hoy);
     const edades = abiertos.filter(i => i.creado).map(i => diasEntre(diaLima(i.creado), hoy));
     const k = calcularKpis(lista, hoy);
-    ultimoResumen = { k, proyecto: cfg.proyecto_nombre || '', sello: filtro.sello };
+    ultimoResumen = { k, proyecto: cfg.proyecto_nombre || '', filtro: etiquetaFiltro };
 
     const estadoSync = cfg.ultima_sync_estado === 'ok'
         ? `<span class="text-emerald-700">✓ Actualizado ${fmtHora(cfg.ultima_sync)}</span>`
@@ -126,6 +132,12 @@ function dibujar(container) {
                             ${sellos.map(s => `<option ${s === filtro.sello ? 'selected' : ''} value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
                         </select>
                     </label>
+                    <label>Subcontrata (A-)
+                        <select class="inp text-xs ml-1" onchange="window.setFiltroRevizto('subcontrata', this.value)">
+                            <option value="">Todas</option>
+                            ${subcontratas.map(s => `<option ${s === filtro.subcontrata ? 'selected' : ''} value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+                        </select>
+                    </label>
                     <label>Tendencia
                         <select class="inp text-xs ml-1" onchange="window.setFiltroRevizto('semanas', this.value)">
                             ${[[4, '4 semanas'], [8, '8 semanas'], [0, 'Todo']].map(([n, t]) => `<option value="${n}" ${n === filtro.semanas ? 'selected' : ''}>${t}</option>`).join('')}
@@ -136,7 +148,9 @@ function dibujar(container) {
             </div>
         </div>
 
-        ${htmlResumen(k)}
+        ${htmlResumen(k, etiquetaFiltro)}
+
+        ${htmlEvolucion(subcontratas)}
 
         ${caja('rvz-tendencia', 'Tendencia semanal', 'Creados y cerrados por semana (lunes a domingo) y abiertos al cierre de cada semana', 300)}
         <div class="grid lg:grid-cols-2 gap-4 mt-4">
@@ -165,6 +179,8 @@ function dibujar(container) {
     graficaEspecialista(abiertos, c);
     graficaAntiguedad(edades, c);
     graficaTendencia(lista, hoy, c);
+    if (filtro.modoEvol === 'comparar') graficaComparar(porSello, subcontratas, hoy);
+    else graficaBurnup(lista, hoy, c);
 }
 
 // ---------------------------------------------------------------------
@@ -250,7 +266,7 @@ function variacion(actual, previo, menosEsMejor, sufijo = '') {
     return `<span class="${bueno ? 'text-emerald-700' : 'text-red-600'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d)}${sufijo} vs. semana pasada</span>`;
 }
 
-function htmlResumen(k) {
+function htmlResumen(k, etiquetaFiltro) {
     const { ahora: a, antes: b } = k;
     const kpis = [
         { t: 'Avance de resolución', v: a.avance + '%', s: `${a.total - a.abiertos} de ${a.total} cerrados`, sem: 'neutro', d: variacion(a.avance, b.avance, false, ' pts') },
@@ -272,7 +288,7 @@ function htmlResumen(k) {
         <div class="card p-4 mb-4" id="rvz-resumen">
             <div class="flex flex-wrap justify-between items-start gap-2 mb-3">
                 <div>
-                    <h4 class="font-bold text-sm text-slate-800">Resumen gerencial${filtro.sello ? ' · ' + escapeHtml(filtro.sello) : ''}</h4>
+                    <h4 class="font-bold text-sm text-slate-800">Resumen gerencial${etiquetaFiltro ? ' · ' + escapeHtml(etiquetaFiltro) : ''}</h4>
                     <p class="text-[10px] text-slate-500">Al ${fmtDate(k.hoy)} · variación contra el domingo ${fmtDate(k.domPasado)} · semáforo: verde bien, ámbar atención, rojo actuar</p>
                 </div>
                 <button onclick="window.pdfResumenRevizto()" data-no-pdf class="px-3 py-1.5 text-xs border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-file-pdf text-red-600"></i> PDF del resumen</button>
@@ -310,7 +326,7 @@ window.pdfResumenRevizto = async function () {
         pdf.setFontSize(14); pdf.setFont(undefined, 'bold');
         pdf.text(`Issues Revizto · ${ultimoResumen?.proyecto || ''}`, m, m + 4);
         pdf.setFontSize(9); pdf.setFont(undefined, 'normal');
-        pdf.text(`Resumen gerencial${ultimoResumen?.sello ? ' · ' + ultimoResumen.sello : ''} · generado ${fmtHora(new Date().toISOString())} (hora Lima)`, m, m + 10);
+        pdf.text(`Resumen gerencial${ultimoResumen?.filtro ? ' · ' + ultimoResumen.filtro : ''} · generado ${fmtHora(new Date().toISOString())} (hora Lima)`, m, m + 10);
         const anchoMax = W - 2 * m, altoMax = H - m - (m + 14);
         let w = anchoMax, h = canvas.height * w / canvas.width;
         if (h > altoMax) { h = altoMax; w = canvas.width * h / canvas.height; }
@@ -319,6 +335,155 @@ window.pdfResumenRevizto = async function () {
     } catch (e) {
         toast('No se pudo generar el PDF: ' + e.message);
     }
+};
+
+// ---------------------------------------------------------------------
+// EVOLUCIÓN POR SUBCONTRATA
+// Curva: reportados acumulados vs. cerrados acumulados por semana (burn-up)
+//        + % de avance. Usa la lista ya filtrada (sello + subcontrata).
+// Comparar: % de avance acumulado de hasta 5 subcontratas (solo filtro de sello).
+// ---------------------------------------------------------------------
+function htmlEvolucion(subcontratas) {
+    if (filtro.comparar === null) filtro.comparar = subcontratas.slice(0, MAX_COMPARAR);
+    filtro.comparar = filtro.comparar.filter(x => subcontratas.includes(x));
+    const boton = (modo, txt) => `<button onclick="window.setFiltroRevizto('modoEvol','${modo}')" class="px-2 py-1 ${filtro.modoEvol === modo ? 'bg-sky-600 text-white' : 'border border-slate-300 hover:bg-slate-50'}">${txt}</button>`;
+    const titulo = filtro.modoEvol === 'comparar'
+        ? 'Comparar avance entre subcontratas'
+        : `Evolución ${filtro.subcontrata ? 'de ' + escapeHtml(filtro.subcontrata) : '(todas las subcontratas)'}`;
+    const sub = filtro.modoEvol === 'comparar'
+        ? `% de avance acumulado por semana (cerrados ÷ reportados hasta ese domingo). Marca hasta ${MAX_COMPARAR}.`
+        : 'Reportados vs. cerrados acumulados por semana: el espacio entre las curvas es lo pendiente.';
+    return `
+        <div class="card p-4 mb-4">
+            <div class="flex flex-wrap justify-between items-start gap-2">
+                <div>
+                    <h4 class="font-bold text-sm text-slate-800">${titulo}</h4>
+                    <p class="text-[10px] text-slate-500 mb-2">${sub}</p>
+                </div>
+                <div class="flex text-xs rounded overflow-hidden">${boton('curva', 'Curva')}${boton('comparar', 'Comparar')}</div>
+            </div>
+            ${filtro.modoEvol === 'comparar' ? `
+                <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] mb-2 max-h-24 overflow-y-auto">
+                    ${subcontratas.map(s => {
+                        const on = filtro.comparar.includes(s);
+                        const lleno = !on && filtro.comparar.length >= MAX_COMPARAR;
+                        return `<label class="${lleno ? 'text-slate-400' : ''}"><input type="checkbox" ${on ? 'checked' : ''} ${lleno ? 'disabled' : ''} data-sub="${escapeHtml(s)}" onchange="window.toggleCompararRevizto(this.dataset.sub, this.checked)"> ${escapeHtml(s)}</label>`;
+                    }).join('') || '<span class="text-slate-400 italic">Sin etiquetas A-.</span>'}
+                </div>` : ''}
+            <div class="chart-box" style="height:320px"><canvas id="rvz-evolucion"></canvas></div>
+        </div>`;
+}
+
+/** Lunes de cada semana desde la primera creación hasta la semana en curso (máx. 3 años). */
+function semanasDesde(lista, hoy) {
+    const lunesHoy = lunesDeSemana(hoy);
+    const primero = lista.map(i => diaLima(i.creado)).filter(Boolean).sort()[0];
+    if (!primero) return [];
+    const n = Math.min(Math.floor(diasEntre(lunesDeSemana(primero), lunesHoy) / 7) + 1, 156);
+    return Array.from({ length: n }, (_, k) => sumarDias(lunesHoy, -7 * (n - 1 - k)));
+}
+
+function acumulado(lista, semanas, hoy) {
+    const creados = lista.map(i => diaLima(i.creado)).filter(Boolean).sort();
+    const cerrados = lista.filter(i => i.cerrado).map(i => diaLima(i.cerrado_en)).filter(Boolean).sort();
+    const hasta = (arr, d) => { let n = 0; for (const x of arr) { if (x <= d) n++; else break; } return n; };
+    return semanas.map(l => {
+        const corte = sumarDias(l, 6) > hoy ? hoy : sumarDias(l, 6);
+        const r = hasta(creados, corte), c = hasta(cerrados, corte);
+        return { r, c, pct: r ? Math.round(c * 1000 / r) / 10 : null };
+    });
+}
+
+function sinDatos(el) {
+    el.parentElement.innerHTML = '<p class="text-[11px] text-slate-400 italic text-center py-6">Sin issues para mostrar.</p>';
+}
+
+function graficaBurnup(lista, hoy, c) {
+    const el = document.getElementById('rvz-evolucion');
+    if (!el) return;
+    const semanas = semanasDesde(lista, hoy);
+    if (!semanas.length) { sinDatos(el); return; }
+    const acc = acumulado(lista, semanas, hoy);
+    state.charts.rvzevolucion = new Chart(el, {
+        type: 'line',
+        data: {
+            labels: semanas.map(l => fmtDate(l)),
+            datasets: [
+                { label: 'Reportados (acumulado)', data: acc.map(x => x.r), borderColor: '#94a3b8', backgroundColor: 'rgba(148,163,184,.25)', fill: 'origin', pointRadius: 0, tension: .2, order: 3 },
+                { label: 'Cerrados (acumulado)', data: acc.map(x => x.c), borderColor: '#059669', backgroundColor: 'rgba(5,150,105,.35)', fill: 'origin', pointRadius: 0, tension: .2, order: 2 },
+                { label: '% de avance', data: acc.map(x => x.pct), borderColor: c.acc, backgroundColor: c.acc, borderWidth: 2, borderDash: [5, 3], pointRadius: 0, tension: .2, yAxisID: 'y2', order: 1 }
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+                tooltip: { callbacks: {
+                    title: it => 'Semana del ' + it[0].label,
+                    label: ctx => ctx.dataset.yAxisID === 'y2' ? `% de avance: ${ctx.parsed.y ?? '–'}%` : `${ctx.dataset.label}: ${ctx.parsed.y}`,
+                    afterBody: it => { const x = acc[it[0].dataIndex]; return `Pendientes: ${x.r - x.c}`; }
+                } }
+            },
+            scales: {
+                x: { ticks: { maxTicksLimit: 14, font: { size: 10 } } },
+                y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Issues', font: { size: 10 } } },
+                y2: { beginAtZero: true, max: 100, position: 'right', grid: { drawOnChartArea: false }, ticks: { callback: v => v + '%' } }
+            }
+        }
+    });
+}
+
+function graficaComparar(porSello, subcontratas, hoy) {
+    const el = document.getElementById('rvz-evolucion');
+    if (!el) return;
+    const elegidas = filtro.comparar || [];
+    if (!elegidas.length) { el.parentElement.innerHTML = '<p class="text-[11px] text-slate-400 italic text-center py-6">Marca al menos una subcontrata.</p>'; return; }
+    const listas = elegidas.map(s => porSello.filter(i => (i.subcontratas || []).includes(s)));
+    const semanas = semanasDesde(listas.flat(), hoy);
+    if (!semanas.length) { sinDatos(el); return; }
+    const series = listas.map(l => acumulado(l, semanas, hoy));
+    state.charts.rvzevolucion = new Chart(el, {
+        type: 'line',
+        data: {
+            labels: semanas.map(l => fmtDate(l)),
+            datasets: elegidas.map((s, k) => ({
+                label: s, data: series[k].map(x => x.pct), _acc: series[k],
+                borderColor: COLORES_COMPARAR[k], backgroundColor: COLORES_COMPARAR[k],
+                borderWidth: 2, pointRadius: 0, tension: .2, spanGaps: false
+            }))
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+                tooltip: { callbacks: {
+                    title: it => 'Semana del ' + it[0].label,
+                    label: ctx => { const x = ctx.dataset._acc[ctx.dataIndex]; return `${ctx.dataset.label}: ${ctx.parsed.y ?? '–'}% (${x.c} de ${x.r})`; }
+                } }
+            },
+            scales: {
+                x: { ticks: { maxTicksLimit: 14, font: { size: 10 } } },
+                y: { beginAtZero: true, max: 100, ticks: { callback: v => v + '%' }, title: { display: true, text: '% de avance acumulado', font: { size: 10 } } }
+            }
+        }
+    });
+}
+
+function redibujarConservandoScroll() {
+    const cont = document.getElementById('view-container');
+    if (!cont || state.currentTab !== 'revizto') return;
+    const y = window.scrollY;
+    cont.style.minHeight = cont.offsetHeight + 'px';   // evita el salto mientras se redibuja
+    dibujar(cont);
+    window.scrollTo(0, y);
+    requestAnimationFrame(() => { cont.style.minHeight = ''; window.scrollTo(0, y); });
+}
+
+window.toggleCompararRevizto = function (sub, on) {
+    const set = new Set(filtro.comparar || []);
+    if (on && set.size < MAX_COMPARAR) set.add(sub); else set.delete(sub);
+    filtro.comparar = [...set];
+    redibujarConservandoScroll();
 };
 
 const alto = (n) => Math.max(160, Math.min(60 + n * 26, 520));
@@ -447,8 +612,8 @@ function graficaTendencia(lista, hoy, c) {
 
 window.setFiltroRevizto = function (clave, valor) {
     filtro[clave] = clave === 'semanas' ? Number(valor) : valor;
-    const cont = document.getElementById('view-container');
-    if (cont && state.currentTab === 'revizto') dibujar(cont);
+    if (clave === 'sello') filtro.comparar = null;
+    redibujarConservandoScroll();
 };
 
 window.sincronizarRevizto = async function () {
