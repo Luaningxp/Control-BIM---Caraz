@@ -39,7 +39,6 @@ let vista = 'resumen';
 let opc = { semanas: 8, modoEvol: 'curva', comparar: null, verTabla: 200 };
 const MAX_COMPARAR = 5;
 let ocupado = false;
-let ultimoResumen = null;   // para el PDF del resumen gerencial
 
 // ---------------------------------------------------------------------
 // Utilidades
@@ -202,6 +201,7 @@ function dibujar(container) {
                 </div>
                 <div class="flex gap-2 items-center text-xs">
                     <span class="text-slate-500"><b class="text-slate-800">${lista.length}</b> de ${issues.length} issues</span>
+                    <button onclick="window.pdfInformeRevizto()" class="px-3 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-file-pdf text-red-600"></i> PDF del informe</button>
                     ${state.isAdmin ? `<button onclick="window.sincronizarRevizto()" class="px-3 py-1.5 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-rotate"></i> Actualizar ahora</button>` : ''}
                 </div>
             </div>
@@ -224,7 +224,6 @@ function htmlVista(lista, hoy, cfg) {
     if (vista === 'empresa') return htmlEmpresa(lista);
     if (vista === 'abiertos') return htmlAbiertos(lista, hoy);
     const k = calcularKpis(lista, hoy);
-    ultimoResumen = { k, proyecto: cfg.proyecto_nombre || '', filtro: etiquetaFiltros() };
     return htmlResumen(k, etiquetaFiltros());
 }
 
@@ -330,6 +329,20 @@ function barrasPromedio(id, lista, clave, dias, color, max = 25, rojoNegativo = 
 }
 
 function tabla(lista, columnas, titulo, nota = '') {
+    if (opc.pdf) {
+        // En el PDF solo va la tabla de abiertos, con los 25 más atrasados
+        if (vista !== 'abiertos') return '';
+        return `
+        <div class="card p-4 mt-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-2">Los 25 issues abiertos más atrasados (de ${lista.length})</h4>
+            <table class="w-full text-left text-[10px]">
+                <thead class="text-slate-500"><tr>${columnas.map(c => `<th class="py-1 pr-2 ${c.num ? 'text-right' : ''}">${c.t}</th>`).join('')}</tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                    ${lista.slice(0, 25).map(i => `<tr>${columnas.map(c => `<td class="py-0.5 pr-2 ${c.num ? 'text-right tabular-nums' : ''} ${c.cls ? c.cls(i) : ''}">${c.v(i)}</td>`).join('')}</tr>`).join('')}
+                </tbody>
+            </table>
+        </div>`;
+    }
     const n = opc.verTabla;
     const filas = lista.slice(0, n);
     return `
@@ -466,7 +479,6 @@ function htmlResumen(k, etiquetaFiltro) {
                     <h4 class="font-bold text-sm text-slate-800">Resumen gerencial${etiquetaFiltro ? ' · ' + escapeHtml(etiquetaFiltro) : ''}</h4>
                     <p class="text-[10px] text-slate-500">Al ${fmtDate(k.hoy)} · variación contra el domingo ${fmtDate(k.domPasado)} · semáforo: verde bien, ámbar atención, rojo actuar</p>
                 </div>
-                <button onclick="window.pdfResumenRevizto()" data-no-pdf class="px-3 py-1.5 text-xs border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-file-pdf text-red-600"></i> PDF del resumen</button>
             </div>
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                 ${kpis.map(x => `
@@ -489,27 +501,117 @@ function htmlResumen(k, etiquetaFiltro) {
         </div>`;
 }
 
-window.pdfResumenRevizto = async function () {
-    const el = document.getElementById('rvz-resumen');
-    if (!el || !window.html2canvas || !window.jspdf) { toast('No se pudo preparar el PDF.'); return; }
-    toast('Generando PDF…');
+// ---------------------------------------------------------------------
+// PDF DEL INFORME: una sección por sub-pestaña, con los filtros aplicados.
+// Dibuja cada sub-pestaña en la página (tapada por un aviso), la fotografía
+// por bloques (fila a fila en las cuadrículas) y la acomoda en hojas A4.
+// ---------------------------------------------------------------------
+let generandoPdf = false;
+
+async function fotografiar(el) {
+    const fondo = getComputedStyle(document.body).backgroundColor || '#ffffff';
+    return await html2canvas(el, { scale: 2, backgroundColor: fondo, logging: false, ignoreElements: n => n.hasAttribute?.('data-no-pdf') });
+}
+
+/**
+ * Bloques de una sub-pestaña para el PDF. Cada bloque es una fila: un elemento
+ * suelto (ancho completo) o una fila de tarjetas de una cuadrícula, cada una
+ * fotografiada aparte y ubicada en su misma columna.
+ */
+async function bloquesDeVista(cont, pxPorMm) {
+    const base = cont.getBoundingClientRect().left;
+    const bloques = [];
+    for (const hijo of [...cont.children]) {
+        if (hijo.hasAttribute('data-no-pdf') || !hijo.offsetHeight) continue;
+        if (getComputedStyle(hijo).display !== 'grid') {
+            bloques.push([{ canvas: await fotografiar(hijo), x: 0, w: hijo.offsetWidth / pxPorMm }]);
+            continue;
+        }
+        const filas = new Map();
+        [...hijo.children].forEach(c => {
+            if (!c.offsetHeight) return;
+            const y = Math.round(c.getBoundingClientRect().top);
+            (filas.get(y) || filas.set(y, []).get(y)).push(c);
+        });
+        for (const y of [...filas.keys()].sort((a, b) => a - b)) {
+            const fila = [];
+            for (const c of filas.get(y)) {
+                const r = c.getBoundingClientRect();
+                fila.push({ canvas: await fotografiar(c), x: (r.left - base) / pxPorMm, w: r.width / pxPorMm });
+            }
+            bloques.push(fila);
+        }
+    }
+    return bloques;
+}
+
+window.pdfInformeRevizto = async function () {
+    if (generandoPdf) return;
+    if (!window.html2canvas || !window.jspdf) { toast('No se pudo preparar el PDF.'); return; }
+    const cont = document.getElementById('rvz-vista');
+    if (!cont) return;
+    generandoPdf = true;
+    const vistaAntes = vista, yAntes = window.scrollY;
+    const aviso = document.createElement('div');
+    aviso.setAttribute('data-no-pdf', '');
+    aviso.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,29,48,.55);display:flex;align-items:center;justify-content:center';
+    aviso.innerHTML = '<div style="background:#fff;padding:18px 26px;border-radius:10px;font-size:14px;color:#0F1D30"><i class="fa-solid fa-spinner fa-spin"></i> <span id="rvz-pdf-paso">Generando PDF…</span></div>';
+    document.body.appendChild(aviso);
+    const animacion = Chart.defaults.animation;
+    Chart.defaults.animation = false;
+    opc.pdf = true;
     try {
-        const fondo = getComputedStyle(el).backgroundColor || '#ffffff';
-        const canvas = await html2canvas(el, { scale: 2, backgroundColor: fondo, ignoreElements: n => n.hasAttribute?.('data-no-pdf') });
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-        const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), m = 10;
-        pdf.setFontSize(14); pdf.setFont(undefined, 'bold');
-        pdf.text(`Issues Revizto · ${ultimoResumen?.proyecto || ''}`, m, m + 4);
-        pdf.setFontSize(9); pdf.setFont(undefined, 'normal');
-        pdf.text(`Resumen gerencial${ultimoResumen?.filtro ? ' · ' + ultimoResumen.filtro : ''} · generado ${fmtHora(new Date().toISOString())} (hora Lima)`, m, m + 10);
-        const anchoMax = W - 2 * m, altoMax = H - m - (m + 14);
-        let w = anchoMax, h = canvas.height * w / canvas.width;
-        if (h > altoMax) { h = altoMax; w = canvas.width * h / canvas.height; }
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', m, m + 14, w, h);
-        pdf.save(`resumen-issues-revizto-${hoyLima()}.pdf`);
+        const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), m = 10, cab = 16;
+        const anchoUtil = W - 2 * m, altoUtil = H - m - (m + cab);
+        const lista = aplicarFiltros(cache.issues);
+        const hoy = hoyLima();
+        const filtros = etiquetaFiltros();
+        const generado = fmtHora(new Date().toISOString());
+        const encabezado = (titulo, pagina) => {
+            if (pagina > 1) pdf.addPage();
+            pdf.setFontSize(13); pdf.setFont(undefined, 'bold'); pdf.setTextColor(15, 29, 48);
+            pdf.text(`Issues Revizto · ${cache.cfg?.proyecto_nombre || ''} · ${titulo}`, m, m + 4);
+            pdf.setFontSize(8); pdf.setFont(undefined, 'normal'); pdf.setTextColor(100, 116, 139);
+            pdf.text(`${lista.length} de ${cache.issues.length} issues${filtros ? ' · filtros: ' + filtros : ' · sin filtros'} · generado ${generado} (hora Lima)`, m, m + 10, { maxWidth: anchoUtil });
+        };
+        let pagina = 0;
+        for (const [id, titulo] of VISTAS) {
+            document.getElementById('rvz-pdf-paso').textContent = `Generando PDF… ${titulo}`;
+            vista = id;
+            Object.keys(state.charts).filter(k => k.startsWith('rvz')).forEach(k => { state.charts[k]?.destroy(); delete state.charts[k]; });
+            cont.innerHTML = htmlVista(lista, hoy, cache.cfg);
+            graficasVista(lista, hoy);
+            await new Promise(r => requestAnimationFrame(() => setTimeout(r, 60)));
+            const pxPorMm = cont.offsetWidth / anchoUtil;
+            const bloques = await bloquesDeVista(cont, pxPorMm);
+            encabezado(titulo, ++pagina);
+            let y = m + cab;
+            for (const fila of bloques) {
+                // Alto de la fila; si no entra en una hoja, se reduce toda la fila
+                let alto = Math.max(...fila.map(f => f.canvas.height * f.w / f.canvas.width));
+                const k = alto > altoUtil ? altoUtil / alto : 1;
+                alto *= k;
+                if (y + alto > H - m + 0.5) { encabezado(titulo + ' (cont.)', ++pagina); y = m + cab; }
+                for (const f of fila) {
+                    const w = f.w * k, h = f.canvas.height * w / f.canvas.width;
+                    pdf.addImage(f.canvas.toDataURL('image/jpeg', 0.9), 'JPEG', m + f.x * k, y, w, h);
+                }
+                y += alto + 3;
+            }
+        }
+        pdf.save(`informe-issues-revizto-${hoy}.pdf`);
     } catch (e) {
         toast('No se pudo generar el PDF: ' + e.message);
+    } finally {
+        opc.pdf = false;
+        Chart.defaults.animation = animacion;
+        vista = vistaAntes;
+        aviso.remove();
+        generandoPdf = false;
+        const c = document.getElementById('view-container');
+        if (c && state.currentTab === 'revizto') { dibujar(c); window.scrollTo(0, yAntes); }
     }
 };
 
@@ -635,7 +737,7 @@ function htmlLinea() {
                     <h4 class="font-bold text-sm text-slate-800">Tendencia semanal</h4>
                     <p class="text-[10px] text-slate-500 mb-2">Creados y resueltos por semana (lunes a domingo) y abiertos al cierre de cada semana</p>
                 </div>
-                <select class="inp text-xs w-auto" onchange="window.setOpcRevizto('semanas', Number(this.value))">
+                <select class="inp text-xs w-auto" data-no-pdf onchange="window.setOpcRevizto('semanas', Number(this.value))">
                     ${[[4, '4 semanas'], [8, '8 semanas'], [26, '26 semanas'], [0, 'Todo']].map(([n, t]) => `<option value="${n}" ${n === opc.semanas ? 'selected' : ''}>${t}</option>`).join('')}
                 </select>
             </div>
@@ -747,7 +849,7 @@ function htmlEmpresa(lista) {
                     <h4 class="font-bold text-sm text-slate-800">${titulo}</h4>
                     <p class="text-[10px] text-slate-500 mb-2">${sub}</p>
                 </div>
-                <div class="flex text-xs rounded overflow-hidden">${boton('curva', 'Curva')}${boton('comparar', 'Comparar')}</div>
+                <div class="flex text-xs rounded overflow-hidden" data-no-pdf>${boton('curva', 'Curva')}${boton('comparar', 'Comparar')}</div>
             </div>
             ${opc.modoEvol === 'comparar' ? `
                 <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] mb-2 max-h-24 overflow-y-auto">
