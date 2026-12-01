@@ -122,7 +122,7 @@ function dibujar(container) {
         <div class="card p-4 mb-4">
             <div class="flex flex-wrap justify-between items-start gap-3">
                 <div>
-                    <h3 class="font-bold text-base text-slate-800">Issues de Revizto · ${escapeHtml(cfg.proyecto_nombre || '')}</h3>
+                    <h3 class="font-bold text-base text-slate-800 flex items-center gap-2"><img src="assets/revizto.png" alt="Revizto" class="h-6 w-auto rounded">Issues de Revizto · ${escapeHtml(cfg.proyecto_nombre || '')}</h3>
                     <p class="text-[11px] text-slate-500">${estadoSync} · se actualiza solo cada día a las 11:00 pm (hora Lima)</p>
                 </div>
                 <div class="flex flex-wrap gap-2 items-center text-xs">
