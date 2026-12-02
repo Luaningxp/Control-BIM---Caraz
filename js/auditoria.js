@@ -91,7 +91,7 @@ function dibujar() {
                     <h3 class="font-bold text-base text-slate-800"><i class="fa-solid fa-magnifying-glass-chart mr-1"></i> Auditoría de modelos</h3>
                     <p class="text-[11px] text-slate-500">Parámetros de gestión CSII, COBie y Uniclass desde los CSV de LinkParamExtract, más los controles manuales. Semana S1 = lunes 29/12/2025.</p>
                 </div>
-                ${puedeAuditar() ? `<button onclick="window.audIr('auditar')" class="text-xs px-3 py-1.5 btn-primary rounded"><i class="fa-solid fa-upload"></i> Nueva auditoría</button>` : ''}
+                ${puedeAuditar() ? `<button onclick="window.audIr('auditar')" class="text-xs px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded"><i class="fa-solid fa-upload"></i> Nueva auditoría</button>` : ''}
             </div>
             <div class="flex gap-1 mt-3 overflow-x-auto">
                 ${vistas.map(([id, txt, ic]) => `<button onclick="window.audIr('${id}')" class="px-3 py-1.5 text-xs rounded-full whitespace-nowrap ${vista === id ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"><i class="fa-solid ${ic} mr-1"></i>${txt}${id === 'auditar' && cache.borradores?.length ? ` <span class="ml-1 px-1.5 rounded-full bg-amber-400 text-slate-900">${cache.borradores.length}</span>` : ''}</button>`).join('')}
@@ -427,7 +427,7 @@ function htmlInicioAuditoria() {
         <div class="card p-4 mb-4">
             <h4 class="font-bold text-sm text-slate-800 mb-1">Nueva auditoría</h4>
             <p class="text-[11px] text-slate-500 mb-3">Sube el CSV de parámetros de gestión (Param-Gest-…), el de COBie (Param-COBie-…) o ambos del mismo modelo. La web reconoce cada uno por sus columnas y lee la fecha del nombre del archivo.</p>
-            <label class="inline-flex items-center gap-2 px-4 py-2 btn-primary rounded cursor-pointer text-xs">
+            <label class="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 text-white hover:bg-sky-700 rounded cursor-pointer text-xs">
                 <i class="fa-solid fa-file-csv"></i> Elegir CSV
                 <input type="file" accept=".csv,text/csv" multiple class="hidden" onchange="window.audSubirCSV(this.files)">
             </label>
@@ -439,7 +439,7 @@ function htmlInicioAuditoria() {
             ${bs.length ? `<table class="w-full text-xs"><thead><tr class="text-left"><th class="p-2">Modelo</th><th class="p-2">Subcontrata</th><th class="p-2">Archivos</th><th class="p-2">Último cambio</th><th class="p-2"></th></tr></thead><tbody>
                 ${bs.map(b => `<tr class="border-t"><td class="p-2">${escapeHtml(b.modelo || '–')}</td><td class="p-2">${escapeHtml(b.subcontrata || '–')}</td>
                     <td class="p-2">${escapeHtml((b.estado?.archivos || []).join(', '))}</td><td class="p-2">${fmtHora(b.actualizado_en)}</td>
-                    <td class="p-2 text-right whitespace-nowrap"><button onclick="window.audContinuar(${b.id})" class="px-2 py-1 btn-primary rounded">Continuar</button>
+                    <td class="p-2 text-right whitespace-nowrap"><button onclick="window.audContinuar(${b.id})" class="px-2 py-1 bg-sky-600 text-white hover:bg-sky-700 rounded">Continuar</button>
                     <button onclick="window.audDescartar(${b.id})" class="px-2 py-1 border rounded text-red-600 hover:bg-red-50">Descartar</button></td></tr>`).join('')}
                 </tbody></table>` : '<p class="text-xs text-slate-400">No hay auditorías en curso.</p>'}
         </div>`;
@@ -465,7 +465,7 @@ window.audSubirCSV = async (files) => {
             nuevos.push(a);
         }
         if (!nuevos.length) return;
-        if (!aud) aud = nuevaAuditoria();
+        if (!aud) { await cargar(true); aud = nuevaAuditoria(); }
         nuevos.forEach(a => { aud.archivos = aud.archivos.filter(x => x.tipo !== a.tipo); aud.archivos.push(a); });
         prepararModelo();
         await guardarBorrador(true);
@@ -501,7 +501,8 @@ function completarDatosModelo() {
     const ult = ultimoResultado(aud.modelo, aud.subcontrata) || ultimoResultado(aud.modelo, null);
     if (!aud.especialidad) aud.especialidad = info?.especialidad || ult?.especialidad || '';
     if (!aud.descripcion) aud.descripcion = info?.descripcion || ult?.descripcion || '';
-    if (aud.manual == null) {
+    const manualVacio = !aud.manualTocado && (aud.manual == null || !Object.keys(aud.manual).length);
+    if (manualVacio && (aud.manual == null || ult?.manual)) {
         aud.manual = { ...(ult?.manual || {}) };
         aud.valorizado = ult?.pct_valorizado_acum ?? null;
         aud.manualOrigen = ult ? `copiado de ${sem(ult.semana)}` : '';
@@ -664,7 +665,7 @@ function htmlAuditoriaEnCurso() {
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
-            <button onclick="window.audValidar()" class="px-4 py-2 btn-primary rounded font-semibold" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
+            <button onclick="window.audValidar()" class="px-6 py-3 text-sm bg-sky-600 text-white font-bold rounded-lg shadow-md hover:bg-sky-700 hover:shadow-lg ring-2 ring-sky-600/30 disabled:opacity-50 disabled:cursor-not-allowed" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
         </div>`;
 }
 
@@ -673,25 +674,66 @@ function filasTabla() {
     return aud.gest?.params || [];
 }
 
+// Anchos de columna de "Revisar parámetros": se arrastran desde el borde de la cabecera
+// y se recuerdan en este navegador (por tipo de tabla).
+const ANCHOS_DEFECTO = [78, 260, 110, 300, 190, 110, 60, 70];
+function anchosTabla(tipo) {
+    try {
+        const g = JSON.parse(localStorage.getItem('aud_anchos_' + tipo) || 'null');
+        if (Array.isArray(g) && g.length === ANCHOS_DEFECTO.length) return g.map((w, i) => Math.max(40, Number(w) || ANCHOS_DEFECTO[i]));
+    } catch (e) { /* sin almacenamiento: anchos por defecto */ }
+    return [...ANCHOS_DEFECTO];
+}
+function guardarAnchos(tipo, anchos) {
+    try { localStorage.setItem('aud_anchos_' + tipo, JSON.stringify(anchos)); } catch (e) { /* ignorar */ }
+}
+window.audAnchoInicio = (ev, i) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const tabla = document.getElementById('aud-tabla-param');
+    if (!tabla) return;
+    const tipo = aud.tablaTipo;
+    const anchos = anchosTabla(tipo);
+    const cols = tabla.querySelectorAll('col');
+    const x0 = ev.clientX, w0 = anchos[i];
+    document.body.style.cursor = 'col-resize';
+    const mover = (e) => {
+        anchos[i] = Math.max(40, Math.round(w0 + e.clientX - x0));
+        cols[i].style.width = anchos[i] + 'px';
+        tabla.style.width = anchos.reduce((a, b) => a + b, 0) + 'px';
+    };
+    const soltar = () => {
+        document.removeEventListener('mousemove', mover); document.removeEventListener('mouseup', soltar);
+        document.body.style.cursor = '';
+        guardarAnchos(tipo, anchos);
+    };
+    document.addEventListener('mousemove', mover); document.addEventListener('mouseup', soltar);
+};
+window.audAnchoReset = (i) => {
+    const anchos = anchosTabla(aud.tablaTipo); anchos[i] = ANCHOS_DEFECTO[i];
+    guardarAnchos(aud.tablaTipo, anchos); dibujar();
+};
+
 function htmlTablaParametros() {
     const ps = filasTabla();
     if (!ps.length) return '<p class="text-xs text-slate-400">Sin datos.</p>';
     const esG = aud.tablaTipo !== 'cobie';
     const mostrar = esG ? ps.filter(p => p.evaluado || p.sufijo <= Math.max(aud.plantilla.sufijos_max, 0) || p.sufijo === 0 || p.sufijo === aud.plantilla.sufijos_max + 1) : ps;
+    const anchos = anchosTabla(aud.tablaTipo);
+    const cab = ['Evaluar', 'Parámetro', esG ? 'Área' : 'Grupo', 'Regla', 'Cumple', 'Cumplen', 'N/C', 'Fallan'];
     return `
         <div class="overflow-x-auto max-h-[480px] overflow-y-auto border rounded">
-        <table class="w-full text-xs">
-            <thead class="sticky top-0"><tr class="text-left"><th class="p-1.5">Evaluar</th><th class="p-1.5">Parámetro</th><th class="p-1.5">${esG ? 'Área' : 'Grupo'}</th><th class="p-1.5">Regla</th>
-                <th class="p-1.5">Cumple</th><th class="p-1.5 text-right">Cumplen</th><th class="p-1.5 text-right">N/C</th><th class="p-1.5 text-right">Fallan</th></tr></thead>
+        <table id="aud-tabla-param" class="text-xs" style="table-layout:fixed;width:${anchos.reduce((a, b) => a + b, 0)}px">
+            <colgroup>${anchos.map(w => `<col style="width:${w}px">`).join('')}</colgroup>
+            <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr class="text-left">${cab.map((t, i) => `<th class="p-1.5 relative select-none ${i >= 5 ? 'text-right' : ''}">${t}<span class="aud-resizer" title="Arrastra para cambiar el ancho (doble clic: ancho por defecto)" onmousedown="window.audAnchoInicio(event, ${i})" ondblclick="window.audAnchoReset(${i})"></span></th>`).join('')}</tr></thead>
             <tbody>
             ${mostrar.map(p => {
                 const sel = aud.sel && aud.sel.col === p.col && aud.sel.tipo === aud.tablaTipo;
                 const regla = esG ? (R.TEXTO_REGLA[p.regla] + (p.lista ? ` (${R.NOMBRE_LISTA[p.lista]})` : '') + (p.sufijo > 0 ? ' · n/a cumple' : '')) : R.TEXTO_REGLA.cobie;
                 return `<tr class="border-t ${sel ? 'bg-amber-50' : 'hover:bg-slate-50'} ${p.evaluado ? '' : 'text-slate-400'} cursor-pointer" onclick="window.audSel('${encodeURIComponent(p.col)}')">
                     <td class="p-1.5" onclick="event.stopPropagation()"><input type="checkbox" ${p.evaluado ? 'checked' : ''} onchange="window.audToggle('${encodeURIComponent(p.col)}')"></td>
-                    <td class="p-1.5 whitespace-nowrap font-medium">${escapeHtml(p.col)}</td>
+                    <td class="p-1.5 font-medium" title="${escapeHtml(p.col)}">${escapeHtml(p.col)}</td>
                     <td class="p-1.5">${escapeHtml(esG ? R.NOMBRE_AREA[p.area] : (p.grupo === 'COBIE' ? 'COBie' : 'Uniclass'))}</td>
-                    <td class="p-1.5 text-[10px]">${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}</td>
+                    <td class="p-1.5 text-[10px]" title="${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}">${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}</td>
                     <td class="p-1.5">${p.evaluado ? `<span class="inline-block w-28 h-2.5 bg-slate-100 rounded align-middle"><span class="block h-2.5 rounded" style="width:${((p.pct || 0) * 100).toFixed(1)}%;background:${colorTema('--chart-bar-1', '#0284c7')}"></span></span> ${pctTxt(p.pct)}` : '–'}</td>
                     <td class="p-1.5 text-right">${p.evaluado ? p.cumple.toLocaleString('es-PE') + ' / ' + p.total.toLocaleString('es-PE') : ''}</td>
                     <td class="p-1.5 text-right">${p.evaluado && p.nc ? p.nc.toLocaleString('es-PE') : ''}</td>
@@ -780,13 +822,14 @@ window.audCampo = (k, v) => {
     if (k === 'valorizado') aud.valorizado = v === '' ? null : Math.max(0, Math.min(100, Number(v))) / 100;
     else aud[k] = v;
     if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; prepararModelo(); }
-    if (k === 'subcontrata') { if (!aud.plantillaTocada) aplicarUltimaPlantilla(); }
+    if (k === 'subcontrata') { completarDatosModelo(); if (!aud.plantillaTocada) aplicarUltimaPlantilla(); }
     if (['modelo', 'subcontrata'].includes(k)) recalcular();
     dibujar();
 };
 
 window.audManual = (id, v) => {
     if (!aud.manual) aud.manual = {};
+    aud.manualTocado = true;
     if (v === '' || v == null) delete aud.manual[id];
     else aud.manual[id] = Math.max(0, Math.min(100, Number(v))) / 100;
     dibujar();
@@ -818,7 +861,7 @@ async function guardarBorrador(silencioso = false) {
     }
     const estado = {
         archivos: aud.archivos.map(a => a.nombre), especialidad: aud.especialidad, descripcion: aud.descripcion, plantilla: aud.plantilla,
-        plantillaOrigen: aud.plantillaOrigen, plantillaTocada: !!aud.plantillaTocada, manual: aud.manual, manualOrigen: aud.manualOrigen,
+        plantillaOrigen: aud.plantillaOrigen, plantillaTocada: !!aud.plantillaTocada, manual: aud.manual, manualTocado: !!aud.manualTocado, manualOrigen: aud.manualOrigen,
         valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion
     };
     const fila = { modelo: aud.modelo, subcontrata: aud.subcontrata, archivos, estado, actualizado_en: new Date().toISOString() };
@@ -847,6 +890,7 @@ window.audContinuar = async (id) => {
     try {
         const { data, error } = await supabaseClient.from('auditoria_borradores').select('*').eq('id', id).maybeSingle();
         if (error || !data) { toast('No se encontró el borrador.'); return; }
+        await cargar(true);   // datos del modelo y última auditoría al día
         const a = nuevaAuditoria();
         a.borradorId = data.id;
         for (const f of data.archivos || []) {
@@ -856,7 +900,7 @@ window.audContinuar = async (id) => {
         const e = data.estado || {};
         Object.assign(a, { modelo: data.modelo || '', subcontrata: data.subcontrata || '', especialidad: e.especialidad || '', descripcion: e.descripcion || '',
             plantilla: R.plantillaCompleta(e.plantilla), plantillaOrigen: e.plantillaOrigen || 'Por defecto', plantillaTocada: e.plantillaTocada ?? true,
-            manual: e.manual ?? null, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo' });
+            manual: e.manual ?? null, manualTocado: !!e.manualTocado, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo' });
         aud = a;
         prepararModelo();
         recalcular();
@@ -924,7 +968,7 @@ function htmlConfig() {
                     ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-0.5"><span class="text-slate-600">${escapeHtml(it.nombre)}</span>
                         <input type="number" step="0.5" min="0" max="100" data-peso="${it.id}" value="${+((Number(pesos[it.id]) || 0) * 100).toFixed(2)}" ${editar ? '' : 'disabled'} class="w-20 border rounded px-1 py-0.5 text-right"></label>`).join('')}`).join('')}
                 <p class="mt-2 font-semibold ${Math.abs(suma - 1) > 0.0001 ? 'text-red-600' : 'text-emerald-700'}">Suma actual: ${(suma * 100).toFixed(2)} %</p>
-                ${editar ? `<button onclick="window.audGuardarPesos()" class="mt-2 px-3 py-1.5 btn-primary rounded">Guardar pesos</button>
+                ${editar ? `<button onclick="window.audGuardarPesos()" class="mt-2 px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded">Guardar pesos</button>
                     <p class="text-[10px] text-slate-500 mt-1">Los resultados ya guardados no se recalculan.</p>` : ''}
             </div>
             <div class="card p-4 text-xs">
@@ -932,7 +976,7 @@ function htmlConfig() {
                 <p class="text-[10px] text-slate-500 mb-2">Un valor por línea. Se compara sin distinguir mayúsculas ni espacios extra. ${editar ? '' : 'Solo un administrador las edita.'}</p>
                 ${Object.keys(R.NOMBRE_LISTA).map(k => `<label class="block mb-2"><span class="font-semibold text-slate-700">${R.NOMBRE_LISTA[k]}</span> <span class="text-slate-400">(${(listas[k] || []).length})</span>
                     <textarea data-lista="${k}" rows="4" ${editar ? '' : 'disabled'} class="w-full border rounded px-2 py-1 font-mono text-[11px]">${escapeHtml((listas[k] || []).join('\n'))}</textarea></label>`).join('')}
-                ${editar ? `<button onclick="window.audGuardarListas()" class="px-3 py-1.5 btn-primary rounded">Guardar listas</button>` : ''}
+                ${editar ? `<button onclick="window.audGuardarListas()" class="px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded">Guardar listas</button>` : ''}
             </div>
             <div class="card p-4 text-xs">
                 <h4 class="font-bold text-sm text-slate-800 mb-1">Plantillas de auditoría</h4>
@@ -949,7 +993,7 @@ function htmlConfig() {
                         <td class="p-1"><input data-mod-esp="${escapeHtml(m.codigo)}" value="${escapeHtml(m.especialidad || '')}" ${puedeAuditar() ? '' : 'disabled'} class="w-28 border rounded px-1"></td>
                         <td class="p-1"><input data-mod-desc="${escapeHtml(m.codigo)}" value="${escapeHtml(m.descripcion || '')}" ${puedeAuditar() ? '' : 'disabled'} class="w-full border rounded px-1"></td></tr>`).join('') || '<tr><td class="text-slate-400">Sin modelos aún.</td></tr>'}
                 </tbody></table></div>
-                ${puedeAuditar() && cache.modelos.length ? `<button onclick="window.audGuardarModelos()" class="mt-2 px-3 py-1.5 btn-primary rounded">Guardar cambios</button>` : ''}
+                ${puedeAuditar() && cache.modelos.length ? `<button onclick="window.audGuardarModelos()" class="mt-2 px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded">Guardar cambios</button>` : ''}
             </div>
             ${esAdmin() ? `<div class="card p-4 text-xs lg:col-span-2">
                 <h4 class="font-bold text-sm text-slate-800 mb-1">Importar historial desde el Excel "Resumen general"</h4>
@@ -1103,7 +1147,7 @@ function htmlHistorialPrevio() {
     return `<div class="mt-3 p-3 rounded bg-slate-50">
         <p>Encontré <b>${filas.length}</b> resultados (${semanas.length ? `${sem(semanas[0])} a ${sem(semanas[semanas.length - 1])}` : '–'}) de <b>${modelos}</b> modelos.
         ${omitidas ? `${omitidas} ya están auditados en la web y no se tocan.` : ''}</p>
-        <button onclick="window.audImportarHistorial()" class="mt-2 px-3 py-1.5 btn-primary rounded" ${nuevas.length ? '' : 'disabled'}>Importar ${nuevas.length} resultados</button>
+        <button onclick="window.audImportarHistorial()" class="mt-2 px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded" ${nuevas.length ? '' : 'disabled'}>Importar ${nuevas.length} resultados</button>
         <button onclick="window.audCancelarHistorial()" class="mt-2 px-3 py-1.5 border rounded">Cancelar</button></div>`;
 }
 
