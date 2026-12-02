@@ -311,7 +311,8 @@ export function plantillaCompleta(cfg) {
     c.filtrar_subcontrata = !!c.filtrar_subcontrata;
     c.formato_codigo = c.formato_codigo === 'estricto' ? 'estricto' : 'flexible';
     c.especiales = JSON.parse(JSON.stringify(c.especiales || {}));
-    delete c.manual;   // los valores del bloque manual de una plantilla van aparte (no son reglas)
+    delete c.manual;        // los valores del bloque manual de una plantilla van aparte (no son reglas)
+    delete c.subcontrata;   // la subcontrata guardada en una plantilla se aplica al campo, no es una regla
     return c;
 }
 
@@ -426,7 +427,8 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         correlacionResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { correlacionResumen[k] += r[k]; });
     });
-    return { elementos: filas.length, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen };
+    const elementosModelo = cfg.filtrar_subcontrata ? poblacion(csv, { modelo, filtrar: false }).length : filas.length;
+    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen };
 }
 
 /**
@@ -498,7 +500,7 @@ export function evaluarCobie(csv, { modelo, subcontrata, plantilla, maxFallas = 
     });
     const ev = params.filter(p => p.evaluado);
     return {
-        elementos: filas.length, params,
+        elementos: filas.length, elementosModelo: cfg.filtrar_subcontrata ? poblacion(csv, { modelo, filtrar: false }).length : filas.length, params,
         pctCobie: promedio(ev.filter(p => p.grupo === 'COBIE').map(p => p.pct)),
         pctUniclass: promedio(ev.filter(p => p.grupo === 'UNICLASS').map(p => p.pct))
     };

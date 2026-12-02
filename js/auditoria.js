@@ -713,7 +713,8 @@ function htmlAuditoriaEnCurso() {
                     ${tarjeta('% Parámetros', tot.pct_parametros, true)}
                 </div>
                 <div class="grid grid-cols-5 gap-1 mt-2">${R.AREAS.map(a => `<div class="text-center rounded bg-slate-100 p-1"><div class="font-bold">${pctTxt(aud.gest?.areas?.[a], 0)}</div><div class="text-[9px] text-slate-500">${R.NOMBRE_AREA[a]}</div></div>`).join('')}</div>
-                <p class="text-[10px] text-slate-500 mt-2">Elementos evaluados: gestión ${aud.gest ? aud.gest.elementos.toLocaleString('es-PE') : '–'} · COBie ${aud.cobie ? aud.cobie.elementos.toLocaleString('es-PE') : '–'} · celdas N/C: ${aud.nc?.nc || 0}</p>
+                <p class="text-[10px] text-slate-500 mt-2">Elementos evaluados: gestión ${txtElementos(aud.gest)} · COBie ${txtElementos(aud.cobie)} · celdas N/C: ${aud.nc?.nc || 0}</p>
+                ${htmlAvisoFiltroSub()}
                 <p class="text-[10px] text-slate-500">% Total ponderado (con el bloque manual): <b>${pctTxt(tot.pct_total, 2)}</b></p>
                 ${htmlTarjetaCorrelacion()}
             </div>
@@ -752,6 +753,7 @@ function htmlAuditoriaEnCurso() {
             <h4 class="font-bold text-sm text-slate-800 mb-2">5 · Validar y guardar</h4>
             <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
+            ${filtraSub() && (aud.gest || aud.cobie) && !(aud.gest || aud.cobie).elementos ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> El filtro por subcontrata ${escapeHtml(aud.subcontrata)} deja 0 elementos: revisa la subcontrata o desmarca el filtro antes de validar.</p>` : ''}
             ${aud.gest?.correlacionResumen?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Correlación código–nombre de partida: ${pctCorr(aud.gest.correlacionResumen.inconsistentes, aud.gest.correlacionResumen.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion(true)" class="underline">Ver detalle</button></p>` : ''}
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
@@ -915,6 +917,20 @@ function htmlBarraLote() {
         <button onclick="window.audAplicarCriterios()" class="px-3 py-1 bg-sky-600 text-white hover:bg-sky-700 rounded font-semibold">Aplicar</button>
         <button onclick="window.audSelTodas(false)" class="px-2 py-1 border rounded bg-white hover:bg-slate-50">Quitar selección</button>
     </div>`;
+}
+
+// ---- Elementos evaluados y aviso del filtro por subcontrata ----
+const filtraSub = () => !!(aud.plantilla?.filtrar_subcontrata && aud.subcontrata);
+function txtElementos(e) {
+    if (!e) return '–';
+    const n = e.elementos.toLocaleString('es-PE');
+    return filtraSub() && e.elementosModelo != null && e.elementosModelo !== e.elementos ? `${n} de ${e.elementosModelo.toLocaleString('es-PE')}` : n;
+}
+function htmlAvisoFiltroSub() {
+    if (!filtraSub() || !(aud.gest || aud.cobie)) return '';
+    const e = aud.gest || aud.cobie;
+    if (!e.elementos) return `<p class="mt-1 p-1.5 rounded border border-red-300 bg-red-50 text-[11px] text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Filtrado por subcontrata <b>${escapeHtml(aud.subcontrata)}</b>: ningún elemento del modelo tiene CSII_SUBCONTRATISTA = ${escapeHtml(aud.subcontrata)}. Desmarca el filtro en "1 · Datos del modelo" o elige otra subcontrata.</p>`;
+    return `<p class="mt-1 text-[11px] text-orange-700"><i class="fa-solid fa-filter mr-1"></i>Filtrado por subcontrata <b>${escapeHtml(aud.subcontrata)}</b>: se evalúan ${e.elementos.toLocaleString('es-PE')} de ${(e.elementosModelo ?? e.elementos).toLocaleString('es-PE')} elementos del modelo.</p>`;
 }
 
 // ---- Alerta de correlación código–nombre (no afecta el %) ----
@@ -1081,13 +1097,18 @@ window.audCargarPlantilla = (v) => {
     else if (v === '__defecto') { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; aud.plantillaTocada = true; }
     else {
         const p = cache.plantillas.find(x => String(x.id) === String(v));
-        if (p) { aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true; }
+        if (p) {
+            aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true;
+            // La plantilla también trae la subcontrata auditada (si se guardó con una).
+            const sub = String(p.config?.subcontrata || '').trim();
+            if (sub && sub !== aud.subcontrata) { aud.subcontrata = sub; completarDatosModelo(); }
+        }
     }
     recalcular(); dibujar();
 };
 
-// Lo que se guarda en una plantilla: solo las reglas (el bloque manual va en cada resultado).
-const configPlantilla = () => structuredClone(aud.plantilla);
+// Lo que se guarda en una plantilla: las reglas + la subcontrata auditada (el bloque manual va en cada resultado).
+const configPlantilla = () => ({ ...structuredClone(aud.plantilla), subcontrata: (aud.subcontrata || '').trim() });
 
 window.audGuardarPlantilla = async () => {
     const nombre = document.getElementById('aud-nombre-plantilla')?.value.trim();
@@ -1105,7 +1126,7 @@ window.audGuardarPlantilla = async () => {
 window.audActualizarPlantilla = async (id) => {
     const p = cache.plantillas.find(x => x.id === id);
     if (!p || !aud) return;
-    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (sufijos, filtro, casillas y criterios)?`)) return;
+    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (subcontrata, sufijos, filtro, casillas y criterios)?`)) return;
     const config = configPlantilla();
     const { error } = await supabaseClient.from('auditoria_plantillas')
         .update({ config, actualizado_en: new Date().toISOString() }).eq('id', id);
@@ -1262,7 +1283,7 @@ const cabCfg = (titulo, lapiz) => `<div class="flex items-start justify-between 
 
 function htmlFilaPlantillaCfg(p) {
     return `<tr class="border-t"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
-        <td class="p-1.5 text-slate-500">sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
+        <td class="p-1.5 text-slate-500">${p.config?.subcontrata ? `${escapeHtml(p.config.subcontrata)} · ` : ''}sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
         <td class="p-1.5 text-right">${puedeAuditar() ? `<button onclick="window.audEliminarPlantilla(${p.id})" class="text-red-600" title="Eliminar plantilla"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`;
 }
 
