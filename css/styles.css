@@ -698,3 +698,22 @@ html #app-screen header #btn-menu-movil:hover { background-color: rgba(255, 255,
     #app-screen.sidebar-abierto .sidebar-overlay { display: block; position: fixed; inset: 64px 0 0 0; background: rgba(6, 10, 17, .45); z-index: 34; }
     .side-toggle { display: none; }
 }
+
+/* Ayuda "?" de los filtros del Gantt: el texto aparece al pasar el mouse o al tocar (foco) */
+.gf-ayuda { position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; border-radius: 9999px; font-size: 10px; font-weight: 700; line-height: 1;
+    background: var(--bg-chip); color: var(--text-strong); cursor: help; flex-shrink: 0; outline: none; }
+.gf-ayuda:hover, .gf-ayuda:focus { background: var(--accent); color: var(--on-accent); }
+.gf-ayuda-txt { display: none; position: absolute; top: calc(100% + 6px); left: -8px; z-index: 60;
+    width: 300px; max-width: calc(100vw - 32px); padding: 10px 12px; border-radius: 8px; text-align: left;
+    background: var(--struct); color: var(--on-struct); font-size: 11px; font-weight: 400; line-height: 1.45;
+    box-shadow: 0 10px 25px rgba(0,0,0,.25); white-space: normal; text-transform: none; letter-spacing: 0; }
+.gf-ayuda-txt b { color: var(--accent); font-weight: 700; }
+.gf-ayuda-txt ul { margin: 4px 0 0; padding-left: 14px; list-style: disc; }
+.gf-ayuda-txt li { margin: 2px 0; }
+.gf-ayuda:hover .gf-ayuda-txt, .gf-ayuda:focus .gf-ayuda-txt, .gf-ayuda:focus-within .gf-ayuda-txt { display: block; }
+.gf-ayuda.gf-derecha .gf-ayuda-txt { left: auto; right: -8px; }
+/* Dentro del panel lateral la ayuda ocupa el ancho de su fila (no se sale del panel) */
+#gantt-filter-drawer .gf-ayuda { position: static; }
+#gantt-filter-drawer summary, #gantt-filter-drawer h3, #gantt-filter-drawer .gf-fila { position: relative; }
+#gantt-filter-drawer .gf-ayuda-txt { left: 0; right: 0; width: auto; max-width: none; }

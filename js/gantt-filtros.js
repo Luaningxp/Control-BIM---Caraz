@@ -219,6 +219,45 @@ export function fichasActivas(f, ops) {
     return out;
 }
 
+// ---------------- Ayuda "?" (al pasar el mouse o al tocar) ----------------
+// summary/details: el clic en el "?" no debe abrir ni cerrar la sección
+export const ayuda = (html, clase = '') => `<span class="gf-ayuda ${clase}" tabindex="0" onclick="event.preventDefault(); event.stopPropagation()">?<span class="gf-ayuda-txt">${html}</span></span>`;
+
+export const AYUDA_GENERAL = `<b>Cómo filtrar el Gantt</b>
+<ul>
+<li>Abre <b>Filtros</b> y marca lo que quieras ver. Cada número indica cuántas actividades quedarían.</li>
+<li>Varias opciones en un mismo filtro: basta con cumplir <b>una (O)</b>. Ej.: grupo NODs o Procuras.</li>
+<li>Filtros distintos se suman: se cumplen <b>todos (Y)</b>. Ej.: Sin recursos y Activas esta semana.</li>
+<li>El buscador también se suma: palabras (Y), "frase exacta", -excluir; con <b>+ O</b> o Enter guardas otra búsqueda alternativa.</li>
+<li>Las fichas sobre el Gantt muestran lo aplicado; la <b>×</b> quita cada una.</li>
+<li><b>Vistas guardadas</b>: pon un nombre y guarda la combinación para usarla luego con un clic (solo en tu navegador).</li>
+<li>Tus filtros se recuerdan al recargar, y el PDF exporta lo filtrado con su leyenda.</li>
+</ul>`;
+
+const AYUDAS = {
+    'Fechas': `<b>Atajos</b> (semana de lunes a domingo):<ul>
+<li><b>Activas esta semana</b>: su barra toca la semana en curso.</li>
+<li><b>Terminan esta semana</b>: fecha fin dentro de la semana.</li>
+<li><b>Inician en 2 semanas</b>: inicio entre hoy y 13 días más.</li>
+<li><b>Lookahead 6 semanas</b>: activas desde el lunes actual hasta 6 semanas adelante.</li></ul>
+Los rangos de inicio y fin se suman al atajo. Deja un extremo vacío para no limitarlo.`,
+    'Personas': `<ul><li><b>Mis actividades</b>: donde eres responsable o recurso.</li>
+<li><b>Responsable</b> y <b>Recursos</b>: marca una o varias personas (basta con una).</li>
+<li>Si marcas responsable y recurso a la vez, se tienen que cumplir los dos.</li></ul>`,
+    'Asignación de recursos': `<ul><li><b>Con recursos</b>: tiene al menos un modelador asignado como recurso.</li>
+<li><b>Sin recursos</b>: nadie asignado además del responsable (útil para repartir trabajo).</li>
+<li><b>Cantidad</b>: 1, 2 o 3 o más recursos.</li></ul>El responsable no cuenta como recurso.`,
+    'Reprogramación': `<ul><li><b>Reprogramadas</b>: con al menos un cambio de fechas registrado. <b>Nunca</b>: sin ninguno.</li>
+<li><b>Al menos N veces</b>, <b>Tipo</b>, <b>Causa</b> y <b>Cuándo</b> se combinan: cuenta solo las reprogramaciones que cumplen todo eso.</li>
+<li><b>Desviadas de la línea base</b>: fecha fin actual N días o más después de la fecha fin original.</li></ul>
+Las reprogramaciones migradas no cuentan.`,
+    'Estado y salud': `<ul><li><b>Ocultar estados</b>: marca lo que NO quieres ver (Cerrado viene oculto).</li>
+<li><b>Semáforo</b>: vencida, por vencer (7 días o menos) o a tiempo.</li>
+<li><b>Estancadas</b>: misma regla de Restricciones (sin horas en Manpower los últimos días laborables).</li>
+<li><b>En espera por motivo</b>: solo actividades En espera con ese motivo.</li></ul>`,
+    'Clasificación': `Filtra por <b>grupo</b>, <b>especialidad</b> o <b>criticidad</b>. Marca varias opciones para ver cualquiera de ellas.`
+};
+
 // ---------------- Panel ----------------
 export function htmlPanel(f, tareasBase, ctx, abierto) {
     const ops = opciones(tareasBase);
@@ -264,7 +303,7 @@ export function htmlPanel(f, tareasBase, ctx, abierto) {
     const seccion = (titulo, icono, cuerpo, keys) => {
         const n = keys.filter(k => !vacio(f[k]) && !(k === 'estadosOcultos')).length;
         return `<details class="border-t border-slate-200 pt-3" ${abierto.has(titulo) || n ? 'open' : ''} ontoggle="window.ganttSeccionToggle('${titulo}', this.open)">
-            <summary class="cursor-pointer font-bold text-slate-700 flex items-center gap-2 select-none"><i class="fa-solid ${icono} text-slate-400 w-4"></i>${titulo}${n ? `<span class="bg-sky-600 text-white rounded-full px-1.5 text-[10px]">${n}</span>` : ''}</summary>
+            <summary class="cursor-pointer font-bold text-slate-700 flex items-center gap-2 select-none"><i class="fa-solid ${icono} text-slate-400 w-4"></i>${titulo}${n ? `<span class="bg-sky-600 text-white rounded-full px-1.5 text-[10px]">${n}</span>` : ''}${AYUDAS[titulo] ? ayuda(AYUDAS[titulo]) : ''}</summary>
             <div class="mt-3 space-y-3">${cuerpo}</div>
         </details>`;
     };
@@ -273,13 +312,13 @@ export function htmlPanel(f, tareasBase, ctx, abierto) {
 
     return `
         <div class="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 sticky top-0 z-10">
-            <h3 class="font-bold text-sm text-slate-800">Filtros del Gantt</h3>
+            <h3 class="font-bold text-sm text-slate-800 flex items-center gap-2">Filtros del Gantt ${ayuda(AYUDA_GENERAL)}</h3>
             <button onclick="window.toggleGanttFilterDrawer()" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark text-lg"></i></button>
         </div>
         <div class="p-4 space-y-3 text-xs">
             <p class="text-[11px] text-slate-500 leading-snug">Varias opciones en un mismo filtro: basta con una (O). Filtros distintos: se cumplen todos (Y). El número indica cuántas actividades quedarían.</p>
             <div>
-                ${etq('<i class="fa-solid fa-bookmark mr-1 text-slate-400"></i>Vistas guardadas')}
+                <div class="gf-fila flex items-center gap-2 mb-1"><span class="font-semibold text-slate-600"><i class="fa-solid fa-bookmark mr-1 text-slate-400"></i>Vistas guardadas</span>${ayuda('Guarda la combinación actual de filtros y búsqueda con un nombre. Clic en el nombre para aplicarla; el tacho la borra. Si repites un nombre, se reemplaza. Se guardan solo en este navegador.')}</div>
                 <div class="space-y-1">
                     ${vistas.length ? vistas.map((v, i) => `<div class="flex items-center gap-1">
                         <button type="button" onclick="window.ganttAplicarVista(${i})" class="flex-1 text-left px-2 py-1 rounded border border-slate-200 hover:bg-sky-50 hover:border-sky-300 truncate" title="Aplicar">${escapeHtml(v.nombre)}</button>
