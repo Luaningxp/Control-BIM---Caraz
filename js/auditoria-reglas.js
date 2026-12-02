@@ -143,7 +143,6 @@ export const TEXTO_REGLA = {
     ct_ec: 'empieza con CT o EC',
     codigo: 'formato 01.02.03, 1.2.3 o 1.02.3 (flexible)',
     codigo_estricto: 'formato 01.02.03 (estricto: 2 dígitos por nivel)',
-    correlacion: 'mismo código = mismo nombre de partida (se toma el nombre más repetido)',
     texto3: '3 o más caracteres',
     protocolo: 'más de 3 caracteres',
     lista: 'está en la lista',
@@ -411,17 +410,23 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
     // Correlación código–nombre: solo alerta (no afecta el %). Pares base y sufijos hasta sufijos_max.
     const colsCod = columnasDe(h, 'CSII_COD_PARTIDA'), colsNom = columnasDe(h, 'CSII_NOMBRE_PARTIDA');
     const correlacion = [];
+    const correlacionResumen = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, porSufijo: [] };
     colsCod.filter(c => c.sufijo <= cfg.sufijos_max).forEach(c => {
         const nom = colsNom.find(n => n.sufijo === c.sufijo);
-        if (nom) revisarCorrelacion({ cod: c, nom }, filas, correlacion);
+        if (!nom) return;
+        const r = revisarCorrelacion({ cod: c, nom }, filas, correlacion);
+        correlacionResumen.porSufijo.push(r);
+        ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { correlacionResumen[k] += r[k]; });
     });
-    return { elementos: filas.length, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion };
+    return { elementos: filas.length, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen };
 }
 
 /**
  * Correlación código–nombre de partida (solo alerta, no afecta el %): cada código
  * (normalizado: 1.2.3 = 01.02.03) debe tener siempre el mismo nombre. Agrega a `alertas`
  * los códigos con más de un nombre (el más repetido primero) y sus elementos.
+ * Devuelve el conteo de elementos (con código y nombre): concordantes = su código tiene un
+ * solo nombre; inconsistentes = su código aparece con 2 o más nombres distintos.
  */
 function revisarCorrelacion(par, filas, alertas) {
     const grupos = new Map();   // código normalizado -> Map(nombre normalizado -> {n, texto})
@@ -434,11 +439,16 @@ function revisarCorrelacion(par, filas, alertas) {
         if (!g.has(kn)) g.set(kn, { n: 0, texto: nom });
         g.get(kn).n++;
     });
+    const r = { sufijo: par.cod.sufijo, total: 0, concordantes: 0, inconsistentes: 0, codigos: 0 };
     grupos.forEach((g, kc) => {
-        if (g.size < 2) return;
+        const n = [...g.values()].reduce((s, x) => s + x.n, 0);
+        r.total += n;
+        if (g.size < 2) { r.concordantes += n; return; }
+        r.inconsistentes += n; r.codigos++;
         const orden = [...g.values()].sort((a, b) => b.n - a.n);
         alertas.push({ sufijo: par.cod.sufijo, codigo: kc, nombres: orden.map(x => ({ nombre: x.texto, n: x.n })) });
     });
+    return r;
 }
 
 // ---------------------------------------------------------------------
