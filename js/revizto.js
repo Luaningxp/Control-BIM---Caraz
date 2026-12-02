@@ -1024,14 +1024,15 @@ function graficasAbiertos(todos, hoy) {
 }
 
 // ---------------------------------------------------------------------
-// Cabecera fija: queda pegada bajo las pestañas al bajar y se compacta.
+// Cabecera fija: queda pegada bajo la cabecera de la app al bajar y se compacta.
 // ---------------------------------------------------------------------
 let escuchandoScroll = false;
 function ajustarCabecera() {
     const cab = document.getElementById('rvz-cabecera');
     if (!cab) return;
-    const nav = document.querySelector('#app-screen nav');
-    const top = nav ? Math.max(0, Math.round(nav.getBoundingClientRect().bottom)) : 0;
+    // Queda pegada bajo la cabecera de la app (el menú ahora es lateral).
+    const barra = document.querySelector('#app-screen header');
+    const top = barra ? Math.max(0, Math.round(barra.getBoundingClientRect().bottom)) : 0;
     cab.style.top = top + 'px';
     // Con margen (histéresis): al compactarse cambia el alto de la cabecera y el
     // navegador mueve un poco el scroll; sin margen, cerca del tope parpadea.
