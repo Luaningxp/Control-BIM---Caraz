@@ -297,14 +297,6 @@ html #app-screen header #btn-logout { color: #D5DDEA; border-color: rgba(255, 25
 html #app-screen header #btn-dark-mode:hover,
 html #app-screen header #btn-logout:hover { background-color: rgba(255, 255, 255, 0.1); color: #FFFFFF; }
 
-html #app-screen nav {
-    background-color: var(--struct);
-    border-bottom: 1px solid var(--struct-soft);
-}
-html:not(.dark) #app-screen nav { background-color: #14253D; }
-html #app-screen nav .tab-btn { color: var(--on-struct-muted); }
-html #app-screen nav .tab-btn:hover { color: #FFFFFF; background-color: rgba(255, 255, 255, 0.06); }
-html #app-screen nav .tab-btn.tab-active { color: var(--accent) !important; border-color: var(--accent) !important; }
 
 html #app-screen footer { background-color: var(--struct); border-top: 1px solid var(--struct-soft); }
 html #app-screen footer p    { color: var(--on-struct-muted); }
@@ -649,3 +641,52 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 #aud-tabla-param td, #aud-tabla-param th { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aud-resizer { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; border-right: 2px solid transparent; }
 .aud-resizer:hover { border-right-color: var(--color-primario, #0284c7); }
+
+/* --- Menú lateral (30% estructura marina) --- */
+.app-sidebar {
+    width: 232px; flex-shrink: 0;
+    position: sticky; top: 64px; height: calc(100vh - 64px);
+    display: flex; flex-direction: column;
+    background-color: var(--struct); border-right: 1px solid var(--struct-soft);
+    transition: width .2s ease, transform .2s ease;
+    z-index: 25;
+}
+html:not(.dark) .app-sidebar { background-color: #14253D; }
+.side-nav { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 8px 8px 12px; }
+.side-bottom { border-top: 1px solid var(--struct-soft); padding: 8px; }
+.side-group {
+    font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--on-struct-muted); opacity: .7; padding: 14px 10px 6px; white-space: nowrap;
+}
+.side-item {
+    width: 100%; display: flex; align-items: center; gap: 12px;
+    padding: 9px 10px; margin: 1px 0; border-radius: 8px;
+    font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap;
+    color: var(--on-struct-muted); border-left: 3px solid transparent;
+    transition: background-color .15s ease, color .15s ease;
+}
+.side-item.hidden { display: none; }
+.side-item:hover { color: #FFFFFF; background-color: rgba(255, 255, 255, 0.07); }
+.side-item.tab-active { color: var(--accent) !important; background-color: rgba(245, 158, 11, 0.12); border-left-color: var(--accent) !important; font-weight: 600; }
+.side-icon { width: 18px; font-size: 15px; text-align: center; flex-shrink: 0; }
+.side-img { height: 16px; width: 16px; object-fit: contain; border-radius: 3px; }
+.side-label { overflow: hidden; text-overflow: ellipsis; }
+.side-toggle { font-size: 12px; }
+html #app-screen header #btn-menu-movil { color: #D5DDEA; }
+html #app-screen header #btn-menu-movil:hover { background-color: rgba(255, 255, 255, 0.1); }
+
+/* Contraído: solo íconos (el nombre aparece al pasar el mouse) */
+@media (min-width: 1024px) {
+    #app-screen.sidebar-contraido .app-sidebar { width: 64px; }
+    #app-screen.sidebar-contraido .side-label { display: none; }
+    #app-screen.sidebar-contraido .side-group { font-size: 0; padding: 8px 0 4px; margin: 6px 10px 2px; border-top: 1px solid var(--struct-soft); }
+    #app-screen.sidebar-contraido .side-item { justify-content: center; padding: 10px 0; }
+}
+.sidebar-overlay { display: none; }
+/* Celular / tableta: cajón que se abre con ☰ */
+@media (max-width: 1023px) {
+    .app-sidebar { position: fixed; left: 0; top: 64px; bottom: 0; height: auto; transform: translateX(-100%); box-shadow: 0 10px 30px rgba(0,0,0,.35); z-index: 35; }
+    #app-screen.sidebar-abierto .app-sidebar { transform: translateX(0); }
+    #app-screen.sidebar-abierto .sidebar-overlay { display: block; position: fixed; inset: 64px 0 0 0; background: rgba(6, 10, 17, .45); z-index: 34; }
+    .side-toggle { display: none; }
+}

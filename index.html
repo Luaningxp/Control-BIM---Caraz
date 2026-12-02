@@ -99,6 +99,7 @@
         <header class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-30">
             <div class="w-full px-4 h-16 flex items-center justify-between">
                 <div class="flex items-center gap-3">
+                    <button onclick="window.toggleSidebarMovil()" id="btn-menu-movil" class="lg:hidden p-2 rounded-lg" title="Menú"><i class="fa-solid fa-bars"></i></button>
                     <div class="flex items-center gap-2 bg-white dark:bg-slate-900 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm">
                         <img src="assets/suyay.png" alt="SUYAY" class="h-6 w-auto object-contain">
                         <div class="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
@@ -126,27 +127,36 @@
             </div>
         </header>
 
-        <nav class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-16 z-20">
-            <div class="w-full px-4 flex gap-1 overflow-x-auto" id="tabs-nav">
-                <button data-tab="mitrabajo" onclick="window.switchTab('mitrabajo')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap hidden">👤 Mi Trabajo</button>
-                <button data-tab="dashboard" onclick="window.switchTab('dashboard')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">📊 Dashboard</button>
-                <button data-tab="revizto" onclick="window.switchTab('revizto')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap"><img src="assets/revizto.png" alt="" class="inline-block h-4 w-auto rounded-sm align-[-2px] mr-1">Issues Revizto</button>
-                <button data-tab="tabla" onclick="window.switchTab('tabla')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">📋 Gestión de Actividades</button>
-                <button data-tab="log-planos" onclick="window.switchTab('log-planos')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">📑 Log de Planos</button>
-                <button data-tab="kanban" onclick="window.switchTab('kanban')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">🗂 Kanban</button>
-                <button data-tab="eisenhower" onclick="window.switchTab('eisenhower')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">🎯 Eisenhower</button>
-                <button data-tab="gantt" onclick="window.switchTab('gantt')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">📅 Gantt</button>
-                <button data-tab="manpower" onclick="window.switchTab('manpower')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">⏱ MANPOWER</button>
-                <button data-tab="recursos" onclick="window.switchTab('recursos')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">📊 Recursos</button>
-                                <button data-tab="roster" onclick="window.switchTab('roster')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">🗓 Roster</button>
-                <button data-tab="auditoria" onclick="window.switchTab('auditoria')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">🔎 Auditoría de modelos</button>
-                <button id="tab-config-btn" data-tab="config" onclick="window.switchTab('config')" class="tab-btn hidden px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 dark:text-slate-400 whitespace-nowrap">⚙️ Configuración</button>
+        <div class="flex flex-1 min-h-0">
+            <div id="sidebar-overlay" class="sidebar-overlay" onclick="window.toggleSidebarMovil(false)"></div>
+            <aside id="sidebar" class="app-sidebar">
+            <nav id="tabs-nav" class="side-nav" aria-label="Secciones">
+                <p class="side-group">Planificación</p>
+                <button data-tab="mitrabajo" onclick="window.switchTab('mitrabajo')" title="Mi trabajo" class="tab-btn side-item hidden"><i class="fa-solid fa-user-check fa-fw side-icon"></i><span class="side-label">Mi trabajo</span></button>
+                <button data-tab="tabla" onclick="window.switchTab('tabla')" title="Gestión de actividades" class="tab-btn side-item"><i class="fa-solid fa-list-check fa-fw side-icon"></i><span class="side-label">Gestión de actividades</span></button>
+                <button data-tab="gantt" onclick="window.switchTab('gantt')" title="Gantt" class="tab-btn side-item"><i class="fa-solid fa-chart-gantt fa-fw side-icon"></i><span class="side-label">Gantt</span></button>
+                <button data-tab="kanban" onclick="window.switchTab('kanban')" title="Kanban" class="tab-btn side-item"><i class="fa-solid fa-table-columns fa-fw side-icon"></i><span class="side-label">Kanban</span></button>
+                <button data-tab="eisenhower" onclick="window.switchTab('eisenhower')" title="Eisenhower" class="tab-btn side-item"><i class="fa-solid fa-table-cells-large fa-fw side-icon"></i><span class="side-label">Eisenhower</span></button>
+                <p class="side-group">Control</p>
+                <button data-tab="dashboard" onclick="window.switchTab('dashboard')" title="Dashboard" class="tab-btn side-item"><i class="fa-solid fa-chart-pie fa-fw side-icon"></i><span class="side-label">Dashboard</span></button>
+                <button data-tab="recursos" onclick="window.switchTab('recursos')" title="Recursos" class="tab-btn side-item"><i class="fa-solid fa-people-group fa-fw side-icon"></i><span class="side-label">Recursos</span></button>
+                <button data-tab="manpower" onclick="window.switchTab('manpower')" title="Manpower" class="tab-btn side-item"><i class="fa-solid fa-business-time fa-fw side-icon"></i><span class="side-label">Manpower</span></button>
+                <button data-tab="roster" onclick="window.switchTab('roster')" title="Roster" class="tab-btn side-item"><i class="fa-solid fa-calendar-days fa-fw side-icon"></i><span class="side-label">Roster</span></button>
+                <p class="side-group">Calidad BIM</p>
+                <button data-tab="auditoria" onclick="window.switchTab('auditoria')" title="Auditoría de modelos" class="tab-btn side-item"><i class="fa-solid fa-clipboard-check fa-fw side-icon"></i><span class="side-label">Auditoría de modelos</span></button>
+                <button data-tab="revizto" onclick="window.switchTab('revizto')" title="Issues Revizto" class="tab-btn side-item"><img src="assets/revizto.png" alt="" class="side-icon side-img"><span class="side-label">Issues Revizto</span></button>
+                <button data-tab="log-planos" onclick="window.switchTab('log-planos')" title="Log de planos" class="tab-btn side-item"><i class="fa-solid fa-compass-drafting fa-fw side-icon"></i><span class="side-label">Log de planos</span></button>
+            </nav>
+            <div class="side-bottom">
+                <button id="tab-config-btn" data-tab="config" onclick="window.switchTab('config')" title="Configuración" class="tab-btn side-item hidden"><i class="fa-solid fa-gear fa-fw side-icon"></i><span class="side-label">Configuración</span></button>
+                <button onclick="window.toggleSidebar()" class="side-item side-toggle" title="Contraer / expandir menú"><i class="fa-solid fa-angles-left fa-fw side-icon" id="sidebar-toggle-icon"></i><span class="side-label">Contraer menú</span></button>
             </div>
-        </nav>
+            </aside>
 
-        <main class="w-full px-4 py-6 flex-1 space-y-4">
-            <div id="view-container"></div>
-        </main>
+            <main class="flex-1 min-w-0 px-4 py-6 space-y-4">
+                <div id="view-container"></div>
+            </main>
+        </div>
 
         <footer class="mt-auto py-3 text-center border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
             <p class="text-[10px] text-slate-400 dark:text-slate-500">

@@ -116,6 +116,8 @@ window.switchTab = async function(tab) {
         if(btn) btn.classList.toggle('tab-active', t === tab);
     });
 
+    window.toggleSidebarMovil(false);
+
     // Recursos siempre arranca en "Todo el proyecto" al entrar a la pestaña.
     if (tab === 'recursos') resetPeriodoRecursos();
 
@@ -123,6 +125,26 @@ window.switchTab = async function(tab) {
     await fetchVista(tab);
     window.renderView();
 }
+
+// Menú lateral: contraído/expandido (se recuerda en este navegador) y cajón en celular.
+function aplicarSidebar(contraido) {
+    document.getElementById('app-screen')?.classList.toggle('sidebar-contraido', contraido);
+    const ic = document.getElementById('sidebar-toggle-icon');
+    if (ic) ic.className = `fa-solid ${contraido ? 'fa-angles-right' : 'fa-angles-left'} fa-fw side-icon`;
+}
+window.toggleSidebar = function() {
+    const contraido = !document.getElementById('app-screen')?.classList.contains('sidebar-contraido');
+    aplicarSidebar(contraido);
+    try { localStorage.setItem('sidebar_contraido', contraido ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
+    // Las gráficas se ajustan al nuevo ancho
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 220);
+};
+window.toggleSidebarMovil = function(abrir) {
+    const app = document.getElementById('app-screen');
+    if (!app) return;
+    app.classList.toggle('sidebar-abierto', abrir ?? !app.classList.contains('sidebar-abierto'));
+};
+try { aplicarSidebar(localStorage.getItem('sidebar_contraido') === '1'); } catch (e) { aplicarSidebar(false); }
 
 window.renderView = function() {
     const container = document.getElementById('view-container');
