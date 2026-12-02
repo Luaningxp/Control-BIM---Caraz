@@ -600,13 +600,24 @@ function htmlAuditoriaEnCurso() {
             <div class="card p-4 text-xs space-y-2">
                 <h4 class="font-bold text-sm text-slate-800">2 · Plantilla de auditoría</h4>
                 <p><b>Aplicada:</b> ${escapeHtml(aud.plantillaOrigen)}</p>
-                <label class="block">Cargar otra
-                    <select onchange="window.audCargarPlantilla(this.value)" class="w-full border rounded px-2 py-1">
-                        <option value="">— elegir —</option>
-                        <option value="__ultima">Última usada para este modelo y subcontrata</option>
-                        <option value="__defecto">Por defecto</option>
-                        ${cache.plantillas.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join('')}
-                    </select></label>
+                <div>
+                    <p class="mb-1">Cargar otra</p>
+                    <div class="flex flex-wrap gap-1 mb-1">
+                        <button onclick="window.audCargarPlantilla('__ultima')" class="px-2 py-0.5 border rounded hover:bg-slate-50 text-[11px]">Última usada (modelo y subcontrata)</button>
+                        <button onclick="window.audCargarPlantilla('__defecto')" class="px-2 py-0.5 border rounded hover:bg-slate-50 text-[11px]">Por defecto</button>
+                    </div>
+                    ${cache.plantillas.length ? `<div class="border rounded max-h-44 overflow-y-auto divide-y">
+                        ${cache.plantillas.map(p => {
+                            const activa = aud.plantillaOrigen === 'Plantilla: ' + p.nombre;
+                            return `<div class="flex items-center gap-1 px-2 py-1 ${activa ? 'bg-amber-50' : ''}">
+                                <span class="flex-1 truncate ${activa ? 'font-semibold' : ''}" title="${escapeHtml(p.nombre)}">${escapeHtml(p.nombre)}</span>
+                                <button onclick="window.audCargarPlantilla(${p.id})" class="px-2 py-0.5 text-[11px] bg-sky-600 text-white hover:bg-sky-700 rounded" title="Aplicar esta plantilla">Aplicar</button>
+                                <button onclick="window.audActualizarPlantilla(${p.id})" class="px-1.5 py-0.5 text-slate-600 hover:text-sky-700" title="Actualizar: guardar aquí la configuración actual"><i class="fa-solid fa-arrows-rotate"></i></button>
+                                <button onclick="window.audEliminarPlantilla(${p.id})" class="px-1.5 py-0.5 text-red-600 hover:text-red-800" title="Eliminar plantilla"><i class="fa-solid fa-trash-can"></i></button>
+                            </div>`;
+                        }).join('')}
+                    </div>` : '<p class="text-[10px] text-slate-400">Aún no hay plantillas guardadas.</p>'}
+                </div>
                 <label class="block">Evaluar sufijos hasta
                     <select onchange="window.audPlantilla('sufijos_max', this.value)" class="w-full border rounded px-2 py-1">
                         ${Array.from({ length: Math.max(maxSuf, aud.plantilla.sufijos_max) + 1 }, (_, i) => `<option value="${i}" ${i === aud.plantilla.sufijos_max ? 'selected' : ''}>${i === 0 ? '0 · solo el parámetro base' : `_${i}` + (i === 1 ? ' (base y _1)' : ` (base y _1 a _${i})`)}</option>`).join('')}
@@ -815,6 +826,19 @@ window.audGuardarPlantilla = async () => {
     cache.plantillas = data || [];
     aud.plantillaOrigen = 'Plantilla: ' + nombre;
     toast('Plantilla guardada');
+    dibujar();
+};
+
+window.audActualizarPlantilla = async (id) => {
+    const p = cache.plantillas.find(x => x.id === id);
+    if (!p || !aud) return;
+    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (sufijos, filtro y casillas)?`)) return;
+    const { error } = await supabaseClient.from('auditoria_plantillas')
+        .update({ config: aud.plantilla, actualizado_en: new Date().toISOString() }).eq('id', id);
+    if (error) { toast('No se pudo actualizar la plantilla: ' + error.message); return; }
+    p.config = structuredClone(aud.plantilla);
+    aud.plantillaOrigen = 'Plantilla: ' + p.nombre;
+    toast('Plantilla actualizada');
     dibujar();
 };
 
@@ -1028,7 +1052,9 @@ window.audEliminarPlantilla = async (id) => {
     if (!p || !confirm(`¿Eliminar la plantilla "${p.nombre}"?`)) return;
     const { error } = await supabaseClient.from('auditoria_plantillas').delete().eq('id', id);
     if (error) { toast('No se pudo eliminar: ' + error.message); return; }
-    cache.plantillas = cache.plantillas.filter(x => x.id !== id); dibujar();
+    cache.plantillas = cache.plantillas.filter(x => x.id !== id);
+    if (aud && aud.plantillaOrigen === 'Plantilla: ' + p.nombre) aud.plantillaOrigen += ' (eliminada)';
+    dibujar();
 };
 
 window.audGuardarModelos = async () => {
