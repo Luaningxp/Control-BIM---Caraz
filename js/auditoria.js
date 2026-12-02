@@ -622,7 +622,12 @@ function htmlAuditoriaEnCurso() {
                     <select onchange="window.audPlantilla('sufijos_max', this.value)" class="w-full border rounded px-2 py-1">
                         ${Array.from({ length: Math.max(maxSuf, aud.plantilla.sufijos_max) + 1 }, (_, i) => `<option value="${i}" ${i === aud.plantilla.sufijos_max ? 'selected' : ''}>${i === 0 ? '0 · solo el parámetro base' : `_${i}` + (i === 1 ? ' (base y _1)' : ` (base y _1 a _${i})`)}</option>`).join('')}
                     </select></label>
-                <p class="text-[10px] text-slate-500">Sufijos = procesos no modelados del mismo elemento (instalación, pruebas, pintura…). Misma regla y área que el base; "n/a" cumple, vacío no cumple.</p>
+                <p class="text-[10px] text-slate-500">Sufijos = procesos no modelados del mismo elemento (instalación, pruebas, pintura…). Misma regla y área que el base; vacío no cumple. n/a, N/C y No aplica se configuran por parámetro en la tabla.</p>
+                <label class="block">Formato de CSII_COD_PARTIDA
+                    <select onchange="window.audPlantilla('formato_codigo', this.value)" class="w-full border rounded px-2 py-1">
+                        <option value="flexible" ${aud.plantilla.formato_codigo !== 'estricto' ? 'selected' : ''}>Flexible: 01.02.03, 1.2.3 o 1.02.3</option>
+                        <option value="estricto" ${aud.plantilla.formato_codigo === 'estricto' ? 'selected' : ''}>Estricto: solo 01.02.03 (2 dígitos por nivel)</option>
+                    </select></label>
                 <div class="flex gap-1"><input id="aud-nombre-plantilla" placeholder="Nombre / etiqueta (p. ej. Arquitectura - acabados)" class="flex-1 border rounded px-2 py-1">
                     <button onclick="window.audGuardarPlantilla()" class="px-2 py-1 bg-amber-400 text-slate-900 rounded font-semibold">Guardar plantilla</button></div>
                 <p class="text-[10px] text-slate-500">Al validar, la plantilla queda además como "última usada" de este modelo y subcontrata.</p>
@@ -649,6 +654,7 @@ function htmlAuditoriaEnCurso() {
                 ${c ? `<button onclick="window.audTabla('cobie')" class="px-3 py-1 text-xs rounded-full ${aud.tablaTipo === 'cobie' ? 'bg-sky-600 text-white' : 'bg-slate-100'}">COBie / Uniclass</button>` : ''}
                 <span class="text-[10px] text-slate-500">Marca o desmarca qué se evalúa. Clic en un parámetro para ver los elementos que fallan.</span>
             </div>
+            ${aud.tablaTipo !== 'cobie' ? htmlAlertaCorrelacion() : ''}
             ${htmlTablaParametros()}
             <div id="aud-fallas">${htmlFallas()}</div>
         </div>
@@ -687,7 +693,7 @@ function filasTabla() {
 
 // Anchos de columna de "Revisar parámetros": se arrastran desde el borde de la cabecera
 // y se recuerdan en este navegador (por tipo de tabla).
-const ANCHOS_DEFECTO = [78, 260, 110, 300, 190, 110, 60, 70];
+const ANCHOS_DEFECTO = [78, 260, 100, 280, 180, 100, 420, 60, 64];
 function anchosTabla(tipo) {
     try {
         const g = JSON.parse(localStorage.getItem('aud_anchos_' + tipo) || 'null');
@@ -724,30 +730,120 @@ window.audAnchoReset = (i) => {
     guardarAnchos(aud.tablaTipo, anchos); dibujar();
 };
 
+const nombreParam = (p) => p.regla === 'correlacion' ? 'Correlación código–nombre' + (p.sufijo ? ' _' + p.sufijo : '') : p.col;
+
+function textoRegla(p, esG) {
+    if (!esG) return R.TEXTO_REGLA.cobie;
+    if (p.regla === 'codigo' && aud.plantilla.formato_codigo === 'estricto') return R.TEXTO_REGLA.codigo_estricto;
+    if (p.regla === 'correlacion') return R.TEXTO_REGLA.correlacion + (p.sufijo ? ` (CSII_COD_PARTIDA_${p.sufijo} con CSII_NOMBRE_PARTIDA_${p.sufijo})` : '');
+    return R.TEXTO_REGLA[p.regla] + (p.lista ? ` (${R.NOMBRE_LISTA[p.lista]})` : '');
+}
+
+// Orden de la tabla por encabezado: asc -> desc -> original
+const COLS_ORDEN = [null, 'param', 'area', 'regla', 'pct', 'cumple', null, 'fuera', 'fallan'];
+function valorOrden(p, k, esG) {
+    switch (k) {
+        case 'param': return nombreParam(p).toLowerCase();
+        case 'area': return (esG ? R.NOMBRE_AREA[p.area] : p.grupo) || '';
+        case 'regla': return (p.evaluado ? textoRegla(p, esG) : p.motivoNoEval).toLowerCase();
+        case 'pct': return p.evaluado && p.pct != null ? p.pct : -1;
+        case 'cumple': return p.evaluado ? p.cumple : -1;
+        case 'fuera': return p.evaluado ? (p.excl || 0) : -1;
+        case 'fallan': return p.evaluado ? p.nFallas : -1;
+        default: return 0;
+    }
+}
+window.audOrden = (i) => {
+    const k = COLS_ORDEN[i];
+    if (!k) return;
+    const o = aud.orden;
+    if (!o || o.k !== k) aud.orden = { k, dir: 1 };
+    else if (o.dir === 1) aud.orden = { k, dir: -1 };
+    else aud.orden = null;
+    dibujar();
+};
+
+window.audEspecial = (col, tipo, valor) => {
+    col = decodeURIComponent(col);
+    const p = filasTabla().find(x => x.col === col);
+    if (!p) return;
+    const def = R.tratoDefecto({ grupo: p.grupo, sufijo: p.sufijo });
+    const pl = aud.plantilla;
+    const actual = { ...(pl.especiales[col] || {}) };
+    if (valor === def[tipo]) delete actual[tipo]; else actual[tipo] = valor;
+    if (Object.keys(actual).length) pl.especiales[col] = actual; else delete pl.especiales[col];
+    aud.plantillaTocada = true;
+    aud.plantillaOrigen = aud.plantillaOrigen.replace(/ \(modificada\)$/, '') + ' (modificada)';
+    recalcular(); dibujar();
+};
+
+function selEspeciales(p) {
+    if (p.regla === 'correlacion') return '<span class="text-[10px] text-slate-400">no aplica a esta regla</span>';
+    const corto = { cumple: '✓', falla: '✗', fuera: '—' };
+    return `<span class="inline-flex gap-1">${R.ESPECIALES.map(e => `<label class="inline-flex items-center gap-0.5 text-[10px] text-slate-500" title="${e.texto}: ${R.TRATOS[p.trato?.[e.id]] || ''}">${e.texto}
+        <select onclick="event.stopPropagation()" onchange="window.audEspecial('${encodeURIComponent(p.col)}', '${e.id}', this.value)" class="border rounded px-0.5 py-0 text-[10px] w-[90px] ${p.trato?.[e.id] === 'cumple' ? 'text-emerald-700' : p.trato?.[e.id] === 'falla' ? 'text-red-600' : 'text-slate-500'}">
+            ${Object.entries(R.TRATOS).map(([k, t]) => `<option value="${k}" ${p.trato?.[e.id] === k ? 'selected' : ''} title="${t}">${corto[k]} ${k === 'fuera' ? 'Fuera' : t}</option>`).join('')}
+        </select></label>`).join('')}</span>`;
+}
+
+function htmlAlertaCorrelacion() {
+    const al = aud.gest?.correlacion || [];
+    if (!al.length) return '';
+    return `
+        <div class="mb-3 p-3 border border-red-300 bg-red-50 rounded text-xs">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+                <p class="font-semibold text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${al.length} código(s) de partida con más de un nombre</p>
+                <button onclick="window.audDescargarCorrelacion()" class="px-2 py-1 border rounded bg-white hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
+            </div>
+            <p class="text-[10px] text-slate-600 mb-1">Se toma como correcto el nombre más repetido; los elementos con otro nombre fallan en "Correlación código–nombre".</p>
+            <div class="max-h-40 overflow-y-auto">${al.slice(0, 50).map(a => `<p class="py-0.5 border-t border-red-200"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(_${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
+            ${al.length > 50 ? `<p class="text-[10px] text-slate-500 mt-1">Se muestran 50; descarga el CSV para verlos todos.</p>` : ''}
+        </div>`;
+}
+window.audDescargarCorrelacion = () => {
+    const al = aud.gest?.correlacion || [];
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const filas = [['Código', 'Sufijo', 'Nombre de partida', 'Elementos', 'Elegido como correcto'].map(q).join(',')];
+    al.forEach(a => a.nombres.forEach((x, i) => filas.push([a.codigo, a.sufijo || '', x.nombre, x.n, i === 0 ? 'sí' : 'no'].map(q).join(','))));
+    const blob = new Blob(['﻿' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `correlacion_partidas_${aud.modelo || 'modelo'}.csv`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+
 function htmlTablaParametros() {
     const ps = filasTabla();
     if (!ps.length) return '<p class="text-xs text-slate-400">Sin datos.</p>';
     const esG = aud.tablaTipo !== 'cobie';
-    const mostrar = esG ? ps.filter(p => p.evaluado || p.sufijo <= Math.max(aud.plantilla.sufijos_max, 0) || p.sufijo === 0 || p.sufijo === aud.plantilla.sufijos_max + 1) : ps;
+    let mostrar = esG ? ps.filter(p => p.evaluado || p.sufijo <= Math.max(aud.plantilla.sufijos_max, 0) || p.sufijo === 0 || p.sufijo === aud.plantilla.sufijos_max + 1) : [...ps];
+    const o = aud.orden;
+    if (o) mostrar = mostrar.map((p, i) => [p, i]).sort((a, b) => {
+        const va = valorOrden(a[0], o.k, esG), vb = valorOrden(b[0], o.k, esG);
+        const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'es', { numeric: true });
+        return c * o.dir || a[1] - b[1];
+    }).map(x => x[0]);
     const anchos = anchosTabla(aud.tablaTipo);
-    const cab = ['Evaluar', 'Parámetro', esG ? 'Área' : 'Grupo', 'Regla', 'Cumple', 'Cumplen', 'N/C', 'Fallan'];
+    const cab = ['Evaluar', 'Parámetro', esG ? 'Área' : 'Grupo', 'Regla', 'Cumple', 'Cumplen', 'n/a · N/C · No aplica', 'Fuera', 'Fallan'];
+    const flecha = (i) => o && COLS_ORDEN[i] === o.k ? (o.dir === 1 ? ' ▲' : ' ▼') : '';
     return `
         <div class="overflow-x-auto max-h-[480px] overflow-y-auto border rounded">
         <table id="aud-tabla-param" class="text-xs" style="table-layout:fixed;width:${anchos.reduce((a, b) => a + b, 0)}px">
             <colgroup>${anchos.map(w => `<col style="width:${w}px">`).join('')}</colgroup>
-            <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr class="text-left">${cab.map((t, i) => `<th class="p-1.5 relative select-none ${i >= 5 ? 'text-right' : ''}">${t}<span class="aud-resizer" title="Arrastra para cambiar el ancho (doble clic: ancho por defecto)" onmousedown="window.audAnchoInicio(event, ${i})" ondblclick="window.audAnchoReset(${i})"></span></th>`).join('')}</tr></thead>
+            <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr class="text-left">${cab.map((t, i) => `<th class="p-1.5 relative select-none ${i === 5 || i >= 7 ? 'text-right' : ''} ${COLS_ORDEN[i] ? 'cursor-pointer hover:text-sky-700' : ''}" ${COLS_ORDEN[i] ? `onclick="window.audOrden(${i})" title="Ordenar (clic: ascendente, otro clic: descendente, otro: original)"` : ''}>${t}${flecha(i)}<span class="aud-resizer" title="Arrastra para cambiar el ancho (doble clic: ancho por defecto)" onclick="event.stopPropagation()" onmousedown="window.audAnchoInicio(event, ${i})" ondblclick="window.audAnchoReset(${i})"></span></th>`).join('')}</tr></thead>
             <tbody>
             ${mostrar.map(p => {
                 const sel = aud.sel && aud.sel.col === p.col && aud.sel.tipo === aud.tablaTipo;
-                const regla = esG ? (R.TEXTO_REGLA[p.regla] + (p.lista ? ` (${R.NOMBRE_LISTA[p.lista]})` : '') + (p.sufijo > 0 ? ' · n/a cumple' : '')) : R.TEXTO_REGLA.cobie;
+                const regla = textoRegla(p, esG);
+                const fuera = p.fuera ? R.ESPECIALES.filter(e => p.fuera[e.id]).map(e => `${e.texto}: ${p.fuera[e.id]}`).join(' · ') : '';
                 return `<tr class="border-t ${sel ? 'bg-amber-50' : 'hover:bg-slate-50'} ${p.evaluado ? '' : 'text-slate-400'} cursor-pointer" onclick="window.audSel('${encodeURIComponent(p.col)}')">
                     <td class="p-1.5" onclick="event.stopPropagation()"><input type="checkbox" ${p.evaluado ? 'checked' : ''} onchange="window.audToggle('${encodeURIComponent(p.col)}')"></td>
-                    <td class="p-1.5 font-medium" title="${escapeHtml(p.col)}">${escapeHtml(p.col)}</td>
+                    <td class="p-1.5 font-medium" title="${escapeHtml(p.col)}">${escapeHtml(nombreParam(p))}</td>
                     <td class="p-1.5">${escapeHtml(esG ? R.NOMBRE_AREA[p.area] : (p.grupo === 'COBIE' ? 'COBie' : 'Uniclass'))}</td>
                     <td class="p-1.5 text-[10px]" title="${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}">${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}</td>
                     <td class="p-1.5">${p.evaluado ? `<span class="inline-block w-28 h-2.5 bg-slate-100 rounded align-middle"><span class="block h-2.5 rounded" style="width:${((p.pct || 0) * 100).toFixed(1)}%;background:${colorTema('--chart-bar-1', '#0284c7')}"></span></span> ${pctTxt(p.pct)}` : '–'}</td>
                     <td class="p-1.5 text-right">${p.evaluado ? p.cumple.toLocaleString('es-PE') + ' / ' + p.total.toLocaleString('es-PE') : ''}</td>
-                    <td class="p-1.5 text-right">${p.evaluado && p.nc ? p.nc.toLocaleString('es-PE') : ''}</td>
+                    <td class="p-1.5" onclick="event.stopPropagation()">${selEspeciales(p)}</td>
+                    <td class="p-1.5 text-right" title="${escapeHtml(fuera || 'Fuera del cálculo (no cuentan en el denominador)')}">${p.evaluado && p.excl ? p.excl.toLocaleString('es-PE') : ''}</td>
                     <td class="p-1.5 text-right ${p.nFallas ? 'text-red-600 font-semibold' : ''}">${p.evaluado ? p.nFallas.toLocaleString('es-PE') : ''}</td>
                 </tr>`;
             }).join('')}
@@ -759,13 +855,13 @@ function htmlFallas() {
     if (!aud.sel) return '';
     const p = filasTabla().find(x => x.col === aud.sel.col);
     if (!p || !p.evaluado) return '';
-    if (!p.nFallas) return `<p class="text-xs text-emerald-700 mt-3">✓ ${escapeHtml(p.col)}: todos los elementos evaluados cumplen.</p>`;
+    if (!p.nFallas) return `<p class="text-xs text-emerald-700 mt-3">✓ ${escapeHtml(nombreParam(p))}: todos los elementos evaluados cumplen.</p>`;
     const resumen = new Map();
     p.fallas.forEach(f => { const k = `${f.motivo} · ${f.valor || 'vacío'}`; resumen.set(k, (resumen.get(k) || 0) + 1); });
     return `
         <div class="mt-3">
             <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
-                <h5 class="font-semibold text-xs text-slate-800">Elementos que fallan · ${escapeHtml(p.col)} (${p.nFallas.toLocaleString('es-PE')})</h5>
+                <h5 class="font-semibold text-xs text-slate-800">Elementos que fallan · ${escapeHtml(nombreParam(p))} (${p.nFallas.toLocaleString('es-PE')})</h5>
                 <button onclick="window.audDescargarFallas()" class="text-xs px-2 py-1 border rounded hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar todas (CSV)</button>
             </div>
             <p class="text-[10px] text-slate-500 mb-1">Más frecuentes${p.fallas.length < p.nFallas ? ` (en los primeros ${p.fallas.length})` : ''}: ${[...resumen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${escapeHtml(k)} (${n})`).join(' · ')}</p>
@@ -776,7 +872,7 @@ function htmlFallas() {
         </div>`;
 }
 
-window.audTabla = (t) => { aud.tablaTipo = t; aud.sel = null; dibujar(); };
+window.audTabla = (t) => { aud.tablaTipo = t; aud.sel = null; aud.orden = null; dibujar(); };
 window.audSel = (col) => { col = decodeURIComponent(col); aud.sel = (aud.sel?.col === col && aud.sel?.tipo === aud.tablaTipo) ? null : { col, tipo: aud.tablaTipo }; dibujar(); };
 
 window.audToggle = (col) => {

@@ -107,6 +107,7 @@ export const PARAMS_GESTION = [
     { base: 'CSII_COD_PARTIDA',           area: 'COSTOS',       regla: 'codigo',        defecto: true },
     { base: 'CSII_NOMBRE_PARTIDA',        area: 'COSTOS',       regla: 'texto3',        defecto: true },
     { base: 'CSII_UNIDAD_PARTIDA',        area: 'COSTOS',       regla: 'lista', lista: 'unidad_partida', defecto: true },
+    { base: 'CORRELACION_PARTIDA',        area: 'COSTOS',       regla: 'correlacion',   defecto: true, virtual: true },
     { base: 'CSII_COSTO',                 area: 'COSTOS',       regla: 'numero',        defecto: false },
     { base: 'CSII_NUMERO_VALORIZACION',   area: 'COSTOS',       regla: 'entero',        defecto: true },
     { base: 'CSII_VALORIZADO',            area: 'COSTOS',       regla: 'uno',           defecto: true },
@@ -141,18 +142,20 @@ export const NOMBRE_LISTA = {
 
 export const TEXTO_REGLA = {
     ct_ec: 'empieza con CT o EC',
-    codigo: 'formato 02.04.02.16',
-    texto3: '3 o más caracteres, distinto de "No aplica"',
-    protocolo: 'más de 3 caracteres, distinto de No aplica / n/a / N/C',
+    codigo: 'formato 01.02.03, 1.2.3 o 1.02.3 (flexible)',
+    codigo_estricto: 'formato 01.02.03 (estricto: 2 dígitos por nivel)',
+    correlacion: 'mismo código = mismo nombre de partida (se toma el nombre más repetido)',
+    texto3: '3 o más caracteres',
+    protocolo: 'más de 3 caracteres',
     lista: 'está en la lista',
     numero: 'número mayor que 0',
     entero: 'entero de 1 en adelante',
     uno: 'vale 1',
-    fecha: 'fecha válida',
+    fecha: 'fecha AAAA-MM-DD (año-mes-día)',
     url_acc: 'empieza con https://acc.autodesk',
     subcontrata: 'igual a la subcontrata auditada',
     id: 'igual al ID del elemento',
-    cobie: 'más de 2 caracteres o número · n/a cumple'
+    cobie: 'más de 2 caracteres o número'
 };
 
 /**
@@ -195,18 +198,44 @@ export const ITEMS_MANUALES = BLOQUES.filter(b => b.id !== 'parametros').flatMap
 // ---------------------------------------------------------------------
 export const norm = (s) => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toUpperCase();
 const esNC = (v) => norm(v) === 'N/C';
-const esNA = (v) => { const n = norm(v); return n === 'N/A' || n === 'NO APLICA'; };
+
+/**
+ * Valores especiales y cómo se tratan (configurable por parámetro en la plantilla):
+ * 'cumple' | 'falla' (no cumple) | 'fuera' (fuera del cálculo, se reporta aparte).
+ */
+export const ESPECIALES = [
+    { id: 'na', texto: 'n/a' },
+    { id: 'nc', texto: 'N/C' },
+    { id: 'noaplica', texto: 'No aplica' }
+];
+export const TRATOS = { cumple: 'Cumple', falla: 'No cumple', fuera: 'Fuera del cálculo' };
+export function tipoEspecial(v) {
+    const n = norm(v);
+    if (n === 'N/A') return 'na';
+    if (n === 'N/C') return 'nc';
+    if (n === 'NO APLICA') return 'noaplica';
+    return null;
+}
+/** Trato por defecto: n/a cumple en COBie y en sufijos, no cumple en el parámetro base; N/C y No aplica fuera del cálculo. */
+export function tratoDefecto({ grupo, sufijo }) {
+    const naCumple = grupo === 'COBIE' || grupo === 'UNICLASS' || (sufijo || 0) > 0;
+    return { na: naCumple ? 'cumple' : 'falla', nc: 'fuera', noaplica: 'fuera' };
+}
+export function tratoDe(cfg, col, info) {
+    return { ...tratoDefecto(info), ...((cfg.especiales || {})[col] || {}) };
+}
+/** Código de partida normalizado: 1.02.3 -> 01.02.03 (para comparar formatos distintos). */
+export const normCodigo = (s) => String(s || '').trim().split('.').map(x => x.padStart(2, '0')).join('.');
+/** Nombre de partida normalizado: sin mayúsculas, tildes ni espacios de más. */
+export const normNombre = (s) => norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const esNumero = (v) => v !== '' && /^[-+]?\d+([.,]\d+)?$/.test(v);
 
 export function esFechaValida(v) {
     const s = String(v || '').trim();
     if (!s) return false;
-    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
-    if (m) return valida(+m[1], +m[2], +m[3]);
-    m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
-    if (m) return valida(+m[3], +m[2], +m[1]);
-    if (/^\d+(\.\d+)?$/.test(s)) { const n = parseFloat(s); return n > 36526 && n < 73051; }  // número de serie de Excel (2000-2099)
-    return false;
+    // Solo año-mes-día (AAAA-MM-DD), como lo exporta el add-in.
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? valida(+m[1], +m[2], +m[3]) : false;
 }
 function valida(a, mm, d) {
     if (a < 2000 || a > 2099 || mm < 1 || mm > 12 || d < 1) return false;
@@ -219,11 +248,12 @@ export function motivoFalla(regla, v, ctx) {
     if (!s) return 'vacío';
     switch (regla) {
         case 'ct_ec': return /^(CT|EC)/i.test(s) ? null : 'no empieza con CT o EC';
-        case 'codigo': return /^\d{1,2}(\.\d{1,2})+$/.test(s) ? null : 'formato de código inválido';
-        case 'texto3': return (s.length >= 3 && norm(s) !== 'NO APLICA') ? null : (norm(s) === 'NO APLICA' ? 'dice "No aplica"' : 'menos de 3 caracteres');
-        case 'protocolo': return (s.length > 3 && !['NO APLICA', 'N/A', 'N/C'].includes(norm(s))) ? null : 'protocolo inválido';
+        case 'codigo': return (ctx.formatoCodigo === 'estricto' ? /^\d{2}(\.\d{2})+$/ : /^\d{1,2}(\.\d{1,2})+$/).test(s) ? null
+            : (ctx.formatoCodigo === 'estricto' ? 'formato inválido (debe ser 01.02.03)' : 'formato de código inválido');
+        case 'texto3': return s.length >= 3 ? null : 'menos de 3 caracteres';
+        case 'protocolo': return s.length > 3 ? null : 'protocolo inválido';
         case 'uno': return (s === '1' || parseFloat(s.replace(',', '.')) === 1) ? null : `vale ${s} (debe ser 1)`;
-        case 'fecha': return esFechaValida(s) ? null : 'fecha inválida';
+        case 'fecha': return esFechaValida(s) ? null : 'fecha inválida (debe ser AAAA-MM-DD)';
         case 'url_acc': return /^https:\/\/acc\.autodesk/i.test(s) ? null : 'no es un enlace de ACC';
         case 'entero': return (/^\d+$/.test(s) && parseInt(s, 10) >= 1) ? null : 'no es un entero ≥ 1';
         case 'numero': return (esNumero(s) && parseFloat(s.replace(',', '.')) > 0) ? null : 'no es un número > 0';
@@ -254,7 +284,7 @@ export function columnasDe(headers, base) {
 /** Mayor sufijo presente en un CSV de gestión. */
 export function maxSufijo(headers) {
     let max = 0;
-    PARAMS_GESTION.forEach(p => columnasDe(headers, p.base).forEach(c => { if (c.sufijo > max) max = c.sufijo; }));
+    PARAMS_GESTION.filter(p => !p.virtual).forEach(p => columnasDe(headers, p.base).forEach(c => { if (c.sufijo > max) max = c.sufijo; }));
     return max;
 }
 
@@ -264,7 +294,9 @@ export const PLANTILLA_DEFECTO = Object.freeze({
     filtrar_subcontrata: false,
     activar: [],        // parámetros base que no se evalúan por defecto y el auditor activó
     desactivar: [],     // columnas (exactas) que el auditor desmarcó
-    forzar: []          // columnas con sufijo vacías en todo el modelo que el auditor sí quiere evaluar
+    forzar: [],         // columnas con sufijo vacías en todo el modelo que el auditor sí quiere evaluar
+    formato_codigo: 'flexible',   // 'flexible' (01.02.03, 1.2.3, 1.02.3) | 'estricto' (01.02.03)
+    especiales: {}      // { columna: { na, nc, noaplica: 'cumple' | 'falla' | 'fuera' } } solo lo que difiere del defecto
 });
 
 export function plantillaCompleta(cfg) {
@@ -272,6 +304,8 @@ export function plantillaCompleta(cfg) {
     c.activar = [...(c.activar || [])]; c.desactivar = [...(c.desactivar || [])]; c.forzar = [...(c.forzar || [])];
     c.sufijos_max = Math.max(0, Math.min(9, parseInt(c.sufijos_max, 10) || 0));
     c.filtrar_subcontrata = !!c.filtrar_subcontrata;
+    c.formato_codigo = c.formato_codigo === 'estricto' ? 'estricto' : 'flexible';
+    c.especiales = JSON.parse(JSON.stringify(c.especiales || {}));
     return c;
 }
 
@@ -332,13 +366,22 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
     Object.entries(listas || {}).forEach(([k, arr]) => { setsListas[k] = new Set((arr || []).map(norm)); });
     const params = [];
 
+    // Columnas de la correlación código–nombre: un par por sufijo (base, _1, _2…)
+    const colsCod = columnasDe(h, 'CSII_COD_PARTIDA'), colsNom = columnasDe(h, 'CSII_NOMBRE_PARTIDA');
+    const paresCorrelacion = colsCod.map(c => ({ cod: c, nom: colsNom.find(n => n.sufijo === c.sufijo) })).filter(x => x.nom)
+        .map(x => ({ col: 'CORRELACION_PARTIDA' + (x.cod.sufijo ? '_' + x.cod.sufijo : ''), idx: -1, sufijo: x.cod.sufijo, par: x }));
+    const correlacion = [];
+
     PARAMS_GESTION.forEach(p => {
-        const cols = columnasDe(h, p.base);
+        const cols = p.virtual ? paresCorrelacion : columnasDe(h, p.base);
         const activo = p.defecto || cfg.activar.includes(p.base);
         cols.forEach(c => {
             const r = { col: c.col, base: p.base, sufijo: c.sufijo, area: p.area, regla: p.regla, lista: p.lista || null,
-                        evaluado: false, motivoNoEval: '', cumple: 0, total: 0, nc: 0, pct: null, fallas: [], nFallas: 0, vacia: false };
-            const vacia = filas.every(f => !String(f[c.idx] || '').trim());
+                        evaluado: false, motivoNoEval: '', cumple: 0, total: 0, nc: 0, fuera: { na: 0, nc: 0, noaplica: 0 }, excl: 0,
+                        pct: null, fallas: [], nFallas: 0, vacia: false, trato: tratoDe(cfg, c.col, { sufijo: c.sufijo }) };
+            const vacia = p.virtual
+                ? filas.every(f => !String(f[c.par.cod.idx] || '').trim())
+                : filas.every(f => !String(f[c.idx] || '').trim());
             r.vacia = vacia;
             if (!activo) r.motivoNoEval = 'no se evalúa por defecto';
             else if (c.sufijo > cfg.sufijos_max) r.motivoNoEval = `sufijo mayor a ${cfg.sufijos_max}`;
@@ -346,15 +389,20 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
             else if (c.sufijo > 0 && vacia && !cfg.forzar.includes(c.col)) r.motivoNoEval = 'columna vacía en todo el modelo';
             else r.evaluado = true;
 
-            if (r.evaluado) {
-                const ctx = { lista: p.lista ? setsListas[p.lista] : null, subcontrata: cfg.filtrar_subcontrata || subcontrata ? subcontrata : '' };
+            if (r.evaluado && p.virtual) evaluarCorrelacion(r, c.par, filas, h, maxFallas, correlacion);
+            else if (r.evaluado) {
+                const ctx = { lista: p.lista ? setsListas[p.lista] : null, subcontrata: cfg.filtrar_subcontrata || subcontrata ? subcontrata : '',
+                              formatoCodigo: cfg.formato_codigo };
                 filas.forEach(f => {
                     const v = f[c.idx];
-                    if (esNC(v)) { r.nc++; return; }
-                    r.total++;
                     let motivo;
-                    if (c.sufijo > 0 && esNA(v)) motivo = null;
-                    else { ctx.id = iId >= 0 ? f[iId] : ''; motivo = motivoFalla(p.regla, v, ctx); }
+                    const esp = tipoEspecial(v);
+                    if (esp) {
+                        const t = r.trato[esp];
+                        if (t === 'fuera') { r.fuera[esp]++; r.excl++; if (esp === 'nc') r.nc++; return; }
+                        motivo = t === 'cumple' ? null : `dice "${ESPECIALES.find(e => e.id === esp).texto}"`;
+                    } else { ctx.id = iId >= 0 ? f[iId] : ''; motivo = motivoFalla(p.regla, v, ctx); }
+                    r.total++;
                     if (!motivo) r.cumple++;
                     else {
                         r.nFallas++;
@@ -369,7 +417,42 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
 
     const areas = {};
     AREAS.forEach(a => { areas[a] = promedio(params.filter(x => x.evaluado && x.area === a).map(x => x.pct)); });
-    return { elementos: filas.length, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)) };
+    return { elementos: filas.length, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion };
+}
+
+/**
+ * Correlación código–nombre de partida: cada código (normalizado: 1.2.3 = 01.02.03) debe tener
+ * siempre el mismo nombre. El nombre más repetido se toma como el correcto; los demás fallan.
+ * Elementos sin código o sin nombre (vacío o valor especial) quedan fuera del cálculo.
+ * Agrega a `alertas` los códigos con más de un nombre.
+ */
+function evaluarCorrelacion(r, par, filas, h, maxFallas, alertas) {
+    const grupos = new Map();   // código normalizado -> Map(nombre normalizado -> {n, texto})
+    const validas = [];
+    filas.forEach(f => {
+        const cod = String(f[par.cod.idx] || '').trim(), nom = String(f[par.nom.idx] || '').trim();
+        if (!cod || !nom || tipoEspecial(cod) || tipoEspecial(nom)) { r.excl++; return; }
+        const kc = normCodigo(cod), kn = normNombre(nom);
+        if (!grupos.has(kc)) grupos.set(kc, new Map());
+        const g = grupos.get(kc);
+        if (!g.has(kn)) g.set(kn, { n: 0, texto: nom });
+        g.get(kn).n++;
+        validas.push({ f, kc, kn, cod, nom });
+    });
+    const correcto = new Map();
+    grupos.forEach((g, kc) => {
+        const orden = [...g.entries()].sort((a, b) => b[1].n - a[1].n);
+        correcto.set(kc, orden[0]);
+        if (orden.length > 1) alertas.push({ sufijo: par.cod.sufijo, codigo: kc, nombres: orden.map(([, x]) => ({ nombre: x.texto, n: x.n })) });
+    });
+    validas.forEach(({ f, kc, kn, cod, nom }) => {
+        r.total++;
+        const [kOk, ok] = correcto.get(kc);
+        if (kn === kOk) { r.cumple++; return; }
+        r.nFallas++;
+        if (r.fallas.length < maxFallas) r.fallas.push({ ...infoElemento(h, f), valor: `${cod} · ${nom}`, motivo: `el código ${kc} se usa con "${ok.texto}"` });
+    });
+    r.pct = r.total ? r.cumple / r.total : null;
 }
 
 // ---------------------------------------------------------------------
@@ -385,14 +468,20 @@ export function evaluarCobie(csv, { modelo, subcontrata, plantilla, maxFallas = 
     h.forEach((col, idx) => {
         const grupo = grupoCobie(col);
         if (!grupo) return;
-        const r = { col, grupo, regla: 'cobie', evaluado: !cfg.desactivar.includes(col), motivoNoEval: '', cumple: 0, total: 0, nc: 0, pct: null, fallas: [], nFallas: 0 };
+        const r = { col, grupo, regla: 'cobie', evaluado: !cfg.desactivar.includes(col), motivoNoEval: '', cumple: 0, total: 0, nc: 0,
+                    fuera: { na: 0, nc: 0, noaplica: 0 }, excl: 0, pct: null, fallas: [], nFallas: 0, trato: tratoDe(cfg, col, { grupo }) };
         if (!r.evaluado) r.motivoNoEval = 'desmarcado';
         else {
             filas.forEach(f => {
                 const v = f[idx];
-                if (esNC(v)) { r.nc++; return; }
+                let motivo;
+                const esp = tipoEspecial(v);
+                if (esp) {
+                    const t = r.trato[esp];
+                    if (t === 'fuera') { r.fuera[esp]++; r.excl++; if (esp === 'nc') r.nc++; return; }
+                    motivo = t === 'cumple' ? null : `dice "${ESPECIALES.find(e => e.id === esp).texto}"`;
+                } else motivo = motivoFalla('cobie', v, {});
                 r.total++;
-                const motivo = motivoFalla('cobie', v, {});
                 if (!motivo) r.cumple++;
                 else {
                     r.nFallas++;
@@ -414,7 +503,7 @@ export function evaluarCobie(csv, { modelo, subcontrata, plantilla, maxFallas = 
 /** Celdas N/C sobre celdas evaluadas (para sugerir "Categorías no asignadas"). */
 export function resumenNC(...evals) {
     let nc = 0, tot = 0;
-    evals.filter(Boolean).forEach(e => e.params.filter(p => p.evaluado).forEach(p => { nc += p.nc; tot += p.nc + p.total; }));
+    evals.filter(Boolean).forEach(e => e.params.filter(p => p.evaluado && p.regla !== 'correlacion').forEach(p => { nc += p.nc; tot += (p.excl || 0) + p.total; }));
     return { nc, total: tot, sugerencia: tot ? 1 - nc / tot : null };
 }
 
