@@ -3,7 +3,7 @@ import { escapeHtml, fmtDate, nombreFormateado, semaforo, getCriticidad, getInic
 import { canEdit } from './tabla.js';
 import { tipoDia } from './roster.js';
 import { getReprogramaciones } from './reprogramaciones.js';
-import { filtrosVacios, cargarFiltrosGuardados, guardarFiltros, leerVistas, escribirVistas, crearContexto, cumpleFiltros, htmlPanel, fichasActivas, opcionesParaFichas, registroOpciones, ESTADOS } from './gantt-filtros.js';
+import { filtrosVacios, cargarFiltrosGuardados, guardarFiltros, leerVistas, escribirVistas, crearContexto, cumpleFiltros, htmlPanel, fichasActivas, opcionesParaFichas, registroOpciones, ESTADOS, ayuda, AYUDA_GENERAL } from './gantt-filtros.js';
 
 let ganttState = {
     search: '',
@@ -141,6 +141,7 @@ export function renderGantt(container) {
                     <i class="fa-solid fa-filter"></i> Filtros
                     ${filtrosActivos > 0 ? `<span class="bg-sky-600 text-white rounded-full px-1.5 text-[10px]">${filtrosActivos}</span>` : ''}
                 </button>
+                ${ayuda(AYUDA_GENERAL)}
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 <div class="flex border border-slate-300 rounded-lg overflow-hidden">
