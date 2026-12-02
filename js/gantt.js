@@ -3,22 +3,16 @@ import { escapeHtml, fmtDate, nombreFormateado, semaforo, getCriticidad, getInic
 import { canEdit } from './tabla.js';
 import { tipoDia } from './roster.js';
 import { getReprogramaciones } from './reprogramaciones.js';
+import { filtrosVacios, cargarFiltrosGuardados, guardarFiltros, leerVistas, escribirVistas, crearContexto, cumpleFiltros, htmlPanel, fichasActivas, opcionesParaFichas, registroOpciones, ESTADOS } from './gantt-filtros.js';
 
 let ganttState = {
     search: '',
     colorModo: 'estado', // 'estado' | 'recursos' (con / sin recursos asignados)
     searchTerms: [], // fichas "+ O": la actividad aparece si cumple alguna (dentro de cada una, todas las palabras)
-    filterGrupo: '',
-    filterResp: '',
-    filterRecursos: '',
-    estadosOcultos: ['Cerrado'],
-    iniDesde: '',
-    iniHasta: '',
-    finDesde: '',
-    finHasta: '',
-    soloVencidas: false,
-    soloPorVencer: false,
-    soloSinFecha: false,
+    f: filtrosVacios(), // filtros del panel (ver js/gantt-filtros.js)
+    filtrosCargados: false, // se leen una vez de localStorage (personales)
+    drawerAbierto: false,
+    seccionesAbiertas: new Set(),
     viewMode: 'Day',
     currentGantt: null,
     // Posición del scroll al abrir la edición con doble clic; al volver a
@@ -28,6 +22,8 @@ let ganttState = {
 
 // Última lista filtrada y ordenada que se dibujó en pantalla (la usa el PDF)
 let ultimasTareasGantt = [];
+// Fichas de filtros activos del último dibujo (para quitarlas y para el PDF)
+let ultimasFichasGantt = [];
 
 // Rango de fechas visible en el recuadro del Gantt (para el PDF por defecto)
 function rangoVisibleGantt() {
@@ -75,21 +71,14 @@ export function renderGantt(container) {
     t.fecha_fin >= t.fecha_inicio_programado
 );
 
-        let tareas = tareasConFechas.filter(t => {
-        const matchGrupo = !ganttState.filterGrupo || t.grupo === ganttState.filterGrupo;
-        const matchResp = !ganttState.filterResp || t.responsable_id === ganttState.filterResp;
-        const matchRecursos = !ganttState.filterRecursos || state.actividadRecursosCache.some(r => 
-            r.pendiente_id === t.id && r.usuario_id === ganttState.filterRecursos
-        );
-        const matchEstado = ganttState.estadosOcultos.length === 0 || !ganttState.estadosOcultos.includes(t.estado);
-        const matchIniDesde = !ganttState.iniDesde || (t.fecha_inicio_programado && t.fecha_inicio_programado >= ganttState.iniDesde);
-        const matchIniHasta = !ganttState.iniHasta || (t.fecha_inicio_programado && t.fecha_inicio_programado <= ganttState.iniHasta);
-        const matchFinDesde = !ganttState.finDesde || (t.fecha_fin && t.fecha_fin >= ganttState.finDesde);
-        const matchFinHasta = !ganttState.finHasta || (t.fecha_fin && t.fecha_fin <= ganttState.finHasta);
-        const matchVencidas = !ganttState.soloVencidas || semaforo(t) === 'Vencida';
-        const matchPorVencer = !ganttState.soloPorVencer || semaforo(t) === 'Por vencer';
-        const matchSinFecha = !ganttState.soloSinFecha || semaforo(t) === 'Sin fecha';
-
+    if (!ganttState.filtrosCargados) {
+        ganttState.filtrosCargados = true;
+        const g = cargarFiltrosGuardados();
+        if (g) { ganttState.f = g.f; ganttState.searchTerms = g.searchTerms; }
+    }
+    const ctxFiltros = crearContexto(state.tasksCache);
+    // Base del Gantt: actividades con fechas que cumplen la búsqueda de texto
+    const tareasBusqueda = tareasConFechas.filter(t => {
         // ▼ LÓGICA DE BÚSQUEDA ▼
         // Cada ficha (y lo escrito) es una consulta: dentro, todas las palabras (Y);
         // entre fichas, basta con que se cumpla una (O). Sin tildes ni mayúsculas.
@@ -114,10 +103,9 @@ export function renderGantt(container) {
             matchSearch = consultas.some(c => cumpleConsultaGantt(c, texto));
         }
 
-        return matchSearch && matchGrupo && matchResp && matchRecursos && matchEstado &&
-               matchIniDesde && matchIniHasta && matchFinDesde && matchFinHasta &&
-               matchVencidas && matchPorVencer && matchSinFecha;
+        return matchSearch;
     });
+    let tareas = tareasBusqueda.filter(t => cumpleFiltros(t, ganttState.f, ctxFiltros));
 
     const sinFechas = state.tasksCache.length - tareasConFechas.length;
      tareas.sort((a, b) => {
@@ -127,24 +115,10 @@ export function renderGantt(container) {
     });
     ultimasTareasGantt = tareas; // el PDF exporta exactamente esta lista
 
-    const gruposOpts = [...new Set(state.tasksCache.map(t => t.grupo).filter(Boolean))].sort();
-    const respOpts = state.perfilesCache
-    .filter(p => {
-        const cargo = (p.cargo || '').toLowerCase();
-        return cargo.includes('supervisor') || cargo.includes('coordinador') || cargo.includes('bim manager');
-    })
-    .map(p => ({ id: p.id, name: nombreFormateado(p) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-    const recursosOpts = state.perfilesCache.filter(p => 
-        (p.cargo || '').toLowerCase().includes('modelador') || p.rol === 'operador'
-    );
-    const estadosOpts = ['No iniciado', 'En proceso', 'En espera', 'Cerrado'];
-
-    const filtrosActivos = Object.entries(ganttState).filter(([k, v]) => {
-        if (['viewMode', 'currentGantt', 'colorModo', 'scrollGuardado'].includes(k)) return false;
-        if (Array.isArray(v)) return v.length > 0;
-        return v !== '' && v !== false && v !== null;
-    }).length;
+    const estadosOpts = ESTADOS;
+    const fichas = fichasActivas(ganttState.f, opcionesParaFichas(tareasConFechas));
+    const filtrosActivos = fichas.length;
+    guardarFiltros(ganttState.f, ganttState.searchTerms);
 
     const conteoEstado = {};
     tareas.forEach(t => {
@@ -191,11 +165,17 @@ export function renderGantt(container) {
             </div>
         </div>
 
+        ${fichas.length ? `
+            <div class="flex flex-wrap items-center gap-1.5 mb-3 -mt-2">
+                <span class="text-[11px] font-semibold text-slate-500 mr-1"><i class="fa-solid fa-filter mr-1"></i>Mostrando ${tareas.length} de ${tareasConFechas.length}:</span>
+                ${fichas.map((x, i) => `<span class="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full pl-2 pr-1 py-0.5 text-[11px] font-medium">${escapeHtml(x.texto)}<button onclick="window.ganttQuitarFicha(${i})" title="Quitar" class="w-4 h-4 rounded-full hover:bg-amber-100"><i class="fa-solid fa-xmark text-[9px]"></i></button></span>`).join('')}
+                <button onclick="window.clearGanttFilters()" class="text-[11px] text-slate-500 hover:text-red-600 underline ml-1">Limpiar todo</button>
+            </div>` : ''}
         ${tareas.length === 0 ? `
             <div class="card p-8 text-center text-slate-500">
                 <i class="fa-solid fa-calendar-days text-3xl text-slate-300 mb-3"></i>
                 <p class="text-sm font-semibold mb-1">No hay actividades para mostrar</p>
-                <p class="text-xs">Las tareas necesitan tener Fecha Inicio y Fin Prog.</p>
+                <p class="text-xs">${tareasConFechas.length ? 'Ningún resultado con los filtros actuales. Quita alguna ficha o limpia los filtros.' : 'Las tareas necesitan tener Fecha Inicio y Fin Prog.'}</p>
             </div>
         ` : `
             <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4">
@@ -240,7 +220,7 @@ export function renderGantt(container) {
                             <span class="text-slate-600 font-semibold">Hoy</span>
                         </div>
                     </div>
-                    <p class="text-[11px] text-slate-400">Mostrando ${tareas.length} de ${state.tasksCache.length}</p>
+                    <p class="text-[11px] text-slate-400">Mostrando ${tareas.length} de ${tareasConFechas.length} con fechas</p>
                 </div>
 
                 <div id="gantt-wrapper" class="relative w-full z-0">
@@ -258,60 +238,18 @@ export function renderGantt(container) {
     `;
 
     renderOcupacion(document.getElementById('ocupacion-wrapper'), tareas);
-    if (!document.getElementById('gantt-filter-drawer')) {
-        const drawerHtml = `
-            <div id="gantt-filter-drawer-overlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm hidden z-40" onclick="window.toggleGanttFilterDrawer()"></div>
-            <div id="gantt-filter-drawer" class="fixed top-0 right-0 h-full w-80 bg-white shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-y-auto">
-                <div class="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
-                    <h3 class="font-bold text-sm text-slate-800">Filtros del Gantt</h3>
-                    <button onclick="window.toggleGanttFilterDrawer()" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark text-lg"></i></button>
-                </div>
-                <div class="p-4 space-y-4 text-xs">
-                    <div>
-                        <label class="block font-semibold text-slate-600 mb-1">Grupo</label>
-                        <select id="gantt-drawer-grupo" class="inp" onchange="window.applyGanttFilter('filterGrupo', this.value)">
-                            <option value="">Todos</option>
-                            ${gruposOpts.map(g => `<option value="${escapeHtml(g)}" ${ganttState.filterGrupo === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block font-semibold text-slate-600 mb-1">Responsable</label>
-                        <select id="gantt-drawer-resp" class="inp" onchange="window.applyGanttFilter('filterResp', this.value)">
-                            <option value="">Todos</option>
-                            ${respOpts.map(r => `<option value="${r.id}" ${ganttState.filterResp === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block font-semibold text-slate-600 mb-1">Recursos</label>
-                        <select id="gantt-drawer-recursos" class="inp" onchange="window.applyGanttFilter('filterRecursos', this.value)">
-                            <option value="">Todos</option>
-                            ${recursosOpts.map(p => `<option value="${p.id}" ${ganttState.filterRecursos === p.id ? 'selected' : ''}>${escapeHtml(nombreFormateado(p))}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block font-semibold text-slate-600 mb-2">Ocultar estados</label>
-                        <div class="space-y-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200">
-                            ${estadosOpts.map(e => `
-                                <label class="flex items-center gap-2 cursor-pointer">
-                                    <input type="checkbox" class="rounded text-red-600" ${ganttState.estadosOcultos.includes(e) ? 'checked' : ''} onchange="window.toggleGanttEstadoOculto('${e}', this.checked)">
-                                    <span class="text-slate-700">${e}</span>
-                                </label>
-                            `).join('')}
-                        </div>
-                    </div>
-                    <div class="border-t border-slate-200 pt-4 space-y-2">
-                        <h4 class="font-bold text-slate-700 mb-2">Semáforo</h4>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="rounded text-sky-600" ${ganttState.soloVencidas ? 'checked' : ''} onchange="window.applyGanttFilter('soloVencidas', this.checked)"> Solo vencidas</label>
-                        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" class="rounded text-sky-600" ${ganttState.soloPorVencer ? 'checked' : ''} onchange="window.applyGanttFilter('soloPorVencer', this.checked)"> Solo por vencer</label>
-                    </div>
-                    <div class="border-t border-slate-200 pt-4">
-                        <button onclick="window.clearGanttFilters()" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-eraser mr-1"></i> Limpiar filtros</button>
-                    </div>
-                </div>
-            </div>
-        `;
-        document.body.insertAdjacentHTML('beforeend', drawerHtml);
-    }
+    // Panel de filtros: se vuelve a dibujar en cada render (contadores al día)
+    const drawerViejo = document.getElementById('gantt-filter-drawer');
+    const scrollDrawer = drawerViejo ? drawerViejo.scrollTop : 0;
+    drawerViejo?.remove();
+    document.getElementById('gantt-filter-drawer-overlay')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `
+        <div id="gantt-filter-drawer-overlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm ${ganttState.drawerAbierto ? '' : 'hidden'} z-40" onclick="window.toggleGanttFilterDrawer()"></div>
+        <div id="gantt-filter-drawer" class="fixed top-0 right-0 h-full w-full sm:w-96 bg-white shadow-2xl transform ${ganttState.drawerAbierto ? '' : 'translate-x-full'} transition-transform duration-300 ease-in-out z-50 overflow-y-auto">
+            ${htmlPanel(ganttState.f, tareasBusqueda, ctxFiltros, ganttState.seccionesAbiertas)}
+        </div>`);
+    document.getElementById('gantt-filter-drawer').scrollTop = scrollDrawer;
+    ultimasFichasGantt = fichas;
 
     if (tareas.length > 0) {
         setTimeout(() => inicializarGantt(tareas), 150);
@@ -384,10 +322,10 @@ function inicializarGantt(tareas) {
             header_height: 50,
             column_width: ganttState.viewMode === 'Day' ? 40 : ganttState.viewMode === 'Week' ? 60 : 100,
             step: 24,
-            bar_height: 24,
+            bar_height: 18, // filas compactas (18 + 10 = 28 px por fila)
             bar_corner_radius: 4,
             arrow_curve: 5,
-            padding: 18,
+            padding: 10,
             date_format: 'YYYY-MM-DD',
             scroll_to: 'today',
             custom_popup_html: (task) => {
@@ -804,48 +742,87 @@ window.toggleGanttFilterDrawer = function() {
     const drawer = document.getElementById('gantt-filter-drawer');
     const overlay = document.getElementById('gantt-filter-drawer-overlay');
     if (!drawer || !overlay) return;
-    const isOpen = !drawer.classList.contains('translate-x-full');
-    if (isOpen) {
-        drawer.classList.add('translate-x-full');
-        overlay.classList.add('hidden');
-    } else {
-        drawer.classList.remove('translate-x-full');
-        overlay.classList.remove('hidden');
-    }
+    ganttState.drawerAbierto = drawer.classList.contains('translate-x-full');
+    drawer.classList.toggle('translate-x-full', !ganttState.drawerAbierto);
+    overlay.classList.toggle('hidden', !ganttState.drawerAbierto);
 };
 
-window.applyGanttFilter = function(key, value) {
-    ganttState[key] = value;
+// Cambiar un filtro conserva el scroll del Gantt (no salta a HOY)
+function aplicarFiltrosGantt() {
+    guardarScrollGantt();
     window.renderView();
+}
+
+window.ganttSetFiltro = function(key, value) {
+    ganttState.f[key] = value;
+    if (key === 'reprogCuando' && value !== 'rango') { ganttState.f.reprogDesde = ''; ganttState.f.reprogHasta = ''; }
+    aplicarFiltrosGantt();
 };
 
-window.toggleGanttEstadoOculto = function(estado, checked) {
-    if (checked) {
-        if (!ganttState.estadosOcultos.includes(estado)) ganttState.estadosOcultos.push(estado);
+window.ganttToggleOpcion = function(key, idx, checked) {
+    const op = (registroOpciones[key] || [])[idx];
+    if (!op) return;
+    const arr = ganttState.f[key].filter(v => v !== op.v);
+    if (checked) arr.push(op.v);
+    ganttState.f[key] = arr;
+    aplicarFiltrosGantt();
+};
+
+window.ganttSeccionToggle = function(titulo, abierta) {
+    if (abierta) ganttState.seccionesAbiertas.add(titulo);
+    else ganttState.seccionesAbiertas.delete(titulo);
+};
+
+window.ganttQuitarFicha = function(i) {
+    const x = ultimasFichasGantt[i];
+    if (!x) return;
+    const vac = filtrosVacios();
+    if (Array.isArray(ganttState.f[x.key]) && x.v !== null && x.v !== undefined) {
+        ganttState.f[x.key] = ganttState.f[x.key].filter(v => v !== x.v);
     } else {
-        ganttState.estadosOcultos = ganttState.estadosOcultos.filter(e => e !== estado);
+        ganttState.f[x.key] = vac[x.key];
+        if (x.key === 'reprogCuando') { ganttState.f.reprogDesde = ''; ganttState.f.reprogHasta = ''; }
     }
-    window.renderView();
+    aplicarFiltrosGantt();
+};
+
+// --- Vistas guardadas (personales, en este navegador) ---
+window.ganttGuardarVista = function() {
+    const inp = document.getElementById('gantt-vista-nombre');
+    const nombre = (inp?.value || '').trim();
+    if (!nombre) { toast('Escribe un nombre para la vista', 'error'); inp?.focus(); return; }
+    const vistas = leerVistas().filter(v => v.nombre.toLowerCase() !== nombre.toLowerCase());
+    vistas.push({ nombre, f: JSON.parse(JSON.stringify(ganttState.f)), searchTerms: [...ganttState.searchTerms] });
+    vistas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    escribirVistas(vistas);
+    toast(`Vista "${nombre}" guardada`);
+    aplicarFiltrosGantt();
+};
+
+window.ganttAplicarVista = function(i) {
+    const v = leerVistas()[i];
+    if (!v) return;
+    ganttState.f = { ...filtrosVacios(), ...JSON.parse(JSON.stringify(v.f || {})) };
+    ganttState.searchTerms = [...(v.searchTerms || [])];
+    ganttState.search = '';
+    aplicarFiltrosGantt();
+};
+
+window.ganttBorrarVista = function(i) {
+    const vistas = leerVistas();
+    if (!vistas[i]) return;
+    vistas.splice(i, 1);
+    escribirVistas(vistas);
+    aplicarFiltrosGantt();
 };
 
 window.clearGanttFilters = function() {
-    ganttState = {
-        search: '', searchTerms: [], filterGrupo: '', filterResp: '', filterRecursos: '', estadosOcultos: [],
-        iniDesde: '', iniHasta: '', finDesde: '', finHasta: '',
-        soloVencidas: false, soloPorVencer: false, soloSinFecha: false,
-        viewMode: ganttState.viewMode, currentGantt: ganttState.currentGantt,
-        colorModo: ganttState.colorModo
-    };
-
-    // ▼ Añadir esta línea ▼
-    const drawer = document.getElementById('gantt-filter-drawer');
-    if (drawer) drawer.remove();
-    const overlay = document.getElementById('gantt-filter-drawer-overlay');
-    if (overlay) overlay.remove();
-    // ▲ Añadir esta línea ▲
-
-    window.renderView();
+    ganttState.search = '';
+    ganttState.searchTerms = [];
+    ganttState.f = filtrosVacios();
+    aplicarFiltrosGantt();
 };
+
 function rangoOcupacion() {
     const hoy = today();
     hoy.setHours(0, 0, 0, 0);
@@ -1241,10 +1218,6 @@ async function generarPDFGantt() {
     btn.disabled = true;
 
     const estadoOriginal = {
-        iniDesde: ganttState.iniDesde,
-        iniHasta: ganttState.iniHasta,
-        finDesde: ganttState.finDesde,
-        finHasta: ganttState.finHasta,
         viewMode: ganttState.viewMode
     };
 
@@ -1382,7 +1355,28 @@ async function generarPDFGantt() {
 
         const imgData = canvasRecortado.toDataURL('image/jpeg', 0.95);
         
-        pdf.addImage(imgData, 'JPEG', xOffset, yOffset, finalWidth, finalHeight);
+        // Leyenda de filtros aplicados (búsqueda + fichas del panel)
+        const leyenda = [
+            ...ganttState.searchTerms.map(x => `Busca: ${x}`),
+            ...(ganttState.search ? [`Busca: ${ganttState.search}`] : []),
+            ...ultimasFichasGantt.map(x => x.texto)
+        ];
+        let yImg = yOffset;
+        if (leyenda.length) {
+            pdf.setFontSize(7);
+            pdf.setTextColor(80);
+            const lineas = pdf.splitTextToSize(`Filtros: ${leyenda.join(' · ')}  (${tareasReales.length} actividades)`, pdfWidth - 10);
+            pdf.text(lineas, 5, 5);
+            const alto = 5 + lineas.length * 3;
+            if (yImg < alto) {
+                // Reducir lo justo para que la imagen no tape la leyenda
+                const k = Math.min(1, (pdfHeight - alto - 2) / finalHeight);
+                const w = finalWidth * k, h = finalHeight * k;
+                pdf.addImage(imgData, 'JPEG', (pdfWidth - w) / 2, alto, w, h);
+                yImg = null;
+            }
+        }
+        if (yImg !== null) pdf.addImage(imgData, 'JPEG', xOffset, yImg, finalWidth, finalHeight);
 
         pdf.save(`Gantt_BIM_${fIni}_al_${fFin}.pdf`);
 
@@ -1404,8 +1398,6 @@ async function generarPDFGantt() {
         ganttWrapper.style.width = '';
         ganttWrapper.style.height = '';
 
-        ganttState.iniDesde = estadoOriginal.iniDesde; ganttState.iniHasta = estadoOriginal.iniHasta;
-        ganttState.finDesde = estadoOriginal.finDesde; ganttState.finHasta = estadoOriginal.finHasta;
         ganttState.viewMode = estadoOriginal.viewMode;
         ganttState.scrollGuardado = scrollVista;
         
@@ -1453,10 +1445,10 @@ function inicializarGanttParaPDF(tasksData) {
             header_height: 50,
             column_width: ganttState.viewMode === 'Day' ? 40 : ganttState.viewMode === 'Week' ? 60 : 100,
             step: 24,
-            bar_height: 24,
+            bar_height: 18, // filas compactas (18 + 10 = 28 px por fila)
             bar_corner_radius: 4,
             arrow_curve: 5,
-            padding: 18,
+            padding: 10,
             date_format: 'YYYY-MM-DD',
             custom_popup_html: () => '' // Sin popups en el PDF
         });
