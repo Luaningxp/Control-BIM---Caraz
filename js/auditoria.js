@@ -622,12 +622,7 @@ function htmlAuditoriaEnCurso() {
                     <select onchange="window.audPlantilla('sufijos_max', this.value)" class="w-full border rounded px-2 py-1">
                         ${Array.from({ length: Math.max(maxSuf, aud.plantilla.sufijos_max) + 1 }, (_, i) => `<option value="${i}" ${i === aud.plantilla.sufijos_max ? 'selected' : ''}>${i === 0 ? '0 · solo el parámetro base' : `_${i}` + (i === 1 ? ' (base y _1)' : ` (base y _1 a _${i})`)}</option>`).join('')}
                     </select></label>
-                <p class="text-[10px] text-slate-500">Sufijos = procesos no modelados del mismo elemento (instalación, pruebas, pintura…). Misma regla y área que el base; vacío no cumple. n/a, N/C y No aplica se configuran por parámetro en la tabla.</p>
-                <label class="block">Formato de CSII_COD_PARTIDA
-                    <select onchange="window.audPlantilla('formato_codigo', this.value)" class="w-full border rounded px-2 py-1">
-                        <option value="flexible" ${aud.plantilla.formato_codigo !== 'estricto' ? 'selected' : ''}>Flexible: 01.02.03, 1.2.3 o 1.02.3</option>
-                        <option value="estricto" ${aud.plantilla.formato_codigo === 'estricto' ? 'selected' : ''}>Estricto: solo 01.02.03 (2 dígitos por nivel)</option>
-                    </select></label>
+                <p class="text-[10px] text-slate-500">Sufijos = procesos no modelados del mismo elemento (instalación, pruebas, pintura…). Misma regla y área que el base; vacío no cumple. n/a, N/C, No aplica y el formato del código se configuran por parámetro en la columna Criterios.</p>
                 <div class="flex gap-1"><input id="aud-nombre-plantilla" placeholder="Nombre / etiqueta (p. ej. Arquitectura - acabados)" class="flex-1 border rounded px-2 py-1">
                     <button onclick="window.audGuardarPlantilla()" class="px-2 py-1 bg-amber-400 text-slate-900 rounded font-semibold">Guardar plantilla</button></div>
                 <p class="text-[10px] text-slate-500">Al validar, la plantilla queda además como "última usada" de este modelo y subcontrata.</p>
@@ -644,9 +639,11 @@ function htmlAuditoriaEnCurso() {
                 <div class="grid grid-cols-5 gap-1 mt-2">${R.AREAS.map(a => `<div class="text-center rounded bg-slate-100 p-1"><div class="font-bold">${pctTxt(aud.gest?.areas?.[a], 0)}</div><div class="text-[9px] text-slate-500">${R.NOMBRE_AREA[a]}</div></div>`).join('')}</div>
                 <p class="text-[10px] text-slate-500 mt-2">Elementos evaluados: gestión ${aud.gest ? aud.gest.elementos.toLocaleString('es-PE') : '–'} · COBie ${aud.cobie ? aud.cobie.elementos.toLocaleString('es-PE') : '–'} · celdas N/C: ${aud.nc?.nc || 0}</p>
                 <p class="text-[10px] text-slate-500">% Total ponderado (con el bloque manual): <b>${pctTxt(tot.pct_total, 2)}</b></p>
+                ${htmlTarjetaCorrelacion()}
             </div>
         </div>
 
+        ${aud.verCorrelacion ? htmlAlertaCorrelacion() : ''}
         <div class="card p-4 mb-4">
             <div class="flex flex-wrap gap-2 items-center mb-2">
                 <h4 class="font-bold text-sm text-slate-800 mr-2">3 · Revisar parámetros</h4>
@@ -654,7 +651,6 @@ function htmlAuditoriaEnCurso() {
                 ${c ? `<button onclick="window.audTabla('cobie')" class="px-3 py-1 text-xs rounded-full ${aud.tablaTipo === 'cobie' ? 'bg-sky-600 text-white' : 'bg-slate-100'}">COBie / Uniclass</button>` : ''}
                 <span class="text-[10px] text-slate-500">Marca o desmarca qué se evalúa. Clic en un parámetro para ver los elementos que fallan.</span>
             </div>
-            ${aud.tablaTipo !== 'cobie' ? htmlAlertaCorrelacion() : ''}
             ${htmlTablaParametros()}
             <div id="aud-fallas">${htmlFallas()}</div>
         </div>
@@ -680,6 +676,7 @@ function htmlAuditoriaEnCurso() {
             <h4 class="font-bold text-sm text-slate-800 mb-2">5 · Validar y guardar</h4>
             <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
+            ${(aud.gest?.correlacion || []).length ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Hay ${aud.gest.correlacion.length} código(s) de partida con más de un nombre (no afecta el %). <button onclick="window.audVerCorrelacion(true)" class="underline">Ver detalle</button></p>` : ''}
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
             <button onclick="window.audValidar()" class="px-6 py-3 text-sm bg-sky-600 text-white font-bold rounded-lg shadow-md hover:bg-sky-700 hover:shadow-lg ring-2 ring-sky-600/30 disabled:opacity-50 disabled:cursor-not-allowed" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
@@ -693,7 +690,7 @@ function filasTabla() {
 
 // Anchos de columna de "Revisar parámetros": se arrastran desde el borde de la cabecera
 // y se recuerdan en este navegador (por tipo de tabla).
-const ANCHOS_DEFECTO = [78, 260, 100, 280, 180, 100, 420, 60, 64];
+const ANCHOS_DEFECTO = [32, 64, 250, 100, 260, 170, 100, 230, 60, 64];
 function anchosTabla(tipo) {
     try {
         const g = JSON.parse(localStorage.getItem('aud_anchos_' + tipo) || 'null');
@@ -730,17 +727,17 @@ window.audAnchoReset = (i) => {
     guardarAnchos(aud.tablaTipo, anchos); dibujar();
 };
 
-const nombreParam = (p) => p.regla === 'correlacion' ? 'Correlación código–nombre' + (p.sufijo ? ' _' + p.sufijo : '') : p.col;
+const nombreParam = (p) => p.col;
+const esCodigo = (p) => p.regla === 'codigo';
 
 function textoRegla(p, esG) {
     if (!esG) return R.TEXTO_REGLA.cobie;
-    if (p.regla === 'codigo' && aud.plantilla.formato_codigo === 'estricto') return R.TEXTO_REGLA.codigo_estricto;
-    if (p.regla === 'correlacion') return R.TEXTO_REGLA.correlacion + (p.sufijo ? ` (CSII_COD_PARTIDA_${p.sufijo} con CSII_NOMBRE_PARTIDA_${p.sufijo})` : '');
+    if (esCodigo(p)) return p.trato?.formato === 'estricto' ? R.TEXTO_REGLA.codigo_estricto : R.TEXTO_REGLA.codigo;
     return R.TEXTO_REGLA[p.regla] + (p.lista ? ` (${R.NOMBRE_LISTA[p.lista]})` : '');
 }
 
-// Orden de la tabla por encabezado: asc -> desc -> original
-const COLS_ORDEN = [null, 'param', 'area', 'regla', 'pct', 'cumple', null, 'fuera', 'fallan'];
+// Columnas: 0 selección, 1 evaluar, 2 parámetro, 3 área, 4 regla, 5 cumple, 6 cumplen, 7 criterios, 8 fuera, 9 fallan
+const COLS_ORDEN = [null, null, 'param', 'area', 'regla', 'pct', 'cumple', null, 'fuera', 'fallan'];
 function valorOrden(p, k, esG) {
     switch (k) {
         case 'param': return nombreParam(p).toLowerCase();
@@ -763,47 +760,118 @@ window.audOrden = (i) => {
     dibujar();
 };
 
+// ---- Criterios por parámetro (n/a, N/C, No aplica y formato del código) ----
+const CORTO = { cumple: '✓', falla: '✗', fuera: '—' };
+const marcarModificada = () => {
+    aud.plantillaTocada = true;
+    aud.plantillaOrigen = aud.plantillaOrigen.replace(/ \(modificada\)$/, '') + ' (modificada)';
+};
+function fijarCriterio(p, tipo, valor) {
+    const pl = aud.plantilla;
+    const def = { ...R.tratoDefecto({ grupo: p.grupo, sufijo: p.sufijo }), formato: pl.formato_codigo || 'flexible' };
+    if (tipo === 'formato' && !esCodigo(p)) return false;
+    const actual = { ...(pl.especiales[p.col] || {}) };
+    if (valor === def[tipo]) delete actual[tipo]; else actual[tipo] = valor;
+    if (Object.keys(actual).length) pl.especiales[p.col] = actual; else delete pl.especiales[p.col];
+    return true;
+}
 window.audEspecial = (col, tipo, valor) => {
     col = decodeURIComponent(col);
     const p = filasTabla().find(x => x.col === col);
-    if (!p) return;
-    const def = R.tratoDefecto({ grupo: p.grupo, sufijo: p.sufijo });
-    const pl = aud.plantilla;
-    const actual = { ...(pl.especiales[col] || {}) };
-    if (valor === def[tipo]) delete actual[tipo]; else actual[tipo] = valor;
-    if (Object.keys(actual).length) pl.especiales[col] = actual; else delete pl.especiales[col];
-    aud.plantillaTocada = true;
-    aud.plantillaOrigen = aud.plantillaOrigen.replace(/ \(modificada\)$/, '') + ' (modificada)';
-    recalcular(); dibujar();
+    if (!p || !fijarCriterio(p, tipo, valor)) return;
+    marcarModificada(); recalcular(); dibujar();
 };
-
-function selEspeciales(p) {
-    if (p.regla === 'correlacion') return '<span class="text-[10px] text-slate-400">no aplica a esta regla</span>';
-    const corto = { cumple: '✓', falla: '✗', fuera: '—' };
-    return `<span class="inline-flex gap-1">${R.ESPECIALES.map(e => `<label class="inline-flex items-center gap-0.5 text-[10px] text-slate-500" title="${e.texto}: ${R.TRATOS[p.trato?.[e.id]] || ''}">${e.texto}
-        <select onclick="event.stopPropagation()" onchange="window.audEspecial('${encodeURIComponent(p.col)}', '${e.id}', this.value)" class="border rounded px-0.5 py-0 text-[10px] w-[90px] ${p.trato?.[e.id] === 'cumple' ? 'text-emerald-700' : p.trato?.[e.id] === 'falla' ? 'text-red-600' : 'text-slate-500'}">
-            ${Object.entries(R.TRATOS).map(([k, t]) => `<option value="${k}" ${p.trato?.[e.id] === k ? 'selected' : ''} title="${t}">${corto[k]} ${k === 'fuera' ? 'Fuera' : t}</option>`).join('')}
-        </select></label>`).join('')}</span>`;
+window.audCriterioAbrir = (col) => {
+    col = decodeURIComponent(col);
+    aud.criterioAbierto = aud.criterioAbierto === col ? null : col;
+    dibujar();
+};
+function resumenCriterios(p) {
+    const t = p.trato || {};
+    const txt = R.ESPECIALES.map(e => `${e.texto} ${CORTO[t[e.id]] || ''}`).join(' · ') + (esCodigo(p) ? ` · ${t.formato === 'estricto' ? 'Estricto' : 'Flexible'}` : '');
+    const abierto = aud.criterioAbierto === p.col;
+    const sel = (tipo, opciones) => `<select onchange="window.audEspecial('${encodeURIComponent(p.col)}', '${tipo}', this.value)" class="border rounded px-1 py-0.5 text-[11px] w-full">${opciones.map(([k, v]) => `<option value="${k}" ${t[tipo] === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+    return `<button onclick="window.audCriterioAbrir('${encodeURIComponent(p.col)}')" class="w-full text-left text-[10px] px-1.5 py-0.5 border rounded hover:bg-slate-50 truncate ${abierto ? 'ring-2 ring-amber-400' : ''}" title="${escapeHtml(txt)} · clic para cambiar">${escapeHtml(txt)} <i class="fa-solid fa-pen text-[8px] text-slate-400"></i></button>
+        ${abierto ? `<div class="mt-1 p-2 border rounded bg-white dark:bg-slate-800 shadow space-y-1 whitespace-normal">
+            ${R.ESPECIALES.map(e => `<label class="flex items-center gap-2 text-[11px]"><span class="w-16">${e.texto}</span>${sel(e.id, Object.entries(R.TRATOS))}</label>`).join('')}
+            ${esCodigo(p) ? `<label class="flex items-center gap-2 text-[11px]"><span class="w-16">Formato</span>${sel('formato', [['flexible', 'Flexible: 01.02.03, 1.2.3, 1.02.3'], ['estricto', 'Estricto: 01.02.03']])}</label>` : ''}
+            <button onclick="window.audCriterioAbrir('${encodeURIComponent(p.col)}')" class="text-[11px] text-slate-500 underline">Cerrar</button>
+        </div>` : ''}`;
 }
 
+// ---- Selección múltiple de filas ----
+const selFilas = () => (aud.selFilas ||= new Set());
+window.audSelFila = (col, on) => {
+    col = decodeURIComponent(col);
+    if (on) selFilas().add(col); else selFilas().delete(col);
+    dibujar();
+};
+window.audSelTodas = (on) => {
+    const s = selFilas();
+    if (on) (aud.filasVisibles || []).forEach(c => s.add(c)); else s.clear();
+    dibujar();
+};
+window.audAplicarCriterios = () => {
+    const cambios = {};
+    ['na', 'nc', 'noaplica', 'formato'].forEach(k => { const v = document.getElementById('aud-lote-' + k)?.value; if (v) cambios[k] = v; });
+    if (!Object.keys(cambios).length) { toast('Elige al menos un criterio para aplicar.'); return; }
+    let n = 0;
+    filasTabla().filter(p => selFilas().has(p.col)).forEach(p => {
+        let tocada = false;
+        Object.entries(cambios).forEach(([k, v]) => { if (fijarCriterio(p, k, v)) tocada = true; });
+        if (tocada) n++;
+    });
+    if (!n) { toast('Ninguna fila seleccionada admite ese criterio.'); return; }
+    marcarModificada();
+    toast(`Criterios aplicados a ${n} fila(s)`);
+    recalcular(); dibujar();
+};
+function htmlBarraLote() {
+    const n = filasTabla().filter(p => selFilas().has(p.col)).length;
+    if (!n) return '';
+    const opc = (id, etiqueta, pares) => `<label class="flex items-center gap-1">${etiqueta}<select id="aud-lote-${id}" class="border rounded px-1 py-0.5 text-[11px]"><option value="">— sin cambio —</option>${pares.map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>`;
+    const tratos = Object.entries(R.TRATOS);
+    const hayCodigo = filasTabla().some(p => selFilas().has(p.col) && esCodigo(p));
+    return `<div class="flex flex-wrap items-center gap-3 mb-2 p-2 rounded border border-amber-300 bg-amber-50 text-xs">
+        <b>Aplicar a ${n} fila(s):</b>
+        ${R.ESPECIALES.map(e => opc(e.id, e.texto, tratos)).join('')}
+        ${hayCodigo ? opc('formato', 'Formato código', [['flexible', 'Flexible'], ['estricto', 'Estricto']]) : ''}
+        <button onclick="window.audAplicarCriterios()" class="px-3 py-1 bg-sky-600 text-white hover:bg-sky-700 rounded font-semibold">Aplicar</button>
+        <button onclick="window.audSelTodas(false)" class="px-2 py-1 border rounded bg-white hover:bg-slate-50">Quitar selección</button>
+    </div>`;
+}
+
+// ---- Alerta de correlación código–nombre (no afecta el %) ----
+window.audVerCorrelacion = (on) => { aud.verCorrelacion = on; dibujar(); if (on) document.getElementById('aud-correlacion')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+function htmlTarjetaCorrelacion() {
+    if (!aud.gest) return '';
+    const al = aud.gest.correlacion || [];
+    if (!al.length) return `<p class="mt-2 text-[10px] text-emerald-700"><i class="fa-solid fa-circle-check"></i> Código y nombre de partida coherentes.</p>`;
+    return `<div class="mt-2 p-2 rounded border border-red-300 bg-red-50 text-xs flex items-center justify-between gap-2">
+        <span class="text-red-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>${al.length} código(s) de partida con más de un nombre</span>
+        <button onclick="window.audVerCorrelacion(${aud.verCorrelacion ? 'false' : 'true'})" class="px-2 py-0.5 border rounded bg-white hover:bg-slate-50 whitespace-nowrap">${aud.verCorrelacion ? 'Ocultar' : 'Ver detalle'}</button>
+    </div>`;
+}
 function htmlAlertaCorrelacion() {
     const al = aud.gest?.correlacion || [];
     if (!al.length) return '';
     return `
-        <div class="mb-3 p-3 border border-red-300 bg-red-50 rounded text-xs">
+        <div id="aud-correlacion" class="card mb-4 p-4 border border-red-300 text-xs">
             <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
-                <p class="font-semibold text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${al.length} código(s) de partida con más de un nombre</p>
-                <button onclick="window.audDescargarCorrelacion()" class="px-2 py-1 border rounded bg-white hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
+                <h4 class="font-bold text-sm text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Correlación código–nombre de partida · ${al.length} código(s) con más de un nombre</h4>
+                <div class="flex gap-2">
+                    <button onclick="window.audDescargarCorrelacion()" class="px-2 py-1 border rounded bg-white hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
+                    <button onclick="window.audVerCorrelacion(false)" class="px-2 py-1 border rounded bg-white hover:bg-slate-50">Ocultar</button>
+                </div>
             </div>
-            <p class="text-[10px] text-slate-600 mb-1">Se toma como correcto el nombre más repetido; los elementos con otro nombre fallan en "Correlación código–nombre".</p>
-            <div class="max-h-40 overflow-y-auto">${al.slice(0, 50).map(a => `<p class="py-0.5 border-t border-red-200"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(_${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
-            ${al.length > 50 ? `<p class="text-[10px] text-slate-500 mt-1">Se muestran 50; descarga el CSV para verlos todos.</p>` : ''}
+            <p class="text-[10px] text-slate-600 mb-2">Solo es una alerta de llenado: no afecta el %. Un mismo código (1.2.3 = 01.02.03) debería tener siempre el mismo nombre; en verde el nombre más repetido.</p>
+            <div class="max-h-60 overflow-y-auto">${al.map(a => `<p class="py-1 border-t border-red-200"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
         </div>`;
 }
 window.audDescargarCorrelacion = () => {
     const al = aud.gest?.correlacion || [];
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const filas = [['Código', 'Sufijo', 'Nombre de partida', 'Elementos', 'Elegido como correcto'].map(q).join(',')];
+    const filas = [['Código', 'Sufijo', 'Nombre de partida', 'Elementos', 'Más repetido'].map(q).join(',')];
     al.forEach(a => a.nombres.forEach((x, i) => filas.push([a.codigo, a.sufijo || '', x.nombre, x.n, i === 0 ? 'sí' : 'no'].map(q).join(','))));
     const blob = new Blob(['﻿' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -822,27 +890,36 @@ function htmlTablaParametros() {
         const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'es', { numeric: true });
         return c * o.dir || a[1] - b[1];
     }).map(x => x[0]);
+    aud.filasVisibles = mostrar.map(p => p.col);
+    const sf = selFilas();
+    const todas = mostrar.length && mostrar.every(p => sf.has(p.col));
     const anchos = anchosTabla(aud.tablaTipo);
-    const cab = ['Evaluar', 'Parámetro', esG ? 'Área' : 'Grupo', 'Regla', 'Cumple', 'Cumplen', 'n/a · N/C · No aplica', 'Fuera', 'Fallan'];
+    const cab = ['', 'Evaluar', 'Parámetro', esG ? 'Área' : 'Grupo', 'Regla', 'Cumple', 'Cumplen', 'Criterios', 'Fuera', 'Fallan'];
     const flecha = (i) => o && COLS_ORDEN[i] === o.k ? (o.dir === 1 ? ' ▲' : ' ▼') : '';
+    const th = (t, i) => i === 0
+        ? `<th class="p-1.5 relative"><input type="checkbox" title="Seleccionar todas" ${todas ? 'checked' : ''} onchange="window.audSelTodas(this.checked)"></th>`
+        : `<th class="p-1.5 relative select-none ${i === 6 || i >= 8 ? 'text-right' : ''} ${COLS_ORDEN[i] ? 'cursor-pointer hover:text-sky-700' : ''}" ${COLS_ORDEN[i] ? `onclick="window.audOrden(${i})" title="Ordenar (clic: ascendente, otro clic: descendente, otro: original)"` : ''}>${t}${flecha(i)}<span class="aud-resizer" title="Arrastra para cambiar el ancho (doble clic: ancho por defecto)" onclick="event.stopPropagation()" onmousedown="window.audAnchoInicio(event, ${i})" ondblclick="window.audAnchoReset(${i})"></span></th>`;
     return `
+        ${htmlBarraLote()}
         <div class="overflow-x-auto max-h-[480px] overflow-y-auto border rounded">
         <table id="aud-tabla-param" class="text-xs" style="table-layout:fixed;width:${anchos.reduce((a, b) => a + b, 0)}px">
             <colgroup>${anchos.map(w => `<col style="width:${w}px">`).join('')}</colgroup>
-            <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr class="text-left">${cab.map((t, i) => `<th class="p-1.5 relative select-none ${i === 5 || i >= 7 ? 'text-right' : ''} ${COLS_ORDEN[i] ? 'cursor-pointer hover:text-sky-700' : ''}" ${COLS_ORDEN[i] ? `onclick="window.audOrden(${i})" title="Ordenar (clic: ascendente, otro clic: descendente, otro: original)"` : ''}>${t}${flecha(i)}<span class="aud-resizer" title="Arrastra para cambiar el ancho (doble clic: ancho por defecto)" onclick="event.stopPropagation()" onmousedown="window.audAnchoInicio(event, ${i})" ondblclick="window.audAnchoReset(${i})"></span></th>`).join('')}</tr></thead>
+            <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr class="text-left">${cab.map(th).join('')}</tr></thead>
             <tbody>
             ${mostrar.map(p => {
                 const sel = aud.sel && aud.sel.col === p.col && aud.sel.tipo === aud.tablaTipo;
                 const regla = textoRegla(p, esG);
                 const fuera = p.fuera ? R.ESPECIALES.filter(e => p.fuera[e.id]).map(e => `${e.texto}: ${p.fuera[e.id]}`).join(' · ') : '';
-                return `<tr class="border-t ${sel ? 'bg-amber-50' : 'hover:bg-slate-50'} ${p.evaluado ? '' : 'text-slate-400'} cursor-pointer" onclick="window.audSel('${encodeURIComponent(p.col)}')">
-                    <td class="p-1.5" onclick="event.stopPropagation()"><input type="checkbox" ${p.evaluado ? 'checked' : ''} onchange="window.audToggle('${encodeURIComponent(p.col)}')"></td>
+                const enc = encodeURIComponent(p.col);
+                return `<tr class="border-t align-top ${sel ? 'bg-amber-50' : sf.has(p.col) ? 'bg-sky-50' : 'hover:bg-slate-50'} ${p.evaluado ? '' : 'text-slate-400'} cursor-pointer" onclick="window.audSel('${enc}')">
+                    <td class="p-1.5" onclick="event.stopPropagation()"><input type="checkbox" title="Seleccionar para cambiar criterios" ${sf.has(p.col) ? 'checked' : ''} onchange="window.audSelFila('${enc}', this.checked)"></td>
+                    <td class="p-1.5" onclick="event.stopPropagation()"><input type="checkbox" title="Evaluar" ${p.evaluado ? 'checked' : ''} onchange="window.audToggle('${enc}')"></td>
                     <td class="p-1.5 font-medium" title="${escapeHtml(p.col)}">${escapeHtml(nombreParam(p))}</td>
                     <td class="p-1.5">${escapeHtml(esG ? R.NOMBRE_AREA[p.area] : (p.grupo === 'COBIE' ? 'COBie' : 'Uniclass'))}</td>
                     <td class="p-1.5 text-[10px]" title="${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}">${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}</td>
-                    <td class="p-1.5">${p.evaluado ? `<span class="inline-block w-28 h-2.5 bg-slate-100 rounded align-middle"><span class="block h-2.5 rounded" style="width:${((p.pct || 0) * 100).toFixed(1)}%;background:${colorTema('--chart-bar-1', '#0284c7')}"></span></span> ${pctTxt(p.pct)}` : '–'}</td>
+                    <td class="p-1.5">${p.evaluado ? `<span class="inline-block w-24 h-2.5 bg-slate-100 rounded align-middle"><span class="block h-2.5 rounded" style="width:${((p.pct || 0) * 100).toFixed(1)}%;background:${colorTema('--chart-bar-1', '#0284c7')}"></span></span> ${pctTxt(p.pct)}` : '–'}</td>
                     <td class="p-1.5 text-right">${p.evaluado ? p.cumple.toLocaleString('es-PE') + ' / ' + p.total.toLocaleString('es-PE') : ''}</td>
-                    <td class="p-1.5" onclick="event.stopPropagation()">${selEspeciales(p)}</td>
+                    <td class="p-1.5 aud-celda-criterios" onclick="event.stopPropagation()">${resumenCriterios(p)}</td>
                     <td class="p-1.5 text-right" title="${escapeHtml(fuera || 'Fuera del cálculo (no cuentan en el denominador)')}">${p.evaluado && p.excl ? p.excl.toLocaleString('es-PE') : ''}</td>
                     <td class="p-1.5 text-right ${p.nFallas ? 'text-red-600 font-semibold' : ''}">${p.evaluado ? p.nFallas.toLocaleString('es-PE') : ''}</td>
                 </tr>`;
@@ -872,7 +949,7 @@ function htmlFallas() {
         </div>`;
 }
 
-window.audTabla = (t) => { aud.tablaTipo = t; aud.sel = null; aud.orden = null; dibujar(); };
+window.audTabla = (t) => { aud.tablaTipo = t; aud.sel = null; aud.orden = null; aud.criterioAbierto = null; selFilas().clear(); dibujar(); };
 window.audSel = (col) => { col = decodeURIComponent(col); aud.sel = (aud.sel?.col === col && aud.sel?.tipo === aud.tablaTipo) ? null : { col, tipo: aud.tablaTipo }; dibujar(); };
 
 window.audToggle = (col) => {
