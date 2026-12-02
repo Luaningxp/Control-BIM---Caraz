@@ -978,29 +978,40 @@ window.audValidar = async () => {
 // ---------------------------------------------------------------------
 // Vista: Configuración
 // ---------------------------------------------------------------------
+// Configuración bloqueada por defecto: cada tarjeta se habilita con su lápiz.
+let editandoCfg = { pesos: false, listas: false, modelos: false };
+window.audEditarCfg = (k, on) => { editandoCfg[k] = on; dibujar(); };
+const btnLapiz = (k, txt) => `<button onclick="window.audEditarCfg('${k}', true)" class="text-[11px] px-2 py-1 border rounded hover:bg-slate-50 whitespace-nowrap"><i class="fa-solid fa-pen mr-1"></i>${txt}</button>`;
+const btnsGuardar = (k, fn) => `<div class="flex gap-2 mt-2"><button onclick="${fn}" class="px-4 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded font-semibold"><i class="fa-solid fa-floppy-disk mr-1"></i>Guardar</button>
+    <button onclick="window.audEditarCfg('${k}', false)" class="px-3 py-1.5 border rounded hover:bg-slate-50">Cancelar</button></div>`;
+const cabCfg = (titulo, lapiz) => `<div class="flex items-start justify-between gap-2 mb-1"><h4 class="font-bold text-sm text-slate-800">${titulo}</h4>${lapiz || ''}</div>`;
+
 function htmlConfig() {
     const pesos = cache.config?.pesos || {};
     const listas = cache.config?.listas || {};
-    const editar = esAdmin();
+    const puedePesos = esAdmin();
+    const editar = puedePesos && editandoCfg.pesos;
+    const editarL = puedePesos && editandoCfg.listas;
+    const editarM = puedeAuditar() && editandoCfg.modelos;
     const suma = R.sumaPesos(pesos);
     return `
         <div class="grid lg:grid-cols-2 gap-4">
             <div class="card p-4 text-xs">
-                <h4 class="font-bold text-sm text-slate-800 mb-1">Pesos del % ponderado</h4>
-                <p class="text-[10px] text-slate-500 mb-2">Mismos pesos del Excel "Resumen general". ${editar ? 'Deben sumar 100 %.' : 'Solo un administrador los edita.'}</p>
+                ${cabCfg('Pesos del % ponderado', puedePesos && !editar ? btnLapiz('pesos', 'Editar pesos') : '')}
+                <p class="text-[10px] text-slate-500 mb-2">Mismos pesos del Excel "Resumen general". ${editar ? 'Deben sumar 100 %.' : puedePesos ? 'Bloqueado: usa el lápiz para editar.' : 'Solo un administrador los edita.'}</p>
                 ${R.BLOQUES.map(b => `<h5 class="font-semibold text-slate-700 mt-2">${escapeHtml(b.nombre)} <span class="text-slate-400 font-normal">${(b.items.reduce((a, it) => a + (Number(pesos[it.id]) || 0), 0) * 100).toFixed(0)} %</span></h5>
                     ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-0.5"><span class="text-slate-600">${escapeHtml(it.nombre)}</span>
                         <input type="number" step="0.5" min="0" max="100" data-peso="${it.id}" value="${+((Number(pesos[it.id]) || 0) * 100).toFixed(2)}" ${editar ? '' : 'disabled'} class="w-20 border rounded px-1 py-0.5 text-right"></label>`).join('')}`).join('')}
                 <p class="mt-2 font-semibold ${Math.abs(suma - 1) > 0.0001 ? 'text-red-600' : 'text-emerald-700'}">Suma actual: ${(suma * 100).toFixed(2)} %</p>
-                ${editar ? `<button onclick="window.audGuardarPesos()" class="mt-2 px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded">Guardar pesos</button>
+                ${editar ? `${btnsGuardar('pesos', 'window.audGuardarPesos()')}
                     <p class="text-[10px] text-slate-500 mt-1">Los resultados ya guardados no se recalculan.</p>` : ''}
             </div>
             <div class="card p-4 text-xs">
-                <h4 class="font-bold text-sm text-slate-800 mb-1">Listas de validación</h4>
-                <p class="text-[10px] text-slate-500 mb-2">Un valor por línea. Se compara sin distinguir mayúsculas ni espacios extra. ${editar ? '' : 'Solo un administrador las edita.'}</p>
+                ${cabCfg('Listas de validación', puedePesos && !editarL ? btnLapiz('listas', 'Editar parámetros de validación') : '')}
+                <p class="text-[10px] text-slate-500 mb-2">Un valor por línea. Se compara sin distinguir mayúsculas ni espacios extra. ${editarL ? '' : puedePesos ? 'Bloqueado: usa el lápiz para editar.' : 'Solo un administrador las edita.'}</p>
                 ${Object.keys(R.NOMBRE_LISTA).map(k => `<label class="block mb-2"><span class="font-semibold text-slate-700">${R.NOMBRE_LISTA[k]}</span> <span class="text-slate-400">(${(listas[k] || []).length})</span>
-                    <textarea data-lista="${k}" rows="4" ${editar ? '' : 'disabled'} class="w-full border rounded px-2 py-1 font-mono text-[11px]">${escapeHtml((listas[k] || []).join('\n'))}</textarea></label>`).join('')}
-                ${editar ? `<button onclick="window.audGuardarListas()" class="px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded">Guardar listas</button>` : ''}
+                    <textarea data-lista="${k}" rows="4" ${editarL ? '' : 'disabled'} class="w-full border rounded px-2 py-1 font-mono text-[11px]">${escapeHtml((listas[k] || []).join('\n'))}</textarea></label>`).join('')}
+                ${editarL ? btnsGuardar('listas', 'window.audGuardarListas()') : ''}
             </div>
             <div class="card p-4 text-xs">
                 <h4 class="font-bold text-sm text-slate-800 mb-1">Plantillas de auditoría</h4>
@@ -1010,14 +1021,14 @@ function htmlConfig() {
                     <td class="p-1.5 text-right">${puedeAuditar() ? `<button onclick="window.audEliminarPlantilla(${p.id})" class="text-red-600"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="text-slate-400">Aún no hay plantillas guardadas.</p>'}
             </div>
             <div class="card p-4 text-xs">
-                <h4 class="font-bold text-sm text-slate-800 mb-1">Modelos (especialidad y descripción)</h4>
-                <p class="text-[10px] text-slate-500 mb-2">Se llena al validar o al importar el historial. ${puedeAuditar() ? 'Puedes corregirlos aquí.' : ''}</p>
+                ${cabCfg('Modelos (especialidad y descripción)', puedeAuditar() && !editarM && cache.modelos.length ? btnLapiz('modelos', 'Editar modelos') : '')}
+                <p class="text-[10px] text-slate-500 mb-2">Se llena al validar o al importar el historial. ${puedeAuditar() && !editarM ? 'Bloqueado: usa el lápiz para corregirlos.' : ''}</p>
                 <div class="max-h-72 overflow-y-auto"><table class="w-full"><tbody>
                     ${cache.modelos.map(m => `<tr class="border-t"><td class="p-1 whitespace-nowrap">${escapeHtml(m.codigo)}</td>
-                        <td class="p-1"><input data-mod-esp="${escapeHtml(m.codigo)}" value="${escapeHtml(m.especialidad || '')}" ${puedeAuditar() ? '' : 'disabled'} class="w-28 border rounded px-1"></td>
-                        <td class="p-1"><input data-mod-desc="${escapeHtml(m.codigo)}" value="${escapeHtml(m.descripcion || '')}" ${puedeAuditar() ? '' : 'disabled'} class="w-full border rounded px-1"></td></tr>`).join('') || '<tr><td class="text-slate-400">Sin modelos aún.</td></tr>'}
+                        <td class="p-1"><input data-mod-esp="${escapeHtml(m.codigo)}" value="${escapeHtml(m.especialidad || '')}" ${editarM ? '' : 'disabled'} class="w-28 border rounded px-1"></td>
+                        <td class="p-1"><input data-mod-desc="${escapeHtml(m.codigo)}" value="${escapeHtml(m.descripcion || '')}" ${editarM ? '' : 'disabled'} class="w-full border rounded px-1"></td></tr>`).join('') || '<tr><td class="text-slate-400">Sin modelos aún.</td></tr>'}
                 </tbody></table></div>
-                ${puedeAuditar() && cache.modelos.length ? `<button onclick="window.audGuardarModelos()" class="mt-2 px-3 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded">Guardar cambios</button>` : ''}
+                ${editarM && cache.modelos.length ? btnsGuardar('modelos', 'window.audGuardarModelos()') : ''}
             </div>
             ${esAdmin() ? `<div class="card p-4 text-xs lg:col-span-2">
                 <h4 class="font-bold text-sm text-slate-800 mb-1">Importar historial desde el Excel "Resumen general"</h4>
@@ -1036,7 +1047,7 @@ window.audGuardarPesos = async () => {
     if (Math.abs(s - 1) > 0.0001 && !confirm(`Los pesos suman ${(s * 100).toFixed(2)} % (deberían sumar 100 %). ¿Guardar igual?`)) return;
     const { error } = await supabaseClient.from('auditoria_config').update({ pesos, actualizado_en: new Date().toISOString(), actualizado_por: state.currentUser?.id || null }).eq('id', 1);
     if (error) { toast('No se pudo guardar: ' + error.message); return; }
-    cache.config.pesos = pesos; toast('Pesos guardados'); dibujar();
+    cache.config.pesos = pesos; editandoCfg.pesos = false; toast('Pesos guardados'); dibujar();
 };
 
 window.audGuardarListas = async () => {
@@ -1044,7 +1055,7 @@ window.audGuardarListas = async () => {
     document.querySelectorAll('[data-lista]').forEach(t => { listas[t.dataset.lista] = t.value.split('\n').map(x => x.trim()).filter(Boolean); });
     const { error } = await supabaseClient.from('auditoria_config').update({ listas, actualizado_en: new Date().toISOString(), actualizado_por: state.currentUser?.id || null }).eq('id', 1);
     if (error) { toast('No se pudo guardar: ' + error.message); return; }
-    cache.config.listas = listas; toast('Listas guardadas'); dibujar();
+    cache.config.listas = listas; editandoCfg.listas = false; toast('Listas guardadas'); dibujar();
 };
 
 window.audEliminarPlantilla = async (id) => {
@@ -1064,9 +1075,10 @@ window.audGuardarModelos = async () => {
         descripcion: document.querySelector(`[data-mod-desc="${CSS.escape(m.codigo)}"]`)?.value.trim() || null,
         actualizado_en: new Date().toISOString()
     })).filter(f => { const m = modeloInfo(f.codigo); return (m.especialidad || null) !== f.especialidad || (m.descripcion || null) !== f.descripcion; });
-    if (!filas.length) { toast('No hay cambios'); return; }
+    if (!filas.length) { editandoCfg.modelos = false; toast('No hay cambios'); dibujar(); return; }
     const { error } = await supabaseClient.from('auditoria_modelos').upsert(filas, { onConflict: 'codigo' });
     if (error) { toast('No se pudo guardar: ' + error.message); return; }
+    editandoCfg.modelos = false;
     toast(`${filas.length} modelo(s) actualizados`);
     await cargar(true); dibujar();
 };
