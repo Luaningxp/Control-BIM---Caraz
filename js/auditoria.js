@@ -221,15 +221,85 @@ function htmlResumen() {
                             <td class="p-2 text-right font-bold">${pctTxt(r.pct_total, 2)}</td>
                             <td class="p-2 whitespace-nowrap text-right">
                                 ${r.origen === 'historial' ? '<span class="text-[10px] text-slate-400" title="Importado del Excel Resumen general">Excel</span>' : ''}
+                                ${puedeAuditar() && editandoRes !== r.id ? `<button title="Editar valores manuales" onclick="window.audEditarResultado(${r.id})" class="ml-1 text-slate-600 hover:text-sky-700"><i class="fa-solid fa-pen"></i></button>` : ''}
                                 ${esAdmin() ? `<button title="Eliminar este resultado" onclick="window.audEliminarResultado(${r.id})" class="ml-1 text-red-600 hover:text-red-800"><i class="fa-solid fa-trash-can"></i></button>` : ''}
                             </td>
-                        </tr>`).join('')}
+                        </tr>${editandoRes === r.id ? htmlEditarResultado(r) : ''}`).join('')}
                 </tbody>
             </table>
         </div>`;
 }
 
 window.audVerModelo = (modelo, sub) => { filtro.modelo = modelo; filtro.subcontrata = sub || 'Sin subcontrata'; if (!sub) filtro.subcontrata = ''; vista = 'estatus'; dibujar(); };
+
+// ---- Editar el bloque manual de un resultado guardado ----
+let editandoRes = null;
+window.audEditarResultado = (id) => { editandoRes = id; dibujar(); };
+const BLOQUES_MAN = () => R.BLOQUES.filter(b => b.id !== 'parametros');
+// Sin detalle por ítem (historial del Excel): se edita el % de cada bloque.
+const resPorBloque = (r) => r.origen === 'historial' && !Object.keys(R.manualDefinido(r.manual)).length;
+
+function htmlEditarResultado(r) {
+    const porBloque = resPorBloque(r);
+    const pc = (v) => v == null || isNaN(v) ? '' : +(Number(v) * 100).toFixed(2);
+    const inp = (attr, v) => `<input ${attr} type="number" min="0" max="100" step="0.1" value="${pc(v)}" class="w-20 border rounded px-1 py-0.5 text-right">`;
+    const bloques = BLOQUES_MAN().map(b => porBloque
+        ? `<label class="flex items-center justify-between gap-2 mb-1"><span class="font-semibold text-slate-700">${escapeHtml(b.nombre)}</span>${inp(`data-rb="${b.campo}"`, r[b.campo])}</label>`
+        : `<div><h5 class="font-semibold text-slate-700 mb-1">${escapeHtml(b.nombre)} <span class="text-slate-400 font-normal">${pctTxt(r[b.campo])}</span></h5>
+            ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}${it.binario ? ' <span class="text-slate-400">(0 o 100)</span>' : ''}</span>${inp(`data-ri="${it.id}"`, r.manual?.[it.id])}</label>`).join('')}</div>`).join('');
+    return `<tr class="bg-amber-50"><td colspan="12" class="p-3">
+        <p class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-pen mr-1"></i>Valores manuales · ${escapeHtml(r.modelo)} · ${escapeHtml(r.subcontrata || 'sin subcontrata')} · ${sem(r.semana)}</p>
+        <p class="text-[10px] text-slate-500 mb-2">En % (0 a 100). ${porBloque ? 'Resultado importado del Excel: solo tiene el % de cada bloque, se edita por bloque.' : 'Vacío = sin valor.'} Al guardar se recalculan los % de bloque y el total con los pesos vigentes; los % de parámetros (CSV) no cambian.</p>
+        <div class="grid ${porBloque ? 'md:grid-cols-2 max-w-2xl' : 'md:grid-cols-2 lg:grid-cols-4'} gap-4">${bloques}</div>
+        <div class="grid md:grid-cols-2 gap-4 mt-3">
+            <label class="flex items-center justify-between gap-2">% valorizado acumulado ${inp('data-rv', r.pct_valorizado_acum)}</label>
+            <label class="block">Observaciones<textarea data-ro rows="2" class="w-full border rounded px-2 py-1">${escapeHtml(r.observaciones || '')}</textarea></label>
+        </div>
+        <div class="flex gap-2 mt-2"><button onclick="window.audGuardarResultado(${r.id})" class="px-4 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded font-semibold"><i class="fa-solid fa-floppy-disk mr-1"></i>Guardar</button>
+            <button onclick="window.audEditarResultado(null)" class="px-3 py-1.5 border rounded hover:bg-slate-50">Cancelar</button></div>
+    </td></tr>`;
+}
+
+window.audGuardarResultado = async (id) => {
+    const r = cache.resultados.find(x => x.id === id);
+    if (!r) return;
+    let malo = false;
+    const leer = (el) => { if (el.value === '') return null; const n = Number(el.value); if (isNaN(n) || n < 0 || n > 100) { malo = true; return null; } return n / 100; };
+    const pesos = cache.config?.pesos || {};
+    const w = (ids) => ids.reduce((a, id) => a + (Number(pesos[id]) || 0), 0);
+    const wTotal = w(R.BLOQUES.flatMap(b => b.items).map(it => it.id));
+    const cambios = {};
+    if (resPorBloque(r)) {
+        // Historial: se edita el % de cada bloque y el total se ajusta por la diferencia (respeta el cálculo del Excel).
+        let total = Number(r.pct_total) || 0;
+        document.querySelectorAll('[data-rb]').forEach(el => {
+            const campo = el.dataset.rb, nuevo = leer(el);
+            const b = BLOQUES_MAN().find(x => x.campo === campo);
+            const wb = w(b.items.map(it => it.id));
+            if (wTotal) total += ((nuevo || 0) - (Number(r[campo]) || 0)) * wb / wTotal;
+            cambios[campo] = R.redondear(nuevo);
+        });
+        cambios.pct_total = R.redondear(Math.max(0, Math.min(1, total)));
+    } else {
+        const manual = {};
+        document.querySelectorAll('[data-ri]').forEach(el => { const v = leer(el); if (v != null) manual[el.dataset.ri] = v; });
+        const tot = R.calcularTotales({ gestion: r.pct_gestion, cobie: r.pct_cobie, uniclass: r.pct_uniclass, ...manual }, pesos);
+        BLOQUES_MAN().forEach(b => { cambios[b.campo] = R.redondear(tot[b.campo]); });
+        cambios.pct_parametros = R.redondear(tot.pct_parametros);
+        cambios.pct_total = R.redondear(tot.pct_total);
+        cambios.manual = manual;
+    }
+    const elV = document.querySelector('[data-rv]');
+    if (elV) cambios.pct_valorizado_acum = R.redondear(leer(elV));
+    cambios.observaciones = document.querySelector('[data-ro]')?.value.trim() || null;
+    if (malo) { toast('Los valores deben estar entre 0 y 100.'); return; }
+    const { error } = await supabaseClient.from('auditoria_resultados').update(cambios).eq('id', id);
+    if (error) { toast('No se pudo guardar: ' + error.message); return; }
+    Object.assign(r, cambios);
+    editandoRes = null;
+    toast('Valores manuales actualizados');
+    dibujar();
+};
 
 window.audEliminarResultado = async (id) => {
     const r = cache.resultados.find(x => x.id === id);
@@ -1011,18 +1081,13 @@ window.audCargarPlantilla = (v) => {
     else if (v === '__defecto') { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; aud.plantillaTocada = true; }
     else {
         const p = cache.plantillas.find(x => String(x.id) === String(v));
-        if (p) {
-            aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true;
-            // Sus valores del bloque manual reemplazan a los copiados; los ítems que no define se quedan.
-            const man = R.manualDefinido(p.config?.manual);
-            if (Object.keys(man).length) { aud.manual = { ...(aud.manual || {}), ...man }; aud.manualTocado = true; aud.manualOrigen = `de la plantilla "${p.nombre}"`; }
-        }
+        if (p) { aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true; }
     }
     recalcular(); dibujar();
 };
 
-// Lo que se guarda en una plantilla: reglas + valores del bloque manual definidos.
-const configPlantilla = () => ({ ...structuredClone(aud.plantilla), manual: R.manualDefinido(aud.manual) });
+// Lo que se guarda en una plantilla: solo las reglas (el bloque manual va en cada resultado).
+const configPlantilla = () => structuredClone(aud.plantilla);
 
 window.audGuardarPlantilla = async () => {
     const nombre = document.getElementById('aud-nombre-plantilla')?.value.trim();
@@ -1040,7 +1105,7 @@ window.audGuardarPlantilla = async () => {
 window.audActualizarPlantilla = async (id) => {
     const p = cache.plantillas.find(x => x.id === id);
     if (!p || !aud) return;
-    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (sufijos, filtro, casillas, criterios y valores del bloque manual)?`)) return;
+    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (sufijos, filtro, casillas y criterios)?`)) return;
     const config = configPlantilla();
     const { error } = await supabaseClient.from('auditoria_plantillas')
         .update({ config, actualizado_en: new Date().toISOString() }).eq('id', id);
@@ -1188,7 +1253,7 @@ window.audValidar = async () => {
 // Vista: Configuración
 // ---------------------------------------------------------------------
 // Configuración bloqueada por defecto: cada tarjeta se habilita con su lápiz.
-let editandoCfg = { pesos: false, listas: false, modelos: false, plantilla: null };
+let editandoCfg = { pesos: false, listas: false, modelos: false };
 window.audEditarCfg = (k, on) => { editandoCfg[k] = on; dibujar(); };
 const btnLapiz = (k, txt) => `<button onclick="window.audEditarCfg('${k}', true)" class="text-[11px] px-2 py-1 border rounded hover:bg-slate-50 whitespace-nowrap"><i class="fa-solid fa-pen mr-1"></i>${txt}</button>`;
 const btnsGuardar = (k, fn) => `<div class="flex gap-2 mt-2"><button onclick="${fn}" class="px-4 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded font-semibold"><i class="fa-solid fa-floppy-disk mr-1"></i>Guardar</button>
@@ -1196,50 +1261,10 @@ const btnsGuardar = (k, fn) => `<div class="flex gap-2 mt-2"><button onclick="${
 const cabCfg = (titulo, lapiz) => `<div class="flex items-start justify-between gap-2 mb-1"><h4 class="font-bold text-sm text-slate-800">${titulo}</h4>${lapiz || ''}</div>`;
 
 function htmlFilaPlantillaCfg(p) {
-    const man = R.manualDefinido(p.config?.manual);
-    const nMan = Object.keys(man).length;
-    const editando = editandoCfg.plantilla === p.id;
-    const resumen = `sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''} · ${nMan ? `${nMan} valor(es) manual(es)` : 'sin valores manuales'}`;
-    const fila = `<tr class="border-t ${editando ? 'bg-amber-50' : ''}"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
-        <td class="p-1.5 text-slate-500">${resumen}</td>
-        <td class="p-1.5 text-right whitespace-nowrap">${puedeAuditar() ? `${editando ? '' : `<button onclick="window.audEditarCfg('plantilla', ${p.id})" class="px-1.5 text-slate-600 hover:text-sky-700" title="Editar valores manuales"><i class="fa-solid fa-pen"></i></button>`}
-            <button onclick="window.audEliminarPlantilla(${p.id})" class="px-1.5 text-red-600" title="Eliminar plantilla"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`;
-    if (!editando) return fila;
-    const valor = (id) => man[id] == null ? '' : +(man[id] * 100).toFixed(2);
-    return fila + `<tr class="bg-amber-50"><td colspan="3" class="p-2">
-        <p class="font-semibold text-slate-700 mb-1"><i class="fa-solid fa-pen mr-1"></i>Valores manuales de "${escapeHtml(p.nombre)}" (en %, vacío = sin definir)</p>
-        <div class="grid md:grid-cols-2 gap-3">
-            ${R.BLOQUES.filter(b => b.id !== 'parametros').map(b => `<div><h5 class="font-semibold text-slate-600 mb-1">${escapeHtml(b.nombre)}</h5>
-                ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}</span>
-                    ${it.binario
-                        ? `<select data-pm="${it.id}" class="w-24 border rounded px-1 py-0.5"><option value="" ${valor(it.id) === '' ? 'selected' : ''}>—</option><option value="100" ${valor(it.id) === 100 ? 'selected' : ''}>Cumple (100)</option><option value="0" ${valor(it.id) === 0 ? 'selected' : ''}>No cumple (0)</option></select>`
-                        : `<input data-pm="${it.id}" type="number" min="0" max="100" step="0.1" value="${valor(it.id)}" class="w-24 border rounded px-1 py-0.5 text-right">`}</label>`).join('')}</div>`).join('')}
-        </div>
-        ${btnsGuardar('plantilla', `window.audGuardarManualPlantilla(${p.id})`).replace(`window.audEditarCfg('plantilla', false)`, `window.audEditarCfg('plantilla', null)`)}
-    </td></tr>`;
+    return `<tr class="border-t"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
+        <td class="p-1.5 text-slate-500">sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
+        <td class="p-1.5 text-right">${puedeAuditar() ? `<button onclick="window.audEliminarPlantilla(${p.id})" class="text-red-600" title="Eliminar plantilla"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`;
 }
-
-window.audGuardarManualPlantilla = async (id) => {
-    const p = cache.plantillas.find(x => x.id === id);
-    if (!p) return;
-    const m = {};
-    let malo = false;
-    document.querySelectorAll('[data-pm]').forEach(el => {
-        if (el.value === '') return;
-        const n = Number(el.value);
-        if (isNaN(n) || n < 0 || n > 100) { malo = true; return; }
-        m[el.dataset.pm] = n / 100;
-    });
-    if (malo) { toast('Los valores deben estar entre 0 y 100.'); return; }
-    const config = { ...(p.config || {}), manual: R.manualDefinido(m) };
-    const { error } = await supabaseClient.from('auditoria_plantillas')
-        .update({ config, actualizado_en: new Date().toISOString() }).eq('id', id);
-    if (error) { toast('No se pudo guardar: ' + error.message); return; }
-    p.config = config;
-    editandoCfg.plantilla = null;
-    toast('Valores manuales de la plantilla guardados');
-    dibujar();
-};
 
 function htmlConfig() {
     const pesos = cache.config?.pesos || {};
@@ -1270,7 +1295,7 @@ function htmlConfig() {
             </div>
             <div class="card p-4 text-xs">
                 <h4 class="font-bold text-sm text-slate-800 mb-1">Plantillas de auditoría</h4>
-                <p class="text-[10px] text-slate-500 mb-2">Pasos guardados por etiqueta: parámetros evaluados, sufijos, filtro por subcontrata, criterios y valores del bloque manual. Al aplicar una plantilla, sus valores manuales reemplazan a los copiados de la semana anterior (los ítems vacíos no se tocan).</p>
+                <p class="text-[10px] text-slate-500 mb-2">Pasos guardados por etiqueta: parámetros evaluados, sufijos, filtro por subcontrata y criterios. Se crean y actualizan al auditar un CSV.</p>
                 ${cache.plantillas.length ? `<table class="w-full"><tbody>${cache.plantillas.map(p => htmlFilaPlantillaCfg(p)).join('')}</tbody></table>` : '<p class="text-slate-400">Aún no hay plantillas guardadas.</p>'}
             </div>
             <div class="card p-4 text-xs">
