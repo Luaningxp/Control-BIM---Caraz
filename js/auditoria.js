@@ -676,7 +676,7 @@ function htmlAuditoriaEnCurso() {
             <h4 class="font-bold text-sm text-slate-800 mb-2">5 · Validar y guardar</h4>
             <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
-            ${(aud.gest?.correlacion || []).length ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Hay ${aud.gest.correlacion.length} código(s) de partida con más de un nombre (no afecta el %). <button onclick="window.audVerCorrelacion(true)" class="underline">Ver detalle</button></p>` : ''}
+            ${aud.gest?.correlacionResumen?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Correlación código–nombre de partida: ${pctCorr(aud.gest.correlacionResumen.inconsistentes, aud.gest.correlacionResumen.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion(true)" class="underline">Ver detalle</button></p>` : ''}
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
             <button onclick="window.audValidar()" class="px-6 py-3 text-sm bg-sky-600 text-white font-bold rounded-lg shadow-md hover:bg-sky-700 hover:shadow-lg ring-2 ring-sky-600/30 disabled:opacity-50 disabled:cursor-not-allowed" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
@@ -843,29 +843,50 @@ function htmlBarraLote() {
 
 // ---- Alerta de correlación código–nombre (no afecta el %) ----
 window.audVerCorrelacion = (on) => { aud.verCorrelacion = on; dibujar(); if (on) document.getElementById('aud-correlacion')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+const pctCorr = (a, b) => b ? `${(a / b * 100).toLocaleString('es-PE', { maximumFractionDigits: 1 })} %` : '—';
+const nTxt = (n) => n.toLocaleString('es-PE');
+function htmlBarraCorrelacion(r) {
+    if (!r.total) return '';
+    const pc = r.concordantes / r.total * 100;
+    return `<div class="flex rounded overflow-hidden bg-slate-200 my-1" style="height:8px" title="${pctCorr(r.concordantes, r.total)} concordante · ${pctCorr(r.inconsistentes, r.total)} inconsistente">
+        <div style="width:${pc}%" class="bg-emerald-500"></div><div style="width:${100 - pc}%" class="bg-red-500"></div></div>`;
+}
 function htmlTarjetaCorrelacion() {
     if (!aud.gest) return '';
-    const al = aud.gest.correlacion || [];
-    if (!al.length) return `<p class="mt-2 text-[10px] text-emerald-700"><i class="fa-solid fa-circle-check"></i> Código y nombre de partida coherentes.</p>`;
-    return `<div class="mt-2 p-2 rounded border border-red-300 bg-red-50 text-xs flex items-center justify-between gap-2">
-        <span class="text-red-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>${al.length} código(s) de partida con más de un nombre</span>
-        <button onclick="window.audVerCorrelacion(${aud.verCorrelacion ? 'false' : 'true'})" class="px-2 py-0.5 border rounded bg-white hover:bg-slate-50 whitespace-nowrap">${aud.verCorrelacion ? 'Ocultar' : 'Ver detalle'}</button>
+    const r = aud.gest.correlacionResumen;
+    if (!r || !r.total) return `<p class="mt-2 text-[10px] text-slate-500"><i class="fa-solid fa-circle-info"></i> Correlación código–nombre de partida: sin elementos con código y nombre para revisar.</p>`;
+    if (!r.inconsistentes) return `<div class="mt-2 p-2 rounded border border-emerald-300 bg-emerald-50 text-xs text-emerald-800">
+        <i class="fa-solid fa-circle-check mr-1"></i><b>Correlación código–nombre de partida: 100 % concordante</b> (${nTxt(r.total)} elem.). La información es consistente.</div>`;
+    return `<div class="mt-2 p-2 rounded border border-orange-300 bg-orange-50 text-xs">
+        <div class="flex items-start justify-between gap-2">
+            <div class="text-slate-800">
+                <p class="font-semibold text-orange-800"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Correlación código–nombre de partida</p>
+                <p><b class="text-emerald-700">${pctCorr(r.concordantes, r.total)} concordante</b> (${nTxt(r.concordantes)} elem.) · <b class="text-red-700">${pctCorr(r.inconsistentes, r.total)} inconsistente</b> (${nTxt(r.inconsistentes)} elem., ${nTxt(r.codigos)} código(s) con más de un nombre). La información no es consistente.</p>
+            </div>
+            <button onclick="window.audVerCorrelacion(${aud.verCorrelacion ? 'false' : 'true'})" class="px-2 py-0.5 border rounded bg-white hover:bg-slate-50 whitespace-nowrap">${aud.verCorrelacion ? 'Ocultar' : 'Ver detalle'}</button>
+        </div>
+        ${htmlBarraCorrelacion(r)}
+        <p class="text-[10px] text-slate-500">No afecta el %. Se cuentan los elementos con código y nombre de partida${r.porSufijo.length > 1 ? ', por cada par base y sufijos' : ''}.</p>
     </div>`;
 }
 function htmlAlertaCorrelacion() {
     const al = aud.gest?.correlacion || [];
-    if (!al.length) return '';
+    const r = aud.gest?.correlacionResumen;
+    if (!al.length || !r) return '';
+    const sufTxt = (n) => n ? `CSII_COD_PARTIDA_${n}` : 'CSII_COD_PARTIDA (base)';
     return `
-        <div id="aud-correlacion" class="card mb-4 p-4 border border-red-300 text-xs">
+        <div id="aud-correlacion" class="card mb-4 p-4 border border-orange-300 text-xs">
             <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
-                <h4 class="font-bold text-sm text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Correlación código–nombre de partida · ${al.length} código(s) con más de un nombre</h4>
+                <h4 class="font-bold text-sm text-orange-800"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Correlación código–nombre de partida · ${pctCorr(r.concordantes, r.total)} concordante · ${pctCorr(r.inconsistentes, r.total)} inconsistente</h4>
                 <div class="flex gap-2">
                     <button onclick="window.audDescargarCorrelacion()" class="px-2 py-1 border rounded bg-white hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
                     <button onclick="window.audVerCorrelacion(false)" class="px-2 py-1 border rounded bg-white hover:bg-slate-50">Ocultar</button>
                 </div>
             </div>
-            <p class="text-[10px] text-slate-600 mb-2">Solo es una alerta de llenado: no afecta el %. Un mismo código (1.2.3 = 01.02.03) debería tener siempre el mismo nombre; en verde el nombre más repetido.</p>
-            <div class="max-h-60 overflow-y-auto">${al.map(a => `<p class="py-1 border-t border-red-200"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
+            <p class="text-[10px] text-slate-600 mb-2">Solo es una alerta de llenado: no afecta el %. Un mismo código (1.2.3 = 01.02.03) debería tener siempre el mismo nombre (se ignoran mayúsculas, tildes y espacios); en verde el nombre más repetido.</p>
+            <table class="mb-3 text-[11px]"><thead><tr class="text-slate-500"><th class="text-left pr-4">Par</th><th class="text-right pr-4">Elementos</th><th class="text-right pr-4">Concordante</th><th class="text-right pr-4">Inconsistente</th><th class="text-right">Códigos con +1 nombre</th></tr></thead>
+                <tbody>${r.porSufijo.map(x => `<tr class="border-t"><td class="pr-4">${sufTxt(x.sufijo)}</td><td class="text-right pr-4">${nTxt(x.total)}</td><td class="text-right pr-4 text-emerald-700">${pctCorr(x.concordantes, x.total)} (${nTxt(x.concordantes)})</td><td class="text-right pr-4 ${x.inconsistentes ? 'text-red-700 font-semibold' : ''}">${pctCorr(x.inconsistentes, x.total)} (${nTxt(x.inconsistentes)})</td><td class="text-right">${nTxt(x.codigos)}</td></tr>`).join('')}</tbody></table>
+            <div class="max-h-60 overflow-y-auto">${al.map(a => `<p class="py-1 border-t border-orange-200"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
         </div>`;
 }
 window.audDescargarCorrelacion = () => {
