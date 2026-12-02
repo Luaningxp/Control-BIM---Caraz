@@ -191,6 +191,13 @@ export const BLOQUES = [
 
 export const ITEMS_MANUALES = BLOQUES.filter(b => b.id !== 'parametros').flatMap(b => b.items);
 
+/** Valores del bloque manual definidos (0 a 1), sin vacíos ni ítems desconocidos. */
+export function manualDefinido(m) {
+    const r = {};
+    ITEMS_MANUALES.forEach(it => { const v = m?.[it.id]; if (v != null && v !== '' && !isNaN(v)) r[it.id] = Math.max(0, Math.min(1, Number(v))); });
+    return r;
+}
+
 // ---------------------------------------------------------------------
 // Utilidades de valores
 // ---------------------------------------------------------------------
@@ -304,6 +311,7 @@ export function plantillaCompleta(cfg) {
     c.filtrar_subcontrata = !!c.filtrar_subcontrata;
     c.formato_codigo = c.formato_codigo === 'estricto' ? 'estricto' : 'flexible';
     c.especiales = JSON.parse(JSON.stringify(c.especiales || {}));
+    delete c.manual;   // los valores del bloque manual de una plantilla van aparte (no son reglas)
     return c;
 }
 

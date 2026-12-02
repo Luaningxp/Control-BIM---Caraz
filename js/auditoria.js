@@ -1011,16 +1011,24 @@ window.audCargarPlantilla = (v) => {
     else if (v === '__defecto') { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; aud.plantillaTocada = true; }
     else {
         const p = cache.plantillas.find(x => String(x.id) === String(v));
-        if (p) { aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true; }
+        if (p) {
+            aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true;
+            // Sus valores del bloque manual reemplazan a los copiados; los ítems que no define se quedan.
+            const man = R.manualDefinido(p.config?.manual);
+            if (Object.keys(man).length) { aud.manual = { ...(aud.manual || {}), ...man }; aud.manualTocado = true; aud.manualOrigen = `de la plantilla "${p.nombre}"`; }
+        }
     }
     recalcular(); dibujar();
 };
+
+// Lo que se guarda en una plantilla: reglas + valores del bloque manual definidos.
+const configPlantilla = () => ({ ...structuredClone(aud.plantilla), manual: R.manualDefinido(aud.manual) });
 
 window.audGuardarPlantilla = async () => {
     const nombre = document.getElementById('aud-nombre-plantilla')?.value.trim();
     if (!nombre) { toast('Escribe un nombre o etiqueta para la plantilla.'); return; }
     const { error } = await supabaseClient.from('auditoria_plantillas')
-        .upsert({ nombre, config: aud.plantilla, actualizado_en: new Date().toISOString() }, { onConflict: 'nombre' });
+        .upsert({ nombre, config: configPlantilla(), actualizado_en: new Date().toISOString() }, { onConflict: 'nombre' });
     if (error) { toast('No se pudo guardar la plantilla: ' + error.message); return; }
     const { data } = await supabaseClient.from('auditoria_plantillas').select('*').order('nombre');
     cache.plantillas = data || [];
@@ -1032,11 +1040,12 @@ window.audGuardarPlantilla = async () => {
 window.audActualizarPlantilla = async (id) => {
     const p = cache.plantillas.find(x => x.id === id);
     if (!p || !aud) return;
-    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (sufijos, filtro y casillas)?`)) return;
+    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (sufijos, filtro, casillas, criterios y valores del bloque manual)?`)) return;
+    const config = configPlantilla();
     const { error } = await supabaseClient.from('auditoria_plantillas')
-        .update({ config: aud.plantilla, actualizado_en: new Date().toISOString() }).eq('id', id);
+        .update({ config, actualizado_en: new Date().toISOString() }).eq('id', id);
     if (error) { toast('No se pudo actualizar la plantilla: ' + error.message); return; }
-    p.config = structuredClone(aud.plantilla);
+    p.config = config;
     aud.plantillaOrigen = 'Plantilla: ' + p.nombre;
     toast('Plantilla actualizada');
     dibujar();
@@ -1179,12 +1188,58 @@ window.audValidar = async () => {
 // Vista: Configuración
 // ---------------------------------------------------------------------
 // Configuración bloqueada por defecto: cada tarjeta se habilita con su lápiz.
-let editandoCfg = { pesos: false, listas: false, modelos: false };
+let editandoCfg = { pesos: false, listas: false, modelos: false, plantilla: null };
 window.audEditarCfg = (k, on) => { editandoCfg[k] = on; dibujar(); };
 const btnLapiz = (k, txt) => `<button onclick="window.audEditarCfg('${k}', true)" class="text-[11px] px-2 py-1 border rounded hover:bg-slate-50 whitespace-nowrap"><i class="fa-solid fa-pen mr-1"></i>${txt}</button>`;
 const btnsGuardar = (k, fn) => `<div class="flex gap-2 mt-2"><button onclick="${fn}" class="px-4 py-1.5 bg-sky-600 text-white hover:bg-sky-700 rounded font-semibold"><i class="fa-solid fa-floppy-disk mr-1"></i>Guardar</button>
     <button onclick="window.audEditarCfg('${k}', false)" class="px-3 py-1.5 border rounded hover:bg-slate-50">Cancelar</button></div>`;
 const cabCfg = (titulo, lapiz) => `<div class="flex items-start justify-between gap-2 mb-1"><h4 class="font-bold text-sm text-slate-800">${titulo}</h4>${lapiz || ''}</div>`;
+
+function htmlFilaPlantillaCfg(p) {
+    const man = R.manualDefinido(p.config?.manual);
+    const nMan = Object.keys(man).length;
+    const editando = editandoCfg.plantilla === p.id;
+    const resumen = `sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''} · ${nMan ? `${nMan} valor(es) manual(es)` : 'sin valores manuales'}`;
+    const fila = `<tr class="border-t ${editando ? 'bg-amber-50' : ''}"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
+        <td class="p-1.5 text-slate-500">${resumen}</td>
+        <td class="p-1.5 text-right whitespace-nowrap">${puedeAuditar() ? `${editando ? '' : `<button onclick="window.audEditarCfg('plantilla', ${p.id})" class="px-1.5 text-slate-600 hover:text-sky-700" title="Editar valores manuales"><i class="fa-solid fa-pen"></i></button>`}
+            <button onclick="window.audEliminarPlantilla(${p.id})" class="px-1.5 text-red-600" title="Eliminar plantilla"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`;
+    if (!editando) return fila;
+    const valor = (id) => man[id] == null ? '' : +(man[id] * 100).toFixed(2);
+    return fila + `<tr class="bg-amber-50"><td colspan="3" class="p-2">
+        <p class="font-semibold text-slate-700 mb-1"><i class="fa-solid fa-pen mr-1"></i>Valores manuales de "${escapeHtml(p.nombre)}" (en %, vacío = sin definir)</p>
+        <div class="grid md:grid-cols-2 gap-3">
+            ${R.BLOQUES.filter(b => b.id !== 'parametros').map(b => `<div><h5 class="font-semibold text-slate-600 mb-1">${escapeHtml(b.nombre)}</h5>
+                ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}</span>
+                    ${it.binario
+                        ? `<select data-pm="${it.id}" class="w-24 border rounded px-1 py-0.5"><option value="" ${valor(it.id) === '' ? 'selected' : ''}>—</option><option value="100" ${valor(it.id) === 100 ? 'selected' : ''}>Cumple (100)</option><option value="0" ${valor(it.id) === 0 ? 'selected' : ''}>No cumple (0)</option></select>`
+                        : `<input data-pm="${it.id}" type="number" min="0" max="100" step="0.1" value="${valor(it.id)}" class="w-24 border rounded px-1 py-0.5 text-right">`}</label>`).join('')}</div>`).join('')}
+        </div>
+        ${btnsGuardar('plantilla', `window.audGuardarManualPlantilla(${p.id})`).replace(`window.audEditarCfg('plantilla', false)`, `window.audEditarCfg('plantilla', null)`)}
+    </td></tr>`;
+}
+
+window.audGuardarManualPlantilla = async (id) => {
+    const p = cache.plantillas.find(x => x.id === id);
+    if (!p) return;
+    const m = {};
+    let malo = false;
+    document.querySelectorAll('[data-pm]').forEach(el => {
+        if (el.value === '') return;
+        const n = Number(el.value);
+        if (isNaN(n) || n < 0 || n > 100) { malo = true; return; }
+        m[el.dataset.pm] = n / 100;
+    });
+    if (malo) { toast('Los valores deben estar entre 0 y 100.'); return; }
+    const config = { ...(p.config || {}), manual: R.manualDefinido(m) };
+    const { error } = await supabaseClient.from('auditoria_plantillas')
+        .update({ config, actualizado_en: new Date().toISOString() }).eq('id', id);
+    if (error) { toast('No se pudo guardar: ' + error.message); return; }
+    p.config = config;
+    editandoCfg.plantilla = null;
+    toast('Valores manuales de la plantilla guardados');
+    dibujar();
+};
 
 function htmlConfig() {
     const pesos = cache.config?.pesos || {};
@@ -1215,10 +1270,8 @@ function htmlConfig() {
             </div>
             <div class="card p-4 text-xs">
                 <h4 class="font-bold text-sm text-slate-800 mb-1">Plantillas de auditoría</h4>
-                <p class="text-[10px] text-slate-500 mb-2">Pasos guardados por etiqueta: parámetros evaluados, sufijos y filtro por subcontrata.</p>
-                ${cache.plantillas.length ? `<table class="w-full"><tbody>${cache.plantillas.map(p => `<tr class="border-t"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
-                    <td class="p-1.5 text-slate-500">sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
-                    <td class="p-1.5 text-right">${puedeAuditar() ? `<button onclick="window.audEliminarPlantilla(${p.id})" class="text-red-600"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="text-slate-400">Aún no hay plantillas guardadas.</p>'}
+                <p class="text-[10px] text-slate-500 mb-2">Pasos guardados por etiqueta: parámetros evaluados, sufijos, filtro por subcontrata, criterios y valores del bloque manual. Al aplicar una plantilla, sus valores manuales reemplazan a los copiados de la semana anterior (los ítems vacíos no se tocan).</p>
+                ${cache.plantillas.length ? `<table class="w-full"><tbody>${cache.plantillas.map(p => htmlFilaPlantillaCfg(p)).join('')}</tbody></table>` : '<p class="text-slate-400">Aún no hay plantillas guardadas.</p>'}
             </div>
             <div class="card p-4 text-xs">
                 ${cabCfg('Modelos (especialidad y descripción)', puedeAuditar() && !editarM && cache.modelos.length ? btnLapiz('modelos', 'Editar modelos') : '')}
