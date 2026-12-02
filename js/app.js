@@ -12,6 +12,7 @@ import { renderGantt } from './gantt.js';
 import { renderLogPlanos } from './planos.js';
 import { renderRoster } from './roster.js';
 import { renderRevizto } from './revizto.js';
+import { renderAuditoria } from './auditoria.js';
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -110,7 +111,7 @@ const TABS_NO_VISITANTE = ['mitrabajo', 'manpower', 'config'];
 window.switchTab = async function(tab) {
     if (state.isVisitante && TABS_NO_VISITANTE.includes(tab)) tab = 'dashboard';
     state.currentTab = tab;
-    ['mitrabajo', 'dashboard', 'revizto', 'tabla', 'roster', 'kanban', 'eisenhower', 'gantt', 'manpower', 'recursos','log-planos', 'config'].forEach(t => {
+    ['mitrabajo', 'dashboard', 'revizto', 'tabla', 'roster', 'kanban', 'eisenhower', 'gantt', 'manpower', 'recursos','log-planos', 'auditoria', 'config'].forEach(t => {
         const btn = document.querySelector(`[data-tab="${t}"]`);
         if(btn) btn.classList.toggle('tab-active', t === tab);
     });
@@ -138,6 +139,7 @@ window.renderView = function() {
     else if (state.currentTab === 'log-planos') renderLogPlanos(container);
     else if (state.currentTab === 'manpower') renderManpower(container);
     else if (state.currentTab === 'recursos') renderRecursos(container);
+    else if (state.currentTab === 'auditoria') renderAuditoria(container);
     else if (state.currentTab === 'config') renderConfig(container);
 }
 window.openModal = openModal; window.closeModal = closeModal; window.saveTask = saveTask; window.editTask = editTask; window.deleteTask = deleteTask; window.restaurarTask = restaurarTask;

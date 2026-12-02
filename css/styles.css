@@ -644,3 +644,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
     .rvz-cabecera .rvz-filtros { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
     .rvz-cabecera .rvz-filtros > * { flex-shrink: 0; }
 }
+
+/* Auditoría de modelos: tirador para cambiar el ancho de columnas */
+#aud-tabla-param td, #aud-tabla-param th { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aud-resizer { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; border-right: 2px solid transparent; }
+.aud-resizer:hover { border-right-color: var(--color-primario, #0284c7); }
