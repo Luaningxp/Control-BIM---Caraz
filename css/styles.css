@@ -632,6 +632,13 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .rvz-cabecera.compacta .rvz-solo-completa { display: none; }
 .rvz-cabecera.compacta h3 { font-size: .875rem; }
 .rvz-cabecera.compacta h3 img { height: 1.1rem; }
+/* Compacta al bajar: filtros ocultos (botón "Filtros" los abre), vistas en una línea */
+.rvz-cabecera .rvz-solo-compacta { display: none; }
+.rvz-cabecera.compacta .rvz-solo-compacta { display: inline-flex; }
+.rvz-cabecera.compacta:not(.filtros-abiertos) .rvz-filtros { display: none; }
+.rvz-cabecera.compacta .rvz-vistas { margin-top: .4rem; margin-bottom: 0; flex-wrap: nowrap; }
+.rvz-cabecera.compacta.filtros-abiertos .rvz-vistas { margin-bottom: .5rem; }
+.rvz-cabecera.filtros-abiertos .rvz-chev { transform: rotate(180deg); }
 @media (max-width: 767px) {
     .rvz-cabecera .rvz-filtros { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
     .rvz-cabecera .rvz-filtros > * { flex-shrink: 0; }

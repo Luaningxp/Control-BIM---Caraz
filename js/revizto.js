@@ -193,7 +193,7 @@ function dibujar(container) {
         : cfg.ultima_sync_estado ? `<span class="text-red-600" title="${escapeHtml(cfg.ultima_sync_estado)}">⚠ Falló la última actualización (${fmtHora(cfg.ultima_sync)})</span>` : 'Sin actualizar aún';
 
     container.innerHTML = `
-        <div class="card p-4 mb-4 rvz-cabecera" id="rvz-cabecera">
+        <div class="card p-4 mb-4 rvz-cabecera ${filtrosAbiertos ? 'filtros-abiertos' : ''}" id="rvz-cabecera">
             <div class="flex flex-wrap justify-between items-start gap-3">
                 <div>
                     <h3 class="font-bold text-base text-slate-800 flex items-center gap-2"><img src="assets/revizto.png" alt="Revizto" class="h-6 w-auto rounded">Issues de Revizto · ${escapeHtml(cfg.proyecto_nombre || '')}</h3>
@@ -201,6 +201,7 @@ function dibujar(container) {
                 </div>
                 <div class="flex gap-2 items-center text-xs">
                     <span class="text-slate-500"><b class="text-slate-800">${lista.length}</b> de ${issues.length} issues</span>
+                    <button onclick="window.toggleFiltrosRevizto()" class="rvz-solo-compacta px-3 py-1.5 border border-slate-300 rounded hover:bg-slate-50 items-center gap-1" title="Mostrar u ocultar los filtros"><i class="fa-solid fa-filter"></i> Filtros${nFiltrosActivos() ? ` <span class="px-1.5 rounded-full bg-amber-400 text-slate-900">${nFiltrosActivos()}</span>` : ''} <i class="fa-solid fa-chevron-down text-[9px] rvz-chev"></i></button>
                     <button onclick="window.pdfInformeRevizto()" class="px-3 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-file-pdf text-red-600"></i> PDF del informe</button>
                     ${state.isAdmin ? `<button onclick="window.sincronizarRevizto()" class="px-3 py-1.5 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-rotate"></i> Actualizar ahora</button>` : ''}
                 </div>
@@ -1024,14 +1025,22 @@ function graficasAbiertos(todos, hoy) {
 }
 
 // ---------------------------------------------------------------------
-// Cabecera fija: queda pegada bajo las pestañas al bajar y se compacta.
+// Cabecera fija: queda pegada bajo la cabecera de la app al bajar y se compacta.
 // ---------------------------------------------------------------------
 let escuchandoScroll = false;
+// Al bajar, los filtros se ocultan y queda un botón "Filtros" para abrirlos sin subir.
+let filtrosAbiertos = false;
+const nFiltrosActivos = () => (filtro.desde || filtro.hasta ? 1 : 0) + CAMPOS_FILTRO.filter(([k]) => filtro[k]).length;
+window.toggleFiltrosRevizto = function () {
+    filtrosAbiertos = !filtrosAbiertos;
+    document.getElementById('rvz-cabecera')?.classList.toggle('filtros-abiertos', filtrosAbiertos);
+};
 function ajustarCabecera() {
     const cab = document.getElementById('rvz-cabecera');
     if (!cab) return;
-    const nav = document.querySelector('#app-screen nav');
-    const top = nav ? Math.max(0, Math.round(nav.getBoundingClientRect().bottom)) : 0;
+    // Queda pegada bajo la cabecera de la app (el menú ahora es lateral).
+    const barra = document.querySelector('#app-screen header');
+    const top = barra ? Math.max(0, Math.round(barra.getBoundingClientRect().bottom)) : 0;
     cab.style.top = top + 'px';
     // Con margen (histéresis): al compactarse cambia el alto de la cabecera y el
     // navegador mueve un poco el scroll; sin margen, cerca del tope parpadea.
@@ -1040,7 +1049,10 @@ function ajustarCabecera() {
     const pasado = top - marca.getBoundingClientRect().top;
     const compacta = cab.classList.contains('compacta');
     if (!compacta && pasado > 40) cab.classList.add('compacta');
-    else if (compacta && pasado <= 0) cab.classList.remove('compacta');
+    else if (compacta && pasado <= 0) {
+        cab.classList.remove('compacta');
+        filtrosAbiertos = false; cab.classList.remove('filtros-abiertos');
+    }
 }
 function activarCabeceraFija() {
     const cab = document.getElementById('rvz-cabecera');
