@@ -1,0 +1,1147 @@
+// =====================================================================
+// AUDITORÍA DE MODELOS (pestaña)
+//   Vistas: Resumen por modelo · Estatus de gestión BIM · Llenado de parámetros
+//           · Auditar (admin, coordinador, supervisor) · Configuración
+// Datos: sql/024_auditoria_modelos.sql. Reglas: js/auditoria-reglas.js
+// El CSV solo vive como borrador comprimido hasta validar; se guarda el resultado.
+// =====================================================================
+import { supabaseClient, state } from './db.js';
+import { escapeHtml, toast, hoyLima, fmtDate } from './utils.js';
+import { colorTema } from './tema.js';
+import * as R from './auditoria-reglas.js';
+
+const VISTAS = [
+    ['resumen', 'Resumen por modelo', 'fa-table-list'],
+    ['estatus', 'Estatus de gestión BIM', 'fa-chart-line'],
+    ['llenado', 'Llenado de parámetros', 'fa-bars-progress'],
+    ['auditar', 'Auditar CSV', 'fa-file-csv'],
+    ['config', 'Configuración', 'fa-sliders']
+];
+
+let cache = { cargado: false };
+let vista = 'resumen';
+let filtro = { semana: null, comparar: null, especialidad: '', subcontrata: '', modelo: '' };
+let aud = null;          // auditoría en curso
+let ocupado = false;
+let historialPrevio = null;   // vista previa del Excel "Resumen general"
+
+const puedeAuditar = () => !!(state.isAdmin || state.isCoordinador || state.isSupervisor);
+const esAdmin = () => !!(state.isAdmin || state.isCoordinador);
+const pctTxt = (x, d = 1) => x == null || isNaN(x) ? '–' : (Number(x) * 100).toFixed(d) + ' %';
+const sem = (n) => n == null ? '–' : 'S' + n;
+const fmtHora = (ts) => ts ? new Date(ts).toLocaleString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+const aviso = (html) => `<div class="card p-6 text-center text-sm text-slate-600">${html}</div>`;
+const idSeguro = (s) => String(s).replace(/[^a-zA-Z0-9]/g, '_');
+
+// ---------------------------------------------------------------------
+// Datos
+// ---------------------------------------------------------------------
+async function cargar(forzar = false) {
+    if (cache.cargado && !forzar) return;
+    const { data: config, error } = await supabaseClient.from('auditoria_config').select('*').eq('id', 1).maybeSingle();
+    if (error) { cache = { cargado: true, falta024: true }; return; }
+    const resultados = [];
+    for (let desde = 0; desde < 20000; desde += 1000) {
+        const { data, error: e } = await supabaseClient.from('auditoria_resultados').select('*').order('id').range(desde, desde + 999);
+        if (e) { toast('Error al leer resultados: ' + e.message); break; }
+        resultados.push(...(data || []));
+        if (!data || data.length < 1000) break;
+    }
+    const [{ data: modelos }, { data: plantillas }] = await Promise.all([
+        supabaseClient.from('auditoria_modelos').select('*').order('codigo'),
+        supabaseClient.from('auditoria_plantillas').select('*').order('nombre')
+    ]);
+    let borradores = [];
+    if (puedeAuditar()) {
+        const { data } = await supabaseClient.from('auditoria_borradores')
+            .select('id, modelo, subcontrata, estado, creado_por, creado_en, actualizado_en').order('actualizado_en', { ascending: false });
+        borradores = data || [];
+    }
+    resultados.forEach(r => { r.subcontrata = r.subcontrata || ''; });
+    cache = { cargado: true, config: config || { pesos: {}, listas: {} }, resultados, modelos: modelos || [], plantillas: plantillas || [], borradores };
+    const semanas = [...new Set(resultados.map(r => r.semana))].sort((a, b) => b - a);
+    if (filtro.semana == null || !semanas.includes(filtro.semana)) filtro.semana = semanas[0] ?? null;
+}
+
+const modeloInfo = (codigo) => cache.modelos?.find(m => m.codigo === codigo) || null;
+
+// ---------------------------------------------------------------------
+// Entrada
+// ---------------------------------------------------------------------
+export async function renderAuditoria(container) {
+    container.innerHTML = '<p class="text-xs text-slate-400 p-6 text-center"><i class="fa-solid fa-spinner fa-spin"></i> Cargando auditoría de modelos…</p>';
+    await cargar();
+    if (state.currentTab !== 'auditoria') return;
+    dibujar();
+}
+
+function contenedor() { return document.getElementById('view-container'); }
+
+function dibujar() {
+    const container = contenedor();
+    if (!container || state.currentTab !== 'auditoria') return;
+    Object.keys(state.charts).filter(k => k.startsWith('aud')).forEach(k => { state.charts[k]?.destroy(); delete state.charts[k]; });
+    if (cache.falta024) { container.innerHTML = aviso('Falta ejecutar el script <b>sql/024_auditoria_modelos.sql</b> en Supabase (SQL Editor).'); return; }
+    const vistas = VISTAS.filter(([id]) => id !== 'auditar' || puedeAuditar());
+    const scrollY = window.scrollY;
+    container.innerHTML = `
+        <div class="card p-4 mb-4">
+            <div class="flex flex-wrap justify-between items-start gap-3">
+                <div>
+                    <h3 class="font-bold text-base text-slate-800"><i class="fa-solid fa-magnifying-glass-chart mr-1"></i> Auditoría de modelos</h3>
+                    <p class="text-[11px] text-slate-500">Parámetros de gestión CSII, COBie y Uniclass desde los CSV de LinkParamExtract, más los controles manuales. Semana S1 = lunes 29/12/2025.</p>
+                </div>
+                ${puedeAuditar() ? `<button onclick="window.audIr('auditar')" class="text-xs px-3 py-1.5 btn-primary rounded"><i class="fa-solid fa-upload"></i> Nueva auditoría</button>` : ''}
+            </div>
+            <div class="flex gap-1 mt-3 overflow-x-auto">
+                ${vistas.map(([id, txt, ic]) => `<button onclick="window.audIr('${id}')" class="px-3 py-1.5 text-xs rounded-full whitespace-nowrap ${vista === id ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"><i class="fa-solid ${ic} mr-1"></i>${txt}${id === 'auditar' && cache.borradores?.length ? ` <span class="ml-1 px-1.5 rounded-full bg-amber-400 text-slate-900">${cache.borradores.length}</span>` : ''}</button>`).join('')}
+            </div>
+            ${['resumen', 'estatus', 'llenado'].includes(vista) ? htmlFiltros() : ''}
+        </div>
+        <div id="aud-vista"></div>`;
+    const v = document.getElementById('aud-vista');
+    if (vista === 'auditar') v.innerHTML = htmlAuditar();
+    else if (vista === 'config') v.innerHTML = htmlConfig();
+    else if (!cache.resultados.length) v.innerHTML = aviso('Aún no hay resultados. ' + (puedeAuditar() ? 'Sube un CSV en <b>Auditar CSV</b>' + (esAdmin() ? ' o importa tu historial en <b>Configuración</b>.' : '.') : 'Un auditor debe subir el primer CSV.'));
+    else if (vista === 'resumen') v.innerHTML = htmlResumen();
+    else if (vista === 'estatus') { v.innerHTML = htmlEstatus(); graficasEstatus(); }
+    else if (vista === 'llenado') v.innerHTML = htmlLlenado();
+    window.scrollTo(0, scrollY);
+}
+
+window.audIr = (v) => { vista = v; dibujar(); window.scrollTo(0, 0); };
+
+// ---------------------------------------------------------------------
+// Filtros del dashboard
+// ---------------------------------------------------------------------
+function resultadosFiltrados() {
+    return cache.resultados.filter(r =>
+        (!filtro.especialidad || (r.especialidad || 'Sin especialidad') === filtro.especialidad) &&
+        (!filtro.subcontrata || (r.subcontrata || 'Sin subcontrata') === filtro.subcontrata) &&
+        (!filtro.modelo || r.modelo === filtro.modelo));
+}
+
+function opciones(valores, actual, todos) {
+    return `<option value="">${todos}</option>` + valores.map(v => `<option value="${escapeHtml(v)}" ${v === actual ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('');
+}
+
+function htmlFiltros() {
+    const rs = cache.resultados;
+    const semanas = [...new Set(rs.map(r => r.semana))].sort((a, b) => b - a);
+    const uniq = (f) => [...new Set(rs.map(f))].sort((a, b) => String(a).localeCompare(String(b), 'es'));
+    const base = rs.filter(r => (!filtro.especialidad || (r.especialidad || 'Sin especialidad') === filtro.especialidad) && (!filtro.subcontrata || (r.subcontrata || 'Sin subcontrata') === filtro.subcontrata));
+    const modelos = [...new Set(base.map(r => r.modelo))].sort();
+    return `
+        <div class="flex flex-wrap gap-2 mt-3 text-xs items-end">
+            <label class="flex flex-col">Semana (estado a esa fecha)
+                <select onchange="window.audFiltro('semana', this.value)" class="border rounded px-2 py-1">${semanas.map(s => `<option value="${s}" ${s === filtro.semana ? 'selected' : ''}>${sem(s)}</option>`).join('')}</select></label>
+            ${vista === 'resumen' ? `<label class="flex flex-col">Comparar con
+                <select onchange="window.audFiltro('comparar', this.value)" class="border rounded px-2 py-1"><option value="">(semana anterior con datos)</option>${semanas.map(s => `<option value="${s}" ${s === filtro.comparar ? 'selected' : ''}>${sem(s)}</option>`).join('')}</select></label>` : ''}
+            <label class="flex flex-col">Especialidad
+                <select onchange="window.audFiltro('especialidad', this.value)" class="border rounded px-2 py-1">${opciones(uniq(r => r.especialidad || 'Sin especialidad'), filtro.especialidad, 'Todas')}</select></label>
+            <label class="flex flex-col">Subcontrata
+                <select onchange="window.audFiltro('subcontrata', this.value)" class="border rounded px-2 py-1">${opciones(uniq(r => r.subcontrata || 'Sin subcontrata'), filtro.subcontrata, 'Todas')}</select></label>
+            <label class="flex flex-col">Modelo
+                <select onchange="window.audFiltro('modelo', this.value)" class="border rounded px-2 py-1 max-w-[320px]">${opciones(modelos, filtro.modelo, 'Todos')}</select></label>
+            ${(filtro.especialidad || filtro.subcontrata || filtro.modelo) ? `<button onclick="window.audLimpiarFiltros()" class="px-2 py-1 border rounded hover:bg-slate-50">Limpiar</button>` : ''}
+        </div>`;
+}
+
+window.audFiltro = (k, v) => {
+    filtro[k] = (k === 'semana' || k === 'comparar') ? (v === '' ? null : parseInt(v, 10)) : v;
+    if (k !== 'modelo' && k !== 'semana' && k !== 'comparar' && filtro.modelo && !resultadosFiltrados().length) filtro.modelo = '';
+    dibujar();
+};
+window.audLimpiarFiltros = () => { filtro.especialidad = ''; filtro.subcontrata = ''; filtro.modelo = ''; dibujar(); };
+
+// ---------------------------------------------------------------------
+// Vista: Resumen por modelo
+// ---------------------------------------------------------------------
+const TARJETAS = [
+    ['pct_parametros', 'Parámetros'], ['pct_presentaciones', 'Presentaciones IFC - COBie - RFC'], ['pct_browser', 'Project Browser'],
+    ['pct_qaqc', 'QA/QC'], ['pct_nomenclatura', 'Nomenclaturas'], ['pct_total', 'TOTAL']
+];
+
+function tarjetasSemana(lista, titulo) {
+    return `
+        <div class="flex-1 min-w-[300px]">
+            <h4 class="text-center font-bold text-sm text-slate-800 mb-2">${titulo}</h4>
+            <div class="grid grid-cols-3 gap-2">
+                ${TARJETAS.map(([c, t]) => `
+                    <div class="rounded-lg border p-2 text-center ${c === 'pct_total' ? 'bg-slate-800 text-white' : 'border-slate-300'}">
+                        <div class="text-lg font-bold">${pctTxt(R.promedioPonderado(lista, c), 2)}</div>
+                        <div class="text-[10px] ${c === 'pct_total' ? 'text-slate-200' : 'text-slate-500'}">${t}</div>
+                    </div>`).join('')}
+            </div>
+        </div>`;
+}
+
+function htmlResumen() {
+    const filtrados = resultadosFiltrados();
+    const S = filtro.semana;
+    const actual = R.vigentes(filtrados, S);
+    const semanasConDatos = [...new Set(filtrados.map(r => r.semana))].filter(s => s < S).sort((a, b) => b - a);
+    const comp = filtro.comparar ?? semanasConDatos[0] ?? null;
+    const anterior = comp != null ? R.vigentes(filtrados, comp) : [];
+    const filas = actual.slice().sort((a, b) => b.semana - a.semana || String(a.subcontrata).localeCompare(String(b.subcontrata), 'es') || a.modelo.localeCompare(b.modelo));
+    return `
+        <div class="card p-4 mb-4">
+            <p class="text-[11px] text-slate-500 mb-3">Cada modelo y subcontrata con su <b>última auditoría</b> hasta la semana elegida. Los promedios se ponderan por número de elementos del modelo.</p>
+            <div class="flex flex-wrap gap-6">
+                ${comp != null ? tarjetasSemana(anterior, 'SEMANA ' + comp) : ''}
+                ${tarjetasSemana(actual, 'SEMANA ' + S)}
+            </div>
+        </div>
+        <div class="card p-0 overflow-x-auto">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left">
+                    <th class="p-2">Semana</th><th class="p-2">Subcontrata</th><th class="p-2">Código modelo</th><th class="p-2">Especialidad</th><th class="p-2">Descripción</th>
+                    <th class="p-2 text-right">% Parámetros</th><th class="p-2 text-right">% Presentaciones</th><th class="p-2 text-right">% Project Browser</th>
+                    <th class="p-2 text-right">% QA/QC</th><th class="p-2 text-right">% Nomenclatura</th><th class="p-2 text-right">% Total</th><th class="p-2"></th>
+                </tr></thead>
+                <tbody>
+                    ${filas.map(r => `
+                        <tr class="border-t hover:bg-slate-50">
+                            <td class="p-2">${sem(r.semana)}</td>
+                            <td class="p-2">${escapeHtml(r.subcontrata || '–')}</td>
+                            <td class="p-2 whitespace-nowrap"><a href="#" class="text-sky-700 hover:underline" onclick="event.preventDefault(); window.audVerModelo('${escapeHtml(r.modelo)}', '${escapeHtml(r.subcontrata)}')">${escapeHtml(r.modelo)}</a></td>
+                            <td class="p-2">${escapeHtml(r.especialidad || '–')}</td>
+                            <td class="p-2 max-w-[360px] truncate" title="${escapeHtml(r.descripcion || '')}">${escapeHtml(r.descripcion || '')}</td>
+                            <td class="p-2 text-right">${pctTxt(r.pct_parametros, 2)}</td>
+                            <td class="p-2 text-right">${pctTxt(r.pct_presentaciones, 2)}</td>
+                            <td class="p-2 text-right">${pctTxt(r.pct_browser, 2)}</td>
+                            <td class="p-2 text-right">${pctTxt(r.pct_qaqc, 2)}</td>
+                            <td class="p-2 text-right">${pctTxt(r.pct_nomenclatura, 2)}</td>
+                            <td class="p-2 text-right font-bold">${pctTxt(r.pct_total, 2)}</td>
+                            <td class="p-2 whitespace-nowrap text-right">
+                                ${r.origen === 'historial' ? '<span class="text-[10px] text-slate-400" title="Importado del Excel Resumen general">Excel</span>' : ''}
+                                ${esAdmin() ? `<button title="Eliminar este resultado" onclick="window.audEliminarResultado(${r.id})" class="ml-1 text-red-600 hover:text-red-800"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                            </td>
+                        </tr>`).join('')}
+                </tbody>
+            </table>
+        </div>`;
+}
+
+window.audVerModelo = (modelo, sub) => { filtro.modelo = modelo; filtro.subcontrata = sub || 'Sin subcontrata'; if (!sub) filtro.subcontrata = ''; vista = 'estatus'; dibujar(); };
+
+window.audEliminarResultado = async (id) => {
+    const r = cache.resultados.find(x => x.id === id);
+    if (!r || !confirm(`¿Eliminar el resultado de ${r.modelo} (${r.subcontrata || 'sin subcontrata'}) de la semana S${r.semana}? No se puede deshacer.`)) return;
+    const { error } = await supabaseClient.from('auditoria_resultados').delete().eq('id', id);
+    if (error) { toast('No se pudo eliminar: ' + error.message); return; }
+    toast('Resultado eliminado');
+    await cargar(true); dibujar();
+};
+
+// ---------------------------------------------------------------------
+// Vista: Estatus de gestión BIM
+// ---------------------------------------------------------------------
+function barrasHtml(items) {
+    return items.map(([nombre, v, extra]) => `
+        <div class="flex items-center gap-2 text-[11px] mb-1">
+            <span class="w-48 shrink-0 truncate text-slate-700" title="${escapeHtml(nombre)}">${escapeHtml(nombre)}</span>
+            <span class="flex-1 h-3 rounded bg-slate-100 overflow-hidden"><span class="block h-3 rounded" style="width:${v == null ? 0 : Math.min(100, Math.max(0, v * 100)).toFixed(1)}%;background:${colorTema('--chart-bar-1', '#0284c7')}"></span></span>
+            <span class="w-14 text-right font-semibold">${pctTxt(v)}</span>
+            ${extra ? `<span class="w-24 text-right text-slate-400">${extra}</span>` : ''}
+        </div>`).join('');
+}
+
+function htmlEstatus() {
+    const filtrados = resultadosFiltrados();
+    const S = filtro.semana;
+    const actual = R.vigentes(filtrados, S);
+    const titulo = filtro.modelo ? escapeHtml(filtro.modelo) : (filtro.subcontrata ? escapeHtml(filtro.subcontrata) : 'Todos los modelos');
+    const media = (campo) => R.promedioPonderado(actual, campo);
+    const mediaManual = (id) => R.promedioPonderado(actual, r => r.manual?.[id]);
+    const bloque = (b) => `
+        <div class="card p-3">
+            <h4 class="font-bold text-xs text-slate-800 mb-2 uppercase">${escapeHtml(b.nombre)}</h4>
+            ${barrasHtml(b.items.map(it => [it.nombre, mediaManual(it.id)]))}
+        </div>`;
+    const bl = (id) => R.BLOQUES.find(b => b.id === id);
+    return `
+        <div class="card p-4 mb-4">
+            <div class="flex flex-wrap justify-between gap-2 mb-3">
+                <h4 class="font-bold text-sm text-slate-800">Estatus de gestión BIM · ${titulo} · ${sem(S)}</h4>
+                <span class="text-[11px] text-slate-500">${actual.length} modelo(s) · ${actual.reduce((a, r) => a + R.pesoElementos(r), 0).toLocaleString('es-PE')} elementos</span>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-6 gap-2">
+                ${[['pct_presentaciones', '% Presentaciones'], ['pct_parametros', '% de parámetros'], ['pct_qaqc', '% QA/QC'], ['pct_browser', '% Project Browser'], ['pct_nomenclatura', '% Nomenclatura'], ['pct_total', '% Ponderado']].map(([c, t]) => `
+                    <div class="rounded-lg border p-2 text-center ${c === 'pct_total' ? 'bg-slate-800 text-white' : 'border-slate-300'}">
+                        <div class="text-lg font-bold">${pctTxt(media(c), 2)}</div><div class="text-[10px] ${c === 'pct_total' ? 'text-slate-200' : 'text-slate-500'}">${t}</div>
+                    </div>`).join('')}
+            </div>
+        </div>
+        <div class="grid md:grid-cols-2 gap-4 mb-4">
+            <div class="card p-3"><h4 class="font-bold text-xs text-slate-800 mb-2 uppercase">Avance acumulado semanal general</h4><div class="h-64"><canvas id="aud-linea"></canvas></div></div>
+            <div class="card p-3"><h4 class="font-bold text-xs text-slate-800 mb-2 uppercase">Resumen de avance de parámetros</h4><div class="h-64"><canvas id="aud-barras"></canvas></div></div>
+        </div>
+        <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+            ${bloque(bl('qaqc'))}${bloque(bl('browser'))}${bloque(bl('presentaciones'))}${bloque(bl('nomenclatura'))}
+        </div>`;
+}
+
+function serieSemanal() {
+    const filtrados = resultadosFiltrados();
+    const semanas = [...new Set(filtrados.map(r => r.semana))].filter(s => s <= filtro.semana).sort((a, b) => a - b);
+    return semanas.map(s => {
+        const l = R.vigentes(filtrados, s);
+        return {
+            s, total: R.promedioPonderado(l, 'pct_total'), parametros: R.promedioPonderado(l, 'pct_parametros'),
+            gestion: R.promedioPonderado(l, 'pct_gestion'), uniclass: R.promedioPonderado(l, 'pct_uniclass'), cobie: R.promedioPonderado(l, 'pct_cobie'),
+            valorizado: R.promedioPonderado(l.filter(r => r.semana === s), 'pct_valorizado_acum')
+        };
+    });
+}
+
+function graficasEstatus() {
+    if (!window.Chart) return;
+    const serie = serieSemanal();
+    const labels = serie.map(x => sem(x.s));
+    const p = (x) => x == null ? null : Math.round(x * 10000) / 100;
+    const struct = colorTema('--chart-line', '#0F1D30');
+    const etiquetasPct = { callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.y == null ? '–' : c.parsed.y.toFixed(2) + ' %'}` } };
+    const el1 = document.getElementById('aud-linea');
+    if (el1) state.charts.audlinea = new Chart(el1, {
+        type: 'line',
+        data: { labels, datasets: [
+            { label: '% ponderado por modelo', data: serie.map(x => p(x.total)), borderColor: struct, backgroundColor: struct, tension: 0.2, spanGaps: true },
+            { label: '% valorizado acumulado', data: serie.map(x => p(x.valorizado)), borderColor: '#dc2626', backgroundColor: '#dc2626', showLine: false, pointRadius: 6 }
+        ] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } }, tooltip: etiquetasPct },
+                   scales: { y: { min: 0, max: 100, ticks: { callback: v => v + ' %' } } } }
+    });
+    const el2 = document.getElementById('aud-barras');
+    if (el2) state.charts.audbarras = new Chart(el2, {
+        data: { labels, datasets: [
+            { type: 'line', label: '% de avance de parámetros', data: serie.map(x => p(x.parametros)), borderColor: '#15803D', backgroundColor: '#15803D', tension: 0.2, spanGaps: true, order: 0 },
+            { type: 'bar', label: '% avance parámetros CSII', data: serie.map(x => p(x.gestion)), backgroundColor: struct, stack: 'a', order: 1 },
+            { type: 'bar', label: '% avance Uniclass', data: serie.map(x => p(x.uniclass)), backgroundColor: '#F6D79B', stack: 'a', order: 1 },
+            { type: 'bar', label: '% avance COBie', data: serie.map(x => p(x.cobie)), backgroundColor: '#C9D8C5', stack: 'a', order: 1 }
+        ] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } }, tooltip: etiquetasPct },
+                   scales: { x: { stacked: true }, y: { stacked: true, min: 0, ticks: { callback: v => v + ' %' } } } }
+    });
+}
+
+// ---------------------------------------------------------------------
+// Vista: Llenado de parámetros
+// ---------------------------------------------------------------------
+function ordenParametro(nombre) {
+    const i = R.PARAMS_GESTION.findIndex(p => nombre === p.base || nombre.startsWith(p.base + '_') || nombre.startsWith(p.base + ' '));
+    const suf = parseInt((nombre.match(/[_ ](\d{1,2})$/) || [])[1] || '0', 10);
+    return (i < 0 ? 999 : i) * 100 + suf;
+}
+
+function agregarParametros(lista, campo) {
+    const acc = new Map();
+    lista.forEach(r => {
+        Object.entries(r[campo] || {}).forEach(([k, arr]) => {
+            const v = Array.isArray(arr) ? arr[0] : arr;
+            if (v == null || isNaN(v)) return;
+            const w = R.pesoElementos(r);
+            const a = acc.get(k) || { s: 0, w: 0, grupo: Array.isArray(arr) ? arr[4] : null, nc: 0 };
+            a.s += Number(v) * w; a.w += w; a.nc += Array.isArray(arr) ? (Number(arr[3]) || 0) : 0;
+            if (!a.grupo && Array.isArray(arr)) a.grupo = arr[4];
+            acc.set(k, a);
+        });
+    });
+    return [...acc.entries()].map(([k, a]) => ({ nombre: k, pct: a.w ? a.s / a.w : null, grupo: a.grupo, nc: a.nc }));
+}
+
+function areaDeParametro(nombre, grupo) {
+    if (grupo && R.AREAS.includes(grupo)) return grupo;
+    const p = R.PARAMS_GESTION.find(x => nombre === x.base || nombre.startsWith(x.base + '_') || nombre.startsWith(x.base + ' '));
+    return p ? p.area : 'BIM';
+}
+
+function htmlLlenado() {
+    const actual = R.vigentes(resultadosFiltrados(), filtro.semana);
+    const params = agregarParametros(actual, 'parametros');
+    const cobie = agregarParametros(actual, 'cobie');
+    const titulo = filtro.modelo ? escapeHtml(filtro.modelo) : (filtro.subcontrata ? escapeHtml(filtro.subcontrata) : 'Todos los modelos');
+    const tarjetasArea = R.AREAS.map(a => [a, R.promedioPonderado(actual, r => r.areas?.[a])]);
+    const tarjeta = (t, v, oscuro) => `<div class="rounded-lg border p-2 text-center ${oscuro ? 'bg-slate-800 text-white' : 'border-slate-300'}"><div class="text-lg font-bold">${pctTxt(v, 2)}</div><div class="text-[10px] ${oscuro ? 'text-slate-200' : 'text-slate-500'}">${t}</div></div>`;
+    const bloqueArea = (a) => {
+        const ps = params.filter(p => areaDeParametro(p.nombre, p.grupo) === a).sort((x, y) => ordenParametro(x.nombre) - ordenParametro(y.nombre));
+        if (!ps.length) return '';
+        return `<div class="card p-3"><h4 class="font-bold text-xs text-slate-800 mb-2 uppercase">Parámetros de gestión · ${R.NOMBRE_AREA[a]}</h4>${barrasHtml(ps.map(p => [p.nombre, p.pct, p.nc ? `N/C: ${p.nc}` : '']))}</div>`;
+    };
+    const grupoC = (g, t) => {
+        const ps = cobie.filter(p => (p.grupo || R.grupoCobie(p.nombre)) === g);
+        if (!ps.length) return '';
+        return `<div class="card p-3"><h4 class="font-bold text-xs text-slate-800 mb-2 uppercase">${t}</h4>${barrasHtml(ps.map(p => [p.nombre.replace(/^COBie\.|^Classification\.Uniclass\./, ''), p.pct, p.nc ? `N/C: ${p.nc}` : '']))}</div>`;
+    };
+    if (!params.length && !cobie.length) return aviso('Los resultados elegidos no tienen detalle por parámetro.');
+    return `
+        <div class="card p-4 mb-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-3">Estatus de llenado de parámetros · ${titulo} · ${sem(filtro.semana)}</h4>
+            <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
+                ${tarjetasArea.map(([a, v]) => tarjeta('% P. ' + R.NOMBRE_AREA[a], v)).join('')}
+                ${tarjeta('% COBie', R.promedioPonderado(actual, 'pct_cobie'))}
+                ${tarjeta('% Uniclass', R.promedioPonderado(actual, 'pct_uniclass'))}
+                ${tarjeta('% Avance parcial', R.promedioPonderado(actual, 'pct_gestion'), true)}
+            </div>
+            <p class="text-[10px] text-slate-500 mt-2">N/C = elementos cuya categoría no tiene el parámetro (no cuentan en el %).</p>
+        </div>
+        <div class="grid md:grid-cols-2 gap-4">
+            ${R.AREAS.map(bloqueArea).join('')}
+            ${grupoC('COBIE', 'COBie (Type y Component)')}
+            ${grupoC('UNICLASS', 'Uniclass 2015 y Assembly')}
+        </div>`;
+}
+
+// ---------------------------------------------------------------------
+// Compresión de borradores (gzip + base64)
+// ---------------------------------------------------------------------
+async function comprimir(texto) {
+    if (!window.CompressionStream) return { b64: btoa(unescape(encodeURIComponent(texto))), gz: false };
+    const stream = new Blob([texto]).stream().pipeThrough(new CompressionStream('gzip'));
+    const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return { b64: btoa(bin), gz: true };
+}
+
+async function descomprimir(a) {
+    const bin = atob(a.b64);
+    if (!a.gz) return decodeURIComponent(escape(bin));
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+}
+
+// ---------------------------------------------------------------------
+// Vista: Auditar
+// ---------------------------------------------------------------------
+function htmlAuditar() {
+    if (!puedeAuditar()) return aviso('Solo administradores, coordinadores y supervisores pueden auditar.');
+    if (!aud) return htmlInicioAuditoria();
+    return htmlAuditoriaEnCurso();
+}
+
+function htmlInicioAuditoria() {
+    const bs = cache.borradores || [];
+    return `
+        <div class="card p-4 mb-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-1">Nueva auditoría</h4>
+            <p class="text-[11px] text-slate-500 mb-3">Sube el CSV de parámetros de gestión (Param-Gest-…), el de COBie (Param-COBie-…) o ambos del mismo modelo. La web reconoce cada uno por sus columnas y lee la fecha del nombre del archivo.</p>
+            <label class="inline-flex items-center gap-2 px-4 py-2 btn-primary rounded cursor-pointer text-xs">
+                <i class="fa-solid fa-file-csv"></i> Elegir CSV
+                <input type="file" accept=".csv,text/csv" multiple class="hidden" onchange="window.audSubirCSV(this.files)">
+            </label>
+            <span id="aud-cargando" class="text-xs text-slate-500 ml-2"></span>
+        </div>
+        <div class="card p-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-1">Auditorías en curso (borradores)</h4>
+            <p class="text-[11px] text-slate-500 mb-3">El CSV queda guardado como borrador hasta que se valida. Los borradores con más de 7 días sin cambios se borran solos.</p>
+            ${bs.length ? `<table class="w-full text-xs"><thead><tr class="text-left"><th class="p-2">Modelo</th><th class="p-2">Subcontrata</th><th class="p-2">Archivos</th><th class="p-2">Último cambio</th><th class="p-2"></th></tr></thead><tbody>
+                ${bs.map(b => `<tr class="border-t"><td class="p-2">${escapeHtml(b.modelo || '–')}</td><td class="p-2">${escapeHtml(b.subcontrata || '–')}</td>
+                    <td class="p-2">${escapeHtml((b.estado?.archivos || []).join(', '))}</td><td class="p-2">${fmtHora(b.actualizado_en)}</td>
+                    <td class="p-2 text-right whitespace-nowrap"><button onclick="window.audContinuar(${b.id})" class="px-2 py-1 btn-primary rounded">Continuar</button>
+                    <button onclick="window.audDescartar(${b.id})" class="px-2 py-1 border rounded text-red-600 hover:bg-red-50">Descartar</button></td></tr>`).join('')}
+                </tbody></table>` : '<p class="text-xs text-slate-400">No hay auditorías en curso.</p>'}
+        </div>`;
+}
+
+async function leerArchivo(file) {
+    const texto = await file.text();
+    const csv = R.parseCSV(texto);
+    const tipo = R.tipoCSV(csv.headers);
+    return { tipo, nombre: file.name, fecha: R.fechaDeNombre(file.name), texto, csv };
+}
+
+window.audSubirCSV = async (files) => {
+    if (!files?.length || ocupado) return;
+    ocupado = true;
+    const span = document.getElementById('aud-cargando');
+    if (span) span.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Leyendo…';
+    try {
+        const nuevos = [];
+        for (const f of files) {
+            const a = await leerArchivo(f);
+            if (!a.tipo) { toast(`${f.name}: no tiene columnas CSII_ ni COBie. No se usó.`); continue; }
+            nuevos.push(a);
+        }
+        if (!nuevos.length) return;
+        if (!aud) aud = nuevaAuditoria();
+        nuevos.forEach(a => { aud.archivos = aud.archivos.filter(x => x.tipo !== a.tipo); aud.archivos.push(a); });
+        prepararModelo();
+        await guardarBorrador(true);
+        recalcular();
+    } catch (e) {
+        toast('No se pudo leer el CSV: ' + e.message);
+    } finally {
+        ocupado = false;
+        dibujar();
+    }
+};
+
+function nuevaAuditoria() {
+    return { borradorId: null, archivos: [], modelo: '', subcontrata: '', especialidad: '', descripcion: '', plantilla: R.plantillaCompleta(), plantillaOrigen: 'Por defecto',
+             manual: null, valorizado: null, observaciones: '', semanaOpcion: 'archivo', sel: null, gest: null, cobie: null, tablaTipo: 'gestion' };
+}
+
+const archivo = (tipo) => aud?.archivos.find(a => a.tipo === tipo) || null;
+
+/** Modelo común de los CSV, datos del catálogo y plantilla. */
+function prepararModelo() {
+    const modelos = new Map();
+    aud.archivos.forEach(a => R.modelosDe(a.csv).forEach(([m, n]) => modelos.set(m, Math.max(n, modelos.get(m) || 0))));
+    aud.modelos = [...modelos.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+    if (!aud.modelo || !aud.modelos.includes(aud.modelo)) aud.modelo = aud.modelos[0] || '';
+    const subs = subcontratasAud();
+    if (!aud.subcontrata && subs.length) aud.subcontrata = subs[0][0];
+    completarDatosModelo();
+}
+
+function completarDatosModelo() {
+    const info = modeloInfo(aud.modelo);
+    const ult = ultimoResultado(aud.modelo, aud.subcontrata) || ultimoResultado(aud.modelo, null);
+    if (!aud.especialidad) aud.especialidad = info?.especialidad || ult?.especialidad || '';
+    if (!aud.descripcion) aud.descripcion = info?.descripcion || ult?.descripcion || '';
+    if (aud.manual == null) {
+        aud.manual = { ...(ult?.manual || {}) };
+        aud.valorizado = ult?.pct_valorizado_acum ?? null;
+        aud.manualOrigen = ult ? `copiado de ${sem(ult.semana)}` : '';
+    }
+    if (!aud.plantillaTocada) aplicarUltimaPlantilla();
+}
+
+function ultimoResultado(modelo, sub) {
+    return cache.resultados
+        .filter(r => r.modelo === modelo && (sub == null || r.subcontrata === (sub || '')))
+        .sort((a, b) => b.semana - a.semana || String(b.auditado_en).localeCompare(String(a.auditado_en)))[0] || null;
+}
+
+function aplicarUltimaPlantilla() {
+    const ult = cache.resultados
+        .filter(r => r.modelo === aud.modelo && r.subcontrata === (aud.subcontrata || '') && r.origen === 'csv' && r.config && Object.keys(r.config).length)
+        .sort((a, b) => b.semana - a.semana)[0];
+    if (ult) { aud.plantilla = R.plantillaCompleta(ult.config); aud.plantillaOrigen = `Última usada (${sem(ult.semana)})`; }
+    else { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; }
+}
+
+function subcontratasAud() {
+    const m = new Map();
+    aud.archivos.forEach(a => R.subcontratasDe(a.csv, aud.modelo).forEach(([s, n]) => m.set(s, Math.max(n, m.get(s) || 0))));
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+function recalcular() {
+    if (!aud) return;
+    const listas = cache.config?.listas || {};
+    const g = archivo('gestion'), c = archivo('cobie');
+    const opts = { modelo: aud.modelo, subcontrata: aud.subcontrata, plantilla: aud.plantilla, listas };
+    aud.gest = g ? R.evaluarGestion(g.csv, opts) : null;
+    aud.cobie = c ? R.evaluarCobie(c.csv, opts) : null;
+    aud.nc = R.resumenNC(aud.gest, aud.cobie);
+}
+
+function fechaArchivo() { return aud.archivos.map(a => a.fecha).filter(Boolean).sort().pop() || null; }
+
+function semanaElegida() {
+    const fa = fechaArchivo();
+    const fecha = aud.semanaOpcion === 'hoy' || !fa ? hoyLima() : fa;
+    return { fecha, semana: R.semanaDeFecha(fecha) };
+}
+
+function valoresManuales() {
+    const m = {};
+    R.ITEMS_MANUALES.forEach(it => { const v = aud.manual?.[it.id]; if (v != null && v !== '') m[it.id] = Number(v); });
+    return m;
+}
+
+function htmlAuditoriaEnCurso() {
+    const g = archivo('gestion'), c = archivo('cobie');
+    const pesos = cache.config?.pesos || {};
+    const tot = R.calcularTotales({ gestion: aud.gest?.pct ?? null, cobie: aud.cobie?.pctCobie ?? null, uniclass: aud.cobie?.pctUniclass ?? null, ...valoresManuales() }, pesos);
+    const subs = subcontratasAud();
+    const fa = fechaArchivo();
+    const hoy = hoyLima();
+    const { semana } = semanaElegida();
+    const existe = cache.resultados.find(r => r.semana === semana && r.modelo === aud.modelo && r.subcontrata === (aud.subcontrata || ''));
+    const maxSuf = g ? R.maxSufijo(g.csv.headers) : 0;
+    const tarjeta = (t, v, oscuro) => `<div class="rounded-lg border p-2 text-center ${oscuro ? 'bg-slate-800 text-white' : 'border-slate-300'}"><div class="text-lg font-bold">${pctTxt(v)}</div><div class="text-[10px] ${oscuro ? 'text-slate-200' : 'text-slate-500'}">${t}</div></div>`;
+    return `
+        <div class="card p-4 mb-4">
+            <div class="flex flex-wrap justify-between gap-2 items-start">
+                <div>
+                    <h4 class="font-bold text-sm text-slate-800">Auditoría en curso · ${escapeHtml(aud.modelo || 'sin modelo')}</h4>
+                    <p class="text-[11px] text-slate-500">${aud.archivos.map(a => `<i class="fa-solid fa-file-csv"></i> ${escapeHtml(a.nombre)} (${a.tipo === 'gestion' ? 'gestión' : 'COBie'}, ${a.csv.rows.length.toLocaleString('es-PE')} elementos)`).join(' · ')}</p>
+                </div>
+                <div class="flex flex-wrap gap-2 text-xs">
+                    <label class="px-3 py-1.5 border rounded cursor-pointer hover:bg-slate-50"><i class="fa-solid fa-plus"></i> ${g && c ? 'Reemplazar CSV' : (g ? 'Agregar CSV de COBie' : 'Agregar CSV de gestión')}
+                        <input type="file" accept=".csv,text/csv" multiple class="hidden" onchange="window.audSubirCSV(this.files)"></label>
+                    <button onclick="window.audGuardarBorrador()" class="px-3 py-1.5 border rounded hover:bg-slate-50"><i class="fa-solid fa-floppy-disk"></i> Guardar borrador</button>
+                    <button onclick="window.audSalir()" class="px-3 py-1.5 border rounded hover:bg-slate-50">Salir (queda el borrador)</button>
+                    <button onclick="window.audDescartar(${aud.borradorId || 'null'})" class="px-3 py-1.5 border rounded text-red-600 hover:bg-red-50">Descartar</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid lg:grid-cols-3 gap-4 mb-4">
+            <div class="card p-4 text-xs space-y-2">
+                <h4 class="font-bold text-sm text-slate-800">1 · Datos del modelo</h4>
+                ${aud.modelos.length > 1 ? `<label class="block">Modelo (el CSV trae ${aud.modelos.length})<select onchange="window.audCampo('modelo', this.value)" class="w-full border rounded px-2 py-1">${aud.modelos.map(m => `<option ${m === aud.modelo ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select></label>` : `<p><b>Modelo:</b> ${escapeHtml(aud.modelo)}</p>`}
+                <label class="block">Especialidad<input value="${escapeHtml(aud.especialidad)}" onchange="window.audCampo('especialidad', this.value)" class="w-full border rounded px-2 py-1" list="aud-especialidades"></label>
+                <datalist id="aud-especialidades">${[...new Set(cache.resultados.map(r => r.especialidad).filter(Boolean))].sort().map(e => `<option value="${escapeHtml(e)}">`).join('')}</datalist>
+                <label class="block">Descripción<input value="${escapeHtml(aud.descripcion)}" onchange="window.audCampo('descripcion', this.value)" class="w-full border rounded px-2 py-1"></label>
+                <label class="block">Subcontrata auditada
+                    <input value="${escapeHtml(aud.subcontrata)}" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1" list="aud-subs"></label>
+                <datalist id="aud-subs">${subs.map(([s]) => `<option value="${escapeHtml(s)}">`).join('')}${[...new Set(cache.resultados.map(r => r.subcontrata).filter(Boolean))].map(s => `<option value="${escapeHtml(s)}">`).join('')}</datalist>
+                ${subs.length ? `<p class="text-[10px] text-slate-500">En el CSV: ${subs.map(([s, n]) => `${escapeHtml(s)} (${n})`).join(', ')}</p>` : ''}
+                <label class="flex items-center gap-2"><input type="checkbox" ${aud.plantilla.filtrar_subcontrata ? 'checked' : ''} onchange="window.audPlantilla('filtrar_subcontrata', this.checked)"> Evaluar solo los elementos con CSII_SUBCONTRATISTA = subcontrata auditada</label>
+                <p class="text-[10px] text-slate-500"><b>Fecha del archivo:</b> ${fa ? `${fmtDate(fa)} → ${sem(R.semanaDeFecha(fa))}` : 'el nombre no trae fecha (aammdd)'}</p>
+            </div>
+
+            <div class="card p-4 text-xs space-y-2">
+                <h4 class="font-bold text-sm text-slate-800">2 · Plantilla de auditoría</h4>
+                <p><b>Aplicada:</b> ${escapeHtml(aud.plantillaOrigen)}</p>
+                <label class="block">Cargar otra
+                    <select onchange="window.audCargarPlantilla(this.value)" class="w-full border rounded px-2 py-1">
+                        <option value="">— elegir —</option>
+                        <option value="__ultima">Última usada para este modelo y subcontrata</option>
+                        <option value="__defecto">Por defecto</option>
+                        ${cache.plantillas.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join('')}
+                    </select></label>
+                <label class="block">Evaluar sufijos hasta
+                    <select onchange="window.audPlantilla('sufijos_max', this.value)" class="w-full border rounded px-2 py-1">
+                        ${Array.from({ length: Math.max(maxSuf, aud.plantilla.sufijos_max) + 1 }, (_, i) => `<option value="${i}" ${i === aud.plantilla.sufijos_max ? 'selected' : ''}>${i === 0 ? '0 · solo el parámetro base' : `_${i}` + (i === 1 ? ' (base y _1)' : ` (base y _1 a _${i})`)}</option>`).join('')}
+                    </select></label>
+                <p class="text-[10px] text-slate-500">Sufijos = procesos no modelados del mismo elemento (instalación, pruebas, pintura…). Misma regla y área que el base; "n/a" cumple, vacío no cumple.</p>
+                <div class="flex gap-1"><input id="aud-nombre-plantilla" placeholder="Nombre / etiqueta (p. ej. Arquitectura - acabados)" class="flex-1 border rounded px-2 py-1">
+                    <button onclick="window.audGuardarPlantilla()" class="px-2 py-1 bg-amber-400 text-slate-900 rounded font-semibold">Guardar plantilla</button></div>
+                <p class="text-[10px] text-slate-500">Al validar, la plantilla queda además como "última usada" de este modelo y subcontrata.</p>
+            </div>
+
+            <div class="card p-4 text-xs">
+                <h4 class="font-bold text-sm text-slate-800 mb-2">Resultado</h4>
+                <div class="grid grid-cols-2 gap-2">
+                    ${tarjeta('Gestión (avance parcial)', aud.gest?.pct)}
+                    ${tarjeta('COBie', aud.cobie?.pctCobie)}
+                    ${tarjeta('Uniclass', aud.cobie?.pctUniclass)}
+                    ${tarjeta('% Parámetros', tot.pct_parametros, true)}
+                </div>
+                <div class="grid grid-cols-5 gap-1 mt-2">${R.AREAS.map(a => `<div class="text-center rounded bg-slate-100 p-1"><div class="font-bold">${pctTxt(aud.gest?.areas?.[a], 0)}</div><div class="text-[9px] text-slate-500">${R.NOMBRE_AREA[a]}</div></div>`).join('')}</div>
+                <p class="text-[10px] text-slate-500 mt-2">Elementos evaluados: gestión ${aud.gest ? aud.gest.elementos.toLocaleString('es-PE') : '–'} · COBie ${aud.cobie ? aud.cobie.elementos.toLocaleString('es-PE') : '–'} · celdas N/C: ${aud.nc?.nc || 0}</p>
+                <p class="text-[10px] text-slate-500">% Total ponderado (con el bloque manual): <b>${pctTxt(tot.pct_total, 2)}</b></p>
+            </div>
+        </div>
+
+        <div class="card p-4 mb-4">
+            <div class="flex flex-wrap gap-2 items-center mb-2">
+                <h4 class="font-bold text-sm text-slate-800 mr-2">3 · Revisar parámetros</h4>
+                ${g ? `<button onclick="window.audTabla('gestion')" class="px-3 py-1 text-xs rounded-full ${aud.tablaTipo === 'gestion' ? 'bg-sky-600 text-white' : 'bg-slate-100'}">Gestión CSII</button>` : ''}
+                ${c ? `<button onclick="window.audTabla('cobie')" class="px-3 py-1 text-xs rounded-full ${aud.tablaTipo === 'cobie' ? 'bg-sky-600 text-white' : 'bg-slate-100'}">COBie / Uniclass</button>` : ''}
+                <span class="text-[10px] text-slate-500">Marca o desmarca qué se evalúa. Clic en un parámetro para ver los elementos que fallan.</span>
+            </div>
+            ${htmlTablaParametros()}
+            <div id="aud-fallas">${htmlFallas()}</div>
+        </div>
+
+        <div class="card p-4 mb-4">
+            <h4 class="font-bold text-sm text-slate-800 mb-1">4 · Bloque manual</h4>
+            <p class="text-[10px] text-slate-500 mb-3">En % (0 a 100). ${aud.manualOrigen ? `Valores ${escapeHtml(aud.manualOrigen)}: revísalos.` : ''} Los ítems "0 o 100" son cumple / no cumple.</p>
+            <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                ${R.BLOQUES.filter(b => b.id !== 'parametros').map(b => `
+                    <div><h5 class="font-semibold text-slate-700 mb-1">${escapeHtml(b.nombre)} <span class="text-slate-400 font-normal">${pctTxt(tot[b.campo])}</span></h5>
+                    ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}${it.binario ? ' <span class="text-slate-400">(0 o 100)</span>' : ''}</span>
+                        <input type="number" min="0" max="100" step="0.1" value="${aud.manual?.[it.id] == null ? '' : +(aud.manual[it.id] * 100).toFixed(2)}" onchange="window.audManual('${it.id}', this.value)" class="w-20 border rounded px-1 py-0.5 text-right"></label>
+                        ${it.id === 'categorias_no_asignadas' && aud.nc?.total ? `<p class="text-[10px] text-slate-500 mb-1">Según N/C del CSV: ${pctTxt(aud.nc.sugerencia)} <button class="text-sky-700 underline" onclick="window.audManual('categorias_no_asignadas', ${(aud.nc.sugerencia * 100).toFixed(2)})">usar</button></p>` : ''}`).join('')}</div>`).join('')}
+            </div>
+            <div class="grid md:grid-cols-2 gap-4 mt-3 text-xs">
+                <label class="flex items-center justify-between gap-2">% valorizado acumulado (punto rojo de la curva)
+                    <input type="number" min="0" max="100" step="0.1" value="${aud.valorizado == null ? '' : +(aud.valorizado * 100).toFixed(2)}" onchange="window.audCampo('valorizado', this.value)" class="w-20 border rounded px-1 py-0.5 text-right"></label>
+                <label class="block">Observaciones<textarea onchange="window.audCampo('observaciones', this.value)" class="w-full border rounded px-2 py-1" rows="2">${escapeHtml(aud.observaciones || '')}</textarea></label>
+            </div>
+        </div>
+
+        <div class="card p-4 mb-4 text-xs">
+            <h4 class="font-bold text-sm text-slate-800 mb-2">5 · Validar y guardar</h4>
+            <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
+            <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
+            ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
+            <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
+            <button onclick="window.audValidar()" class="px-4 py-2 btn-primary rounded font-semibold" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
+        </div>`;
+}
+
+function filasTabla() {
+    if (aud.tablaTipo === 'cobie') return aud.cobie?.params || [];
+    return aud.gest?.params || [];
+}
+
+function htmlTablaParametros() {
+    const ps = filasTabla();
+    if (!ps.length) return '<p class="text-xs text-slate-400">Sin datos.</p>';
+    const esG = aud.tablaTipo !== 'cobie';
+    const mostrar = esG ? ps.filter(p => p.evaluado || p.sufijo <= Math.max(aud.plantilla.sufijos_max, 0) || p.sufijo === 0 || p.sufijo === aud.plantilla.sufijos_max + 1) : ps;
+    return `
+        <div class="overflow-x-auto max-h-[480px] overflow-y-auto border rounded">
+        <table class="w-full text-xs">
+            <thead class="sticky top-0"><tr class="text-left"><th class="p-1.5">Evaluar</th><th class="p-1.5">Parámetro</th><th class="p-1.5">${esG ? 'Área' : 'Grupo'}</th><th class="p-1.5">Regla</th>
+                <th class="p-1.5">Cumple</th><th class="p-1.5 text-right">Cumplen</th><th class="p-1.5 text-right">N/C</th><th class="p-1.5 text-right">Fallan</th></tr></thead>
+            <tbody>
+            ${mostrar.map(p => {
+                const sel = aud.sel && aud.sel.col === p.col && aud.sel.tipo === aud.tablaTipo;
+                const regla = esG ? (R.TEXTO_REGLA[p.regla] + (p.lista ? ` (${R.NOMBRE_LISTA[p.lista]})` : '') + (p.sufijo > 0 ? ' · n/a cumple' : '')) : R.TEXTO_REGLA.cobie;
+                return `<tr class="border-t ${sel ? 'bg-amber-50' : 'hover:bg-slate-50'} ${p.evaluado ? '' : 'text-slate-400'} cursor-pointer" onclick="window.audSel('${encodeURIComponent(p.col)}')">
+                    <td class="p-1.5" onclick="event.stopPropagation()"><input type="checkbox" ${p.evaluado ? 'checked' : ''} onchange="window.audToggle('${encodeURIComponent(p.col)}')"></td>
+                    <td class="p-1.5 whitespace-nowrap font-medium">${escapeHtml(p.col)}</td>
+                    <td class="p-1.5">${escapeHtml(esG ? R.NOMBRE_AREA[p.area] : (p.grupo === 'COBIE' ? 'COBie' : 'Uniclass'))}</td>
+                    <td class="p-1.5 text-[10px]">${escapeHtml(p.evaluado ? regla : p.motivoNoEval)}</td>
+                    <td class="p-1.5">${p.evaluado ? `<span class="inline-block w-28 h-2.5 bg-slate-100 rounded align-middle"><span class="block h-2.5 rounded" style="width:${((p.pct || 0) * 100).toFixed(1)}%;background:${colorTema('--chart-bar-1', '#0284c7')}"></span></span> ${pctTxt(p.pct)}` : '–'}</td>
+                    <td class="p-1.5 text-right">${p.evaluado ? p.cumple.toLocaleString('es-PE') + ' / ' + p.total.toLocaleString('es-PE') : ''}</td>
+                    <td class="p-1.5 text-right">${p.evaluado && p.nc ? p.nc.toLocaleString('es-PE') : ''}</td>
+                    <td class="p-1.5 text-right ${p.nFallas ? 'text-red-600 font-semibold' : ''}">${p.evaluado ? p.nFallas.toLocaleString('es-PE') : ''}</td>
+                </tr>`;
+            }).join('')}
+            </tbody>
+        </table></div>`;
+}
+
+function htmlFallas() {
+    if (!aud.sel) return '';
+    const p = filasTabla().find(x => x.col === aud.sel.col);
+    if (!p || !p.evaluado) return '';
+    if (!p.nFallas) return `<p class="text-xs text-emerald-700 mt-3">✓ ${escapeHtml(p.col)}: todos los elementos evaluados cumplen.</p>`;
+    const resumen = new Map();
+    p.fallas.forEach(f => { const k = `${f.motivo} · ${f.valor || 'vacío'}`; resumen.set(k, (resumen.get(k) || 0) + 1); });
+    return `
+        <div class="mt-3">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+                <h5 class="font-semibold text-xs text-slate-800">Elementos que fallan · ${escapeHtml(p.col)} (${p.nFallas.toLocaleString('es-PE')})</h5>
+                <button onclick="window.audDescargarFallas()" class="text-xs px-2 py-1 border rounded hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar todas (CSV)</button>
+            </div>
+            <p class="text-[10px] text-slate-500 mb-1">Más frecuentes${p.fallas.length < p.nFallas ? ` (en los primeros ${p.fallas.length})` : ''}: ${[...resumen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${escapeHtml(k)} (${n})`).join(' · ')}</p>
+            <div class="overflow-x-auto max-h-64 overflow-y-auto border rounded">
+            <table class="w-full text-xs"><thead class="sticky top-0"><tr class="text-left"><th class="p-1.5">ID</th><th class="p-1.5">Categoría</th><th class="p-1.5">Familia</th><th class="p-1.5">Tipo</th><th class="p-1.5">Valor</th><th class="p-1.5">Motivo</th></tr></thead>
+            <tbody>${p.fallas.slice(0, 100).map(f => `<tr class="border-t"><td class="p-1.5">${escapeHtml(f.id)}</td><td class="p-1.5">${escapeHtml(f.categoria)}</td><td class="p-1.5">${escapeHtml(f.familia)}</td><td class="p-1.5">${escapeHtml(f.tipo)}</td><td class="p-1.5">${f.valor ? escapeHtml(f.valor) : '<i class="text-slate-400">vacío</i>'}</td><td class="p-1.5 text-red-600">${escapeHtml(f.motivo)}</td></tr>`).join('')}</tbody></table></div>
+            ${p.nFallas > 100 ? `<p class="text-[10px] text-slate-500 mt-1">Se muestran 100; descarga el CSV para verlos todos.</p>` : ''}
+        </div>`;
+}
+
+window.audTabla = (t) => { aud.tablaTipo = t; aud.sel = null; dibujar(); };
+window.audSel = (col) => { col = decodeURIComponent(col); aud.sel = (aud.sel?.col === col && aud.sel?.tipo === aud.tablaTipo) ? null : { col, tipo: aud.tablaTipo }; dibujar(); };
+
+window.audToggle = (col) => {
+    col = decodeURIComponent(col);
+    const p = filasTabla().find(x => x.col === col);
+    if (!p) return;
+    const pl = aud.plantilla;
+    const quitar = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); };
+    if (p.evaluado) {
+        if (aud.tablaTipo !== 'cobie' && p.sufijo === 0 && pl.activar.includes(p.base)) quitar(pl.activar, p.base);
+        else if (pl.forzar.includes(col)) quitar(pl.forzar, col);
+        else pl.desactivar.push(col);
+    } else if (p.motivoNoEval === 'desmarcado') quitar(pl.desactivar, col);
+    else if (p.motivoNoEval === 'no se evalúa por defecto') pl.activar.push(p.base);
+    else if (p.motivoNoEval.startsWith('sufijo mayor')) pl.sufijos_max = p.sufijo;
+    else if (p.motivoNoEval.startsWith('columna vacía')) pl.forzar.push(col);
+    aud.plantillaTocada = true;
+    aud.plantillaOrigen = aud.plantillaOrigen.replace(/ \(modificada\)$/, '') + ' (modificada)';
+    recalcular(); dibujar();
+};
+
+window.audPlantilla = (k, v) => {
+    aud.plantilla[k] = k === 'sufijos_max' ? parseInt(v, 10) : v;
+    aud.plantillaTocada = true;
+    aud.plantillaOrigen = aud.plantillaOrigen.replace(/ \(modificada\)$/, '') + ' (modificada)';
+    recalcular(); dibujar();
+};
+
+window.audCargarPlantilla = (v) => {
+    if (!v) return;
+    if (v === '__ultima') { aplicarUltimaPlantilla(); aud.plantillaTocada = false; }
+    else if (v === '__defecto') { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; aud.plantillaTocada = true; }
+    else {
+        const p = cache.plantillas.find(x => String(x.id) === String(v));
+        if (p) { aud.plantilla = R.plantillaCompleta(p.config); aud.plantillaOrigen = 'Plantilla: ' + p.nombre; aud.plantillaTocada = true; }
+    }
+    recalcular(); dibujar();
+};
+
+window.audGuardarPlantilla = async () => {
+    const nombre = document.getElementById('aud-nombre-plantilla')?.value.trim();
+    if (!nombre) { toast('Escribe un nombre o etiqueta para la plantilla.'); return; }
+    const { error } = await supabaseClient.from('auditoria_plantillas')
+        .upsert({ nombre, config: aud.plantilla, actualizado_en: new Date().toISOString() }, { onConflict: 'nombre' });
+    if (error) { toast('No se pudo guardar la plantilla: ' + error.message); return; }
+    const { data } = await supabaseClient.from('auditoria_plantillas').select('*').order('nombre');
+    cache.plantillas = data || [];
+    aud.plantillaOrigen = 'Plantilla: ' + nombre;
+    toast('Plantilla guardada');
+    dibujar();
+};
+
+window.audCampo = (k, v) => {
+    if (k === 'valorizado') aud.valorizado = v === '' ? null : Math.max(0, Math.min(100, Number(v))) / 100;
+    else aud[k] = v;
+    if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; prepararModelo(); }
+    if (k === 'subcontrata') { if (!aud.plantillaTocada) aplicarUltimaPlantilla(); }
+    if (['modelo', 'subcontrata'].includes(k)) recalcular();
+    dibujar();
+};
+
+window.audManual = (id, v) => {
+    if (!aud.manual) aud.manual = {};
+    if (v === '' || v == null) delete aud.manual[id];
+    else aud.manual[id] = Math.max(0, Math.min(100, Number(v))) / 100;
+    dibujar();
+};
+
+window.audDescargarFallas = () => {
+    if (!aud.sel) return;
+    const listas = cache.config?.listas || {};
+    const opts = { modelo: aud.modelo, subcontrata: aud.subcontrata, plantilla: aud.plantilla, listas, maxFallas: Infinity };
+    const ev = aud.sel.tipo === 'cobie' ? R.evaluarCobie(archivo('cobie').csv, opts) : R.evaluarGestion(archivo('gestion').csv, opts);
+    const p = ev.params.find(x => x.col === aud.sel.col);
+    if (!p) return;
+    const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+    const csv = '﻿' + ['ID,Categoría,Familia,Tipo,Parámetro,Valor,Motivo', ...p.fallas.map(f => [f.id, f.categoria, f.familia, f.tipo, p.col, f.valor, f.motivo].map(q).join(','))].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `Fallas_${idSeguro(aud.modelo)}_${idSeguro(p.col)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+
+// ---- Borradores ----
+async function guardarBorrador(silencioso = false) {
+    if (!aud) return;
+    const archivos = [];
+    for (const a of aud.archivos) {
+        const z = await comprimir(a.texto);
+        archivos.push({ tipo: a.tipo, nombre: a.nombre, fecha: a.fecha, b64: z.b64, gz: z.gz });
+    }
+    const estado = {
+        archivos: aud.archivos.map(a => a.nombre), especialidad: aud.especialidad, descripcion: aud.descripcion, plantilla: aud.plantilla,
+        plantillaOrigen: aud.plantillaOrigen, plantillaTocada: !!aud.plantillaTocada, manual: aud.manual, manualOrigen: aud.manualOrigen,
+        valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion
+    };
+    const fila = { modelo: aud.modelo, subcontrata: aud.subcontrata, archivos, estado, actualizado_en: new Date().toISOString() };
+    let res;
+    if (aud.borradorId) res = await supabaseClient.from('auditoria_borradores').update(fila).eq('id', aud.borradorId).select('id').maybeSingle();
+    else res = await supabaseClient.from('auditoria_borradores').insert(fila).select('id').maybeSingle();
+    if (res.error) { toast('No se pudo guardar el borrador: ' + res.error.message); return false; }
+    if (res.data?.id) aud.borradorId = res.data.id;
+    await refrescarBorradores();
+    if (!silencioso) toast('Borrador guardado');
+    return true;
+}
+
+async function refrescarBorradores() {
+    const { data } = await supabaseClient.from('auditoria_borradores')
+        .select('id, modelo, subcontrata, estado, creado_por, creado_en, actualizado_en').order('actualizado_en', { ascending: false });
+    cache.borradores = data || [];
+}
+
+window.audGuardarBorrador = async () => { await guardarBorrador(false); dibujar(); };
+window.audSalir = async () => { await guardarBorrador(true); aud = null; dibujar(); };
+
+window.audContinuar = async (id) => {
+    if (ocupado) return;
+    ocupado = true;
+    try {
+        const { data, error } = await supabaseClient.from('auditoria_borradores').select('*').eq('id', id).maybeSingle();
+        if (error || !data) { toast('No se encontró el borrador.'); return; }
+        const a = nuevaAuditoria();
+        a.borradorId = data.id;
+        for (const f of data.archivos || []) {
+            const texto = await descomprimir(f);
+            a.archivos.push({ tipo: f.tipo, nombre: f.nombre, fecha: f.fecha, texto, csv: R.parseCSV(texto) });
+        }
+        const e = data.estado || {};
+        Object.assign(a, { modelo: data.modelo || '', subcontrata: data.subcontrata || '', especialidad: e.especialidad || '', descripcion: e.descripcion || '',
+            plantilla: R.plantillaCompleta(e.plantilla), plantillaOrigen: e.plantillaOrigen || 'Por defecto', plantillaTocada: e.plantillaTocada ?? true,
+            manual: e.manual ?? null, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo' });
+        aud = a;
+        prepararModelo();
+        recalcular();
+    } catch (err) {
+        toast('No se pudo abrir el borrador: ' + err.message);
+    } finally { ocupado = false; dibujar(); }
+};
+
+window.audDescartar = async (id) => {
+    if (!confirm('¿Descartar esta auditoría? Se borra el CSV y no se guarda ningún resultado.')) return;
+    if (id) {
+        const { error } = await supabaseClient.from('auditoria_borradores').delete().eq('id', id);
+        if (error) { toast('No se pudo descartar: ' + error.message); return; }
+    }
+    if (aud && (!id || aud.borradorId === id)) aud = null;
+    await refrescarBorradores();
+    dibujar();
+};
+
+window.audValidar = async () => {
+    if (!aud || ocupado) return;
+    if (!aud.modelo) { toast('Falta el modelo.'); return; }
+    const { fecha, semana } = semanaElegida();
+    const sub = (aud.subcontrata || '').trim();
+    const existe = cache.resultados.find(r => r.semana === semana && r.modelo === aud.modelo && r.subcontrata === sub);
+    if (!confirm(`Guardar el resultado de ${aud.modelo}${sub ? ' · ' + sub : ''} en ${sem(semana)}?${existe ? '\nReemplaza el resultado que ya existe en esa semana.' : ''}\nEl CSV se borrará.`)) return;
+    ocupado = true;
+    try {
+        const base = R.armarResultado({ gest: aud.gest, cobie: aud.cobie, manual: valoresManuales(), pesos: cache.config?.pesos || {} });
+        const fila = {
+            ...base, semana, fecha, modelo: aud.modelo, subcontrata: sub,
+            especialidad: aud.especialidad?.trim() || null, descripcion: aud.descripcion?.trim() || null,
+            pct_valorizado_acum: aud.valorizado, config: aud.plantilla, observaciones: aud.observaciones?.trim() || null,
+            origen: 'csv', auditado_por: state.currentUser?.id || null, auditado_en: new Date().toISOString()
+        };
+        const { error } = await supabaseClient.from('auditoria_resultados').upsert(fila, { onConflict: 'semana,modelo,subcontrata' });
+        if (error) { toast('No se pudo guardar: ' + error.message); return; }
+        if (aud.especialidad || aud.descripcion) {
+            await supabaseClient.from('auditoria_modelos').upsert({ codigo: aud.modelo, especialidad: aud.especialidad?.trim() || null, descripcion: aud.descripcion?.trim() || null, actualizado_en: new Date().toISOString() }, { onConflict: 'codigo' });
+        }
+        if (aud.borradorId) await supabaseClient.from('auditoria_borradores').delete().eq('id', aud.borradorId);
+        toast(`Resultado guardado en ${sem(semana)}`);
+        filtro = { ...filtro, semana, modelo: aud.modelo, subcontrata: sub || '', especialidad: '' };
+        aud = null;
+        await cargar(true);
+        filtro.semana = semana;
+        vista = 'estatus';
+    } finally { ocupado = false; dibujar(); }
+};
+
+// ---------------------------------------------------------------------
+// Vista: Configuración
+// ---------------------------------------------------------------------
+function htmlConfig() {
+    const pesos = cache.config?.pesos || {};
+    const listas = cache.config?.listas || {};
+    const editar = esAdmin();
+    const suma = R.sumaPesos(pesos);
+    return `
+        <div class="grid lg:grid-cols-2 gap-4">
+            <div class="card p-4 text-xs">
+                <h4 class="font-bold text-sm text-slate-800 mb-1">Pesos del % ponderado</h4>
+                <p class="text-[10px] text-slate-500 mb-2">Mismos pesos del Excel "Resumen general". ${editar ? 'Deben sumar 100 %.' : 'Solo un administrador los edita.'}</p>
+                ${R.BLOQUES.map(b => `<h5 class="font-semibold text-slate-700 mt-2">${escapeHtml(b.nombre)} <span class="text-slate-400 font-normal">${(b.items.reduce((a, it) => a + (Number(pesos[it.id]) || 0), 0) * 100).toFixed(0)} %</span></h5>
+                    ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-0.5"><span class="text-slate-600">${escapeHtml(it.nombre)}</span>
+                        <input type="number" step="0.5" min="0" max="100" data-peso="${it.id}" value="${+((Number(pesos[it.id]) || 0) * 100).toFixed(2)}" ${editar ? '' : 'disabled'} class="w-20 border rounded px-1 py-0.5 text-right"></label>`).join('')}`).join('')}
+                <p class="mt-2 font-semibold ${Math.abs(suma - 1) > 0.0001 ? 'text-red-600' : 'text-emerald-700'}">Suma actual: ${(suma * 100).toFixed(2)} %</p>
+                ${editar ? `<button onclick="window.audGuardarPesos()" class="mt-2 px-3 py-1.5 btn-primary rounded">Guardar pesos</button>
+                    <p class="text-[10px] text-slate-500 mt-1">Los resultados ya guardados no se recalculan.</p>` : ''}
+            </div>
+            <div class="card p-4 text-xs">
+                <h4 class="font-bold text-sm text-slate-800 mb-1">Listas de validación</h4>
+                <p class="text-[10px] text-slate-500 mb-2">Un valor por línea. Se compara sin distinguir mayúsculas ni espacios extra. ${editar ? '' : 'Solo un administrador las edita.'}</p>
+                ${Object.keys(R.NOMBRE_LISTA).map(k => `<label class="block mb-2"><span class="font-semibold text-slate-700">${R.NOMBRE_LISTA[k]}</span> <span class="text-slate-400">(${(listas[k] || []).length})</span>
+                    <textarea data-lista="${k}" rows="4" ${editar ? '' : 'disabled'} class="w-full border rounded px-2 py-1 font-mono text-[11px]">${escapeHtml((listas[k] || []).join('\n'))}</textarea></label>`).join('')}
+                ${editar ? `<button onclick="window.audGuardarListas()" class="px-3 py-1.5 btn-primary rounded">Guardar listas</button>` : ''}
+            </div>
+            <div class="card p-4 text-xs">
+                <h4 class="font-bold text-sm text-slate-800 mb-1">Plantillas de auditoría</h4>
+                <p class="text-[10px] text-slate-500 mb-2">Pasos guardados por etiqueta: parámetros evaluados, sufijos y filtro por subcontrata.</p>
+                ${cache.plantillas.length ? `<table class="w-full"><tbody>${cache.plantillas.map(p => `<tr class="border-t"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
+                    <td class="p-1.5 text-slate-500">sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
+                    <td class="p-1.5 text-right">${puedeAuditar() ? `<button onclick="window.audEliminarPlantilla(${p.id})" class="text-red-600"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="text-slate-400">Aún no hay plantillas guardadas.</p>'}
+            </div>
+            <div class="card p-4 text-xs">
+                <h4 class="font-bold text-sm text-slate-800 mb-1">Modelos (especialidad y descripción)</h4>
+                <p class="text-[10px] text-slate-500 mb-2">Se llena al validar o al importar el historial. ${puedeAuditar() ? 'Puedes corregirlos aquí.' : ''}</p>
+                <div class="max-h-72 overflow-y-auto"><table class="w-full"><tbody>
+                    ${cache.modelos.map(m => `<tr class="border-t"><td class="p-1 whitespace-nowrap">${escapeHtml(m.codigo)}</td>
+                        <td class="p-1"><input data-mod-esp="${escapeHtml(m.codigo)}" value="${escapeHtml(m.especialidad || '')}" ${puedeAuditar() ? '' : 'disabled'} class="w-28 border rounded px-1"></td>
+                        <td class="p-1"><input data-mod-desc="${escapeHtml(m.codigo)}" value="${escapeHtml(m.descripcion || '')}" ${puedeAuditar() ? '' : 'disabled'} class="w-full border rounded px-1"></td></tr>`).join('') || '<tr><td class="text-slate-400">Sin modelos aún.</td></tr>'}
+                </tbody></table></div>
+                ${puedeAuditar() && cache.modelos.length ? `<button onclick="window.audGuardarModelos()" class="mt-2 px-3 py-1.5 btn-primary rounded">Guardar cambios</button>` : ''}
+            </div>
+            ${esAdmin() ? `<div class="card p-4 text-xs lg:col-span-2">
+                <h4 class="font-bold text-sm text-slate-800 mb-1">Importar historial desde el Excel "Resumen general"</h4>
+                <p class="text-[10px] text-slate-500 mb-2">Lee las hojas <b>ESTATUS FASE 05</b>, <b>Param-Gestión</b> y <b>COBie-Uniclass</b> y guarda cada fila (semana + modelo + subcontrata) con los porcentajes ya calculados en el Excel. También llena la especialidad y descripción de cada modelo. No reemplaza resultados auditados en la web.</p>
+                <label class="inline-flex items-center gap-2 px-3 py-1.5 border rounded cursor-pointer hover:bg-slate-50"><i class="fa-solid fa-file-excel text-emerald-700"></i> Elegir Excel
+                    <input type="file" accept=".xlsx,.xlsm" class="hidden" onchange="window.audLeerHistorial(this.files[0])"></label>
+                <div id="aud-historial">${htmlHistorialPrevio()}</div>
+            </div>` : ''}
+        </div>`;
+}
+
+window.audGuardarPesos = async () => {
+    const pesos = { ...(cache.config?.pesos || {}) };
+    document.querySelectorAll('[data-peso]').forEach(i => { pesos[i.dataset.peso] = Math.max(0, Number(i.value) || 0) / 100; });
+    const s = R.sumaPesos(pesos);
+    if (Math.abs(s - 1) > 0.0001 && !confirm(`Los pesos suman ${(s * 100).toFixed(2)} % (deberían sumar 100 %). ¿Guardar igual?`)) return;
+    const { error } = await supabaseClient.from('auditoria_config').update({ pesos, actualizado_en: new Date().toISOString(), actualizado_por: state.currentUser?.id || null }).eq('id', 1);
+    if (error) { toast('No se pudo guardar: ' + error.message); return; }
+    cache.config.pesos = pesos; toast('Pesos guardados'); dibujar();
+};
+
+window.audGuardarListas = async () => {
+    const listas = { ...(cache.config?.listas || {}) };
+    document.querySelectorAll('[data-lista]').forEach(t => { listas[t.dataset.lista] = t.value.split('\n').map(x => x.trim()).filter(Boolean); });
+    const { error } = await supabaseClient.from('auditoria_config').update({ listas, actualizado_en: new Date().toISOString(), actualizado_por: state.currentUser?.id || null }).eq('id', 1);
+    if (error) { toast('No se pudo guardar: ' + error.message); return; }
+    cache.config.listas = listas; toast('Listas guardadas'); dibujar();
+};
+
+window.audEliminarPlantilla = async (id) => {
+    const p = cache.plantillas.find(x => x.id === id);
+    if (!p || !confirm(`¿Eliminar la plantilla "${p.nombre}"?`)) return;
+    const { error } = await supabaseClient.from('auditoria_plantillas').delete().eq('id', id);
+    if (error) { toast('No se pudo eliminar: ' + error.message); return; }
+    cache.plantillas = cache.plantillas.filter(x => x.id !== id); dibujar();
+};
+
+window.audGuardarModelos = async () => {
+    const filas = cache.modelos.map(m => ({
+        codigo: m.codigo,
+        especialidad: document.querySelector(`[data-mod-esp="${CSS.escape(m.codigo)}"]`)?.value.trim() || null,
+        descripcion: document.querySelector(`[data-mod-desc="${CSS.escape(m.codigo)}"]`)?.value.trim() || null,
+        actualizado_en: new Date().toISOString()
+    })).filter(f => { const m = modeloInfo(f.codigo); return (m.especialidad || null) !== f.especialidad || (m.descripcion || null) !== f.descripcion; });
+    if (!filas.length) { toast('No hay cambios'); return; }
+    const { error } = await supabaseClient.from('auditoria_modelos').upsert(filas, { onConflict: 'codigo' });
+    if (error) { toast('No se pudo guardar: ' + error.message); return; }
+    toast(`${filas.length} modelo(s) actualizados`);
+    await cargar(true); dibujar();
+};
+
+// ---- Historial (Excel Resumen general) ----
+const colIdx = (letras) => letras.split('').reduce((a, c) => a * 26 + (c.charCodeAt(0) - 64), 0) - 1;
+const numero = (v) => { if (v == null || v === '') return null; const n = typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : n; };
+const semanaDeTexto = (v) => { const m = String(v || '').match(/^S(\d+)$/i); return m ? parseInt(m[1], 10) : null; };
+const fechaExcel = (v) => {
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    const n = numero(v);
+    if (n == null) return null;
+    return new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000).toISOString().slice(0, 10);
+};
+const AREA_EXCEL = { 'AREA DE COSTOS': 'COSTOS', 'AREA BIM': 'BIM', 'AREA DE PRODUCCION': 'PRODUCCIÓN', 'AREA DE PLANEAMIENTO': 'PLANEAMIENTO', 'AREA DE CALIDAD': 'CALIDAD' };
+
+/** Lee el Excel y arma las filas a importar. Exportada para pruebas. */
+export function leerResumenGeneral(wb) {
+    const XLSX = window.XLSX;
+    const hoja = (n) => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) : null;
+    const est = hoja('ESTATUS FASE 05');
+    if (!est) throw new Error('No se encontró la hoja "ESTATUS FASE 05".');
+    const pg = hoja('Param-Gestión') || [];
+    const cu = hoja('COBie-Uniclass') || [];
+
+    // Param-Gestión: clave modelo + semana (como el XLOOKUP del Excel)
+    const pgMap = new Map();
+    if (pg.length > 4) {
+        const enc = pg[3] || [], area = pg[2] || [];
+        const iPar = enc.indexOf('% P. BIM');
+        const iEl = enc.indexOf('TOTAL ELEMENTOS MODELADOS');
+        for (let i = 4; i < pg.length; i++) {
+            const f = pg[i]; if (!f) continue;
+            const s = semanaDeTexto(f[0]); const mod = R.codigoModelo(f[4]);
+            if (!s || !mod) continue;
+            const k = mod + '|' + s;
+            if (pgMap.has(k)) continue;
+            const parametros = {};
+            for (let c = 5; c < (iPar > 0 ? iPar : enc.length); c++) {
+                const v = numero(f[c]); if (v == null || !enc[c]) continue;
+                parametros[String(enc[c]).trim()] = [v, null, null, null, AREA_EXCEL[String(area[c] || '').trim()] || null];
+            }
+            const areas = {};
+            [['BIM', 0], ['COSTOS', 1], ['PLANEAMIENTO', 2], ['PRODUCCIÓN', 3], ['CALIDAD', 4]].forEach(([a, d]) => { const v = numero(f[iPar + d]); if (iPar > 0 && v != null) areas[a] = v; });
+            pgMap.set(k, { parametros, areas, elementos: iEl > 0 ? numero(f[iEl]) : null });
+        }
+    }
+    const cuMap = new Map();
+    if (cu.length > 4) {
+        const enc = cu[3] || [];
+        const iFin = enc.indexOf('%PROMEDIO COBIE PARCIAL');
+        for (let i = 4; i < cu.length; i++) {
+            const f = cu[i]; if (!f) continue;
+            const s = semanaDeTexto(f[0]); const mod = R.codigoModelo(f[4]);
+            if (!s || !mod) continue;
+            const k = mod + '|' + s;
+            if (cuMap.has(k)) continue;
+            const cobie = {};
+            for (let c = 6; c < (iFin > 0 ? iFin : enc.length); c++) {
+                const v = numero(f[c]); if (v == null || !enc[c]) continue;
+                cobie[String(enc[c]).trim()] = [v, null, null, null, R.grupoCobie(String(enc[c]))];
+            }
+            cuMap.set(k, { cobie, elementos: numero(f[5]) });
+        }
+    }
+
+    const M = { ifc_project_info: 'N', hoja_cobie: 'O', rfc: 'P', views: 'R', schedules: 'S', sheets: 'T', opening_sheet: 'U',
+                model_checker: 'W', matriz_interferencias: 'X', peb: 'Y', georreferenciacion: 'Z', categorias_no_asignadas: 'AA',
+                fase_proyecto: 'AB', niveles_peb: 'AC', no_genericos: 'AD', familia: 'AF', tipo: 'AG', estandarizacion: 'AH' };
+    const filas = new Map();
+    for (let i = 6; i < est.length; i++) {
+        const f = est[i]; if (!f) continue;
+        const g = (l) => f[colIdx(l)];
+        const semana = semanaDeTexto(g('A'));
+        const modelo = R.codigoModelo(g('E'));
+        if (!semana || !modelo) continue;
+        const sub = String(g('D') ?? '').trim();
+        const subcontrata = sub === '-' ? '' : sub;
+        const manual = {};
+        Object.entries(M).forEach(([id, l]) => { const v = numero(g(l)); if (v != null) manual[id] = v; });
+        const k = modelo + '|' + semana;
+        const det = pgMap.get(k) || {}, detC = cuMap.get(k) || {};
+        const fila = {
+            semana, fecha: fechaExcel(g('B')) || R.lunesDeSemanaN(semana), modelo, subcontrata,
+            especialidad: g('C') ? String(g('C')).trim() : null, descripcion: g('F') ? String(g('F')).trim() : null,
+            elementos_gestion: numero(g('AN')) ?? det.elementos ?? null, elementos_cobie: numero(g('AO')) ?? detC.elementos ?? null,
+            pct_gestion: numero(g('I')), pct_uniclass: numero(g('J')), pct_cobie: numero(g('K')), pct_parametros: numero(g('L')),
+            pct_presentaciones: numero(g('Q')), pct_browser: numero(g('V')), pct_qaqc: numero(g('AE')), pct_nomenclatura: numero(g('AI')),
+            pct_total: numero(g('AJ')), pct_valorizado_acum: numero(g('AK')),
+            areas: det.areas || {}, parametros: det.parametros || {}, cobie: detC.cobie || {}, manual,
+            observaciones: g('M') && String(g('M')).trim() !== '-' ? String(g('M')).trim() : null, origen: 'historial'
+        };
+        const kk = `${semana}|${modelo}|${subcontrata}`;
+        const prev = filas.get(kk);
+        if (!prev || String(fila.fecha) >= String(prev.fecha)) filas.set(kk, fila);
+    }
+    return [...filas.values()];
+}
+
+function htmlHistorialPrevio() {
+    if (!historialPrevio) return '';
+    const { filas, nuevas, omitidas, modelos } = historialPrevio;
+    const semanas = [...new Set(filas.map(f => f.semana))].sort((a, b) => a - b);
+    return `<div class="mt-3 p-3 rounded bg-slate-50">
+        <p>Encontré <b>${filas.length}</b> resultados (${semanas.length ? `${sem(semanas[0])} a ${sem(semanas[semanas.length - 1])}` : '–'}) de <b>${modelos}</b> modelos.
+        ${omitidas ? `${omitidas} ya están auditados en la web y no se tocan.` : ''}</p>
+        <button onclick="window.audImportarHistorial()" class="mt-2 px-3 py-1.5 btn-primary rounded" ${nuevas.length ? '' : 'disabled'}>Importar ${nuevas.length} resultados</button>
+        <button onclick="window.audCancelarHistorial()" class="mt-2 px-3 py-1.5 border rounded">Cancelar</button></div>`;
+}
+
+window.audLeerHistorial = async (file) => {
+    if (!file) return;
+    try {
+        const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        const filas = leerResumenGeneral(wb);
+        const csvKeys = new Set(cache.resultados.filter(r => r.origen === 'csv').map(r => `${r.semana}|${r.modelo}|${r.subcontrata}`));
+        const nuevas = filas.filter(f => !csvKeys.has(`${f.semana}|${f.modelo}|${f.subcontrata}`));
+        historialPrevio = { filas, nuevas, omitidas: filas.length - nuevas.length, modelos: new Set(filas.map(f => f.modelo)).size };
+    } catch (e) {
+        toast('No se pudo leer el Excel: ' + e.message);
+        historialPrevio = null;
+    }
+    dibujar();
+};
+window.audCancelarHistorial = () => { historialPrevio = null; dibujar(); };
+
+window.audImportarHistorial = async () => {
+    if (!historialPrevio?.nuevas.length || ocupado) return;
+    ocupado = true;
+    try {
+        const filas = historialPrevio.nuevas;
+        for (let i = 0; i < filas.length; i += 100) {
+            const { error } = await supabaseClient.from('auditoria_resultados').upsert(filas.slice(i, i + 100), { onConflict: 'semana,modelo,subcontrata' });
+            if (error) { toast('Error al importar: ' + error.message); return; }
+        }
+        // Catálogo de modelos: especialidad y descripción de la fila más reciente
+        const ult = new Map();
+        filas.slice().sort((a, b) => a.semana - b.semana || String(a.fecha).localeCompare(String(b.fecha))).forEach(f => ult.set(f.modelo, f));
+        const existentes = new Set(cache.modelos.filter(m => m.especialidad).map(m => m.codigo));
+        const mods = [...ult.values()].filter(f => !existentes.has(f.modelo))
+            .map(f => ({ codigo: f.modelo, especialidad: f.especialidad, descripcion: f.descripcion, actualizado_en: new Date().toISOString() }));
+        if (mods.length) await supabaseClient.from('auditoria_modelos').upsert(mods, { onConflict: 'codigo' });
+        toast(`${filas.length} resultados importados`);
+        historialPrevio = null;
+        await cargar(true);
+        vista = 'resumen';
+    } finally { ocupado = false; dibujar(); }
+};
