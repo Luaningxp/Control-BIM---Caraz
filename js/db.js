@@ -309,7 +309,7 @@ export async function fetchVista(tab) {
         case 'eisenhower':
             break;
         case 'gantt':
-            await Promise.all([fetchCausas(), fetchReprogramaciones()]);
+            await Promise.all([fetchCausas(), fetchReprogramaciones(), fetchManpower()]);
             break;
         case 'log-planos':
             // AQUÍ SÍ CARGAMOS LOS 5,216
