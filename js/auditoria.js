@@ -84,6 +84,8 @@ function dibujar() {
     if (cache.falta024) { container.innerHTML = aviso('Falta ejecutar el script <b>sql/024_auditoria_modelos.sql</b> en Supabase (SQL Editor).'); return; }
     const vistas = VISTAS.filter(([id]) => id !== 'auditar' || puedeAuditar());
     const scrollY = window.scrollY;
+    // Conserva el scroll propio de las tablas (p. ej. Revisar parámetros) al redibujar.
+    const scrollsInternos = [...container.querySelectorAll('[data-scroll-key]')].map(el => ({ key: el.dataset.scrollKey, sig: el.dataset.scrollSig || '', top: el.scrollTop, left: el.scrollLeft }));
     container.innerHTML = `
         <div class="card p-4 mb-4">
             <div class="flex flex-wrap justify-between items-start gap-3">
@@ -106,6 +108,10 @@ function dibujar() {
     else if (vista === 'resumen') v.innerHTML = htmlResumen();
     else if (vista === 'estatus') { v.innerHTML = htmlEstatus(); graficasEstatus(); }
     else if (vista === 'llenado') v.innerHTML = htmlLlenado();
+    scrollsInternos.forEach(sv => {
+        const el = container.querySelector(`[data-scroll-key="${sv.key}"]`);
+        if (el && (el.dataset.scrollSig || '') === sv.sig) { el.scrollTop = sv.top; el.scrollLeft = sv.left; }
+    });
     window.scrollTo(0, scrollY);
 }
 
@@ -922,7 +928,7 @@ function htmlTablaParametros() {
         : `<th class="p-1.5 relative select-none ${i === 6 || i >= 8 ? 'text-right' : ''} ${COLS_ORDEN[i] ? 'cursor-pointer hover:text-sky-700' : ''}" ${COLS_ORDEN[i] ? `onclick="window.audOrden(${i})" title="Ordenar (clic: ascendente, otro clic: descendente, otro: original)"` : ''}>${t}${flecha(i)}<span class="aud-resizer" title="Arrastra para cambiar el ancho (doble clic: ancho por defecto)" onclick="event.stopPropagation()" onmousedown="window.audAnchoInicio(event, ${i})" ondblclick="window.audAnchoReset(${i})"></span></th>`;
     return `
         ${htmlBarraLote()}
-        <div class="overflow-x-auto max-h-[480px] overflow-y-auto border rounded">
+        <div data-scroll-key="param-${aud.tablaTipo === 'cobie' ? 'cobie' : 'gest'}" class="overflow-x-auto max-h-[480px] overflow-y-auto border rounded">
         <table id="aud-tabla-param" class="text-xs" style="table-layout:fixed;width:${anchos.reduce((a, b) => a + b, 0)}px">
             <colgroup>${anchos.map(w => `<col style="width:${w}px">`).join('')}</colgroup>
             <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr class="text-left">${cab.map(th).join('')}</tr></thead>
@@ -963,7 +969,7 @@ function htmlFallas() {
                 <button onclick="window.audDescargarFallas()" class="text-xs px-2 py-1 border rounded hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar todas (CSV)</button>
             </div>
             <p class="text-[10px] text-slate-500 mb-1">Más frecuentes${p.fallas.length < p.nFallas ? ` (en los primeros ${p.fallas.length})` : ''}: ${[...resumen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${escapeHtml(k)} (${n})`).join(' · ')}</p>
-            <div class="overflow-x-auto max-h-64 overflow-y-auto border rounded">
+            <div data-scroll-key="fallas" data-scroll-sig="${escapeHtml(p.col)}" class="overflow-x-auto max-h-64 overflow-y-auto border rounded">
             <table class="w-full text-xs"><thead class="sticky top-0"><tr class="text-left"><th class="p-1.5">ID</th><th class="p-1.5">Categoría</th><th class="p-1.5">Familia</th><th class="p-1.5">Tipo</th><th class="p-1.5">Valor</th><th class="p-1.5">Motivo</th></tr></thead>
             <tbody>${p.fallas.slice(0, 100).map(f => `<tr class="border-t"><td class="p-1.5">${escapeHtml(f.id)}</td><td class="p-1.5">${escapeHtml(f.categoria)}</td><td class="p-1.5">${escapeHtml(f.familia)}</td><td class="p-1.5">${escapeHtml(f.tipo)}</td><td class="p-1.5">${f.valor ? escapeHtml(f.valor) : '<i class="text-slate-400">vacío</i>'}</td><td class="p-1.5 text-red-600">${escapeHtml(f.motivo)}</td></tr>`).join('')}</tbody></table></div>
             ${p.nFallas > 100 ? `<p class="text-[10px] text-slate-500 mt-1">Se muestran 100; descarga el CSV para verlos todos.</p>` : ''}
