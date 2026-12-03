@@ -506,6 +506,34 @@ export function evaluarCobie(csv, { modelo, subcontrata, plantilla, maxFallas = 
     };
 }
 
+/**
+ * Tabla "categorías vs parámetros no definidos": cuenta, por categoría de Revit, cuántos
+ * elementos tienen N/C en cada parámetro (CSII_* en gestión; COBie/Uniclass en COBie).
+ * Usa la misma población que la evaluación (modelo y, si está activo, filtro por subcontrata).
+ * `detalle` (solo en vivo, no se guarda): elementos por celda, hasta `maxDetalle`.
+ */
+export function matrizNC(csv, tipo, { modelo, subcontrata, plantilla, maxDetalle = 200 }) {
+    const cfg = plantillaCompleta(plantilla);
+    const h = csv.headers;
+    const filas = poblacion(csv, { modelo, subcontrata, filtrar: cfg.filtrar_subcontrata });
+    const iCat = h.findIndex(x => /^categor/i.test(x));
+    const cols = h.map((col, idx) => ({ col, idx })).filter(({ col }) => tipo === 'cobie' ? !!grupoCobie(col) : /^CSII_/i.test(col));
+    const categorias = {}, celdas = {}, detalle = {};
+    filas.forEach(r => {
+        const cat = String((iCat >= 0 ? r[iCat] : '') || '').trim() || '(sin categoría)';
+        categorias[cat] = (categorias[cat] || 0) + 1;
+        cols.forEach(({ col, idx }) => {
+            if (tipoEspecial(r[idx]) !== 'nc') return;
+            const c = celdas[cat] || (celdas[cat] = {});
+            c[col] = (c[col] || 0) + 1;
+            const k = cat + '\u0000' + col;
+            const d = detalle[k] || (detalle[k] = []);
+            if (d.length < maxDetalle) d.push(infoElemento(h, r));
+        });
+    });
+    return { elementos: filas.length, categorias, celdas, detalle };
+}
+
 /** Celdas N/C sobre celdas evaluadas (para sugerir "Categorías no asignadas"). */
 export function resumenNC(...evals) {
     let nc = 0, tot = 0;
