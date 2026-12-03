@@ -512,12 +512,12 @@ export function evaluarCobie(csv, { modelo, subcontrata, plantilla, maxFallas = 
  * Usa la misma población que la evaluación (modelo y, si está activo, filtro por subcontrata).
  * `detalle` (solo en vivo, no se guarda): elementos por celda, hasta `maxDetalle`.
  */
-export function matrizNC(csv, tipo, { modelo, subcontrata, plantilla, maxDetalle = 200 }) {
+export function matrizNC(csv, tipo, { modelo, subcontrata, plantilla, soloCols = null, maxDetalle = 200 }) {
     const cfg = plantillaCompleta(plantilla);
     const h = csv.headers;
     const filas = poblacion(csv, { modelo, subcontrata, filtrar: cfg.filtrar_subcontrata });
     const iCat = h.findIndex(x => /^categor/i.test(x));
-    const cols = h.map((col, idx) => ({ col, idx })).filter(({ col }) => tipo === 'cobie' ? !!grupoCobie(col) : /^CSII_/i.test(col));
+    const cols = h.map((col, idx) => ({ col, idx })).filter(({ col }) => (tipo === 'cobie' ? !!grupoCobie(col) : /^CSII_/i.test(col)) && (!soloCols || soloCols.has(col)));
     const categorias = {}, celdas = {}, detalle = {};
     filas.forEach(r => {
         const cat = String((iCat >= 0 ? r[iCat] : '') || '').trim() || '(sin categoría)';
