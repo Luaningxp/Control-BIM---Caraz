@@ -326,7 +326,7 @@ function poblacion(csv, { modelo, subcontrata, filtrar }) {
     const cod = codigoModelo(modelo);
     return csv.rows.filter(r =>
         (iLink < 0 || !cod || codigoModelo(r[iLink]) === cod) &&
-        (!filtrar || !subcontrata || iSub < 0 || norm(r[iSub]) === norm(subcontrata)));
+        (!filtrar || iSub < 0 || norm(r[iSub]) === norm(subcontrata)));
 }
 
 /** Modelos (Link Origen) del CSV con su número de elementos. */
@@ -337,17 +337,28 @@ export function modelosDe(csv) {
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-/** Subcontratistas (CSII_SUBCONTRATISTA) del CSV para un modelo, con conteo. */
+/**
+ * Subcontratistas (CSII_SUBCONTRATISTA) del CSV para un modelo, con conteo.
+ * Une mayúsculas/espacios ("aya" = "AYA ") y muestra la escritura más frecuente.
+ * Los vacíos van al final como ['', n].
+ */
 export function subcontratasDe(csv, modelo) {
     const h = csv.headers;
     const iSub = h.findIndex(x => /^CSII_SUBCONTRATISTA$/i.test(x));
     if (iSub < 0) return [];
-    const m = new Map();
+    const m = new Map();   // norm -> { n, escrituras: Map }
+    let vacios = 0;
     poblacion(csv, { modelo, filtrar: false }).forEach(r => {
-        const k = String(r[iSub] || '').trim();
-        if (k) m.set(k, (m.get(k) || 0) + 1);
+        const txt = String(r[iSub] || '').trim();
+        if (!txt) { vacios++; return; }
+        const k = norm(txt);
+        const e = m.get(k) || { n: 0, escrituras: new Map() };
+        e.n++; e.escrituras.set(txt, (e.escrituras.get(txt) || 0) + 1);
+        m.set(k, e);
     });
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    const lista = [...m.values()].map(e => [[...e.escrituras.entries()].sort((a, b) => b[1] - a[1])[0][0], e.n]).sort((a, b) => b[1] - a[1]);
+    if (vacios) lista.push(['', vacios]);
+    return lista;
 }
 
 const MAX_FALLAS = 300;

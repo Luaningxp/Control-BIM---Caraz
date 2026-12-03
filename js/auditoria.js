@@ -571,7 +571,7 @@ function prepararModelo() {
     aud.modelos = [...modelos.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
     if (!aud.modelo || !aud.modelos.includes(aud.modelo)) aud.modelo = aud.modelos[0] || '';
     const subs = subcontratasAud();
-    if (!aud.subcontrata && subs.length) aud.subcontrata = subs[0][0];
+    if (!aud.subcontrata && subs.length && subs[0][0]) aud.subcontrata = subs[0][0];
     completarDatosModelo();
 }
 
@@ -603,10 +603,37 @@ function aplicarUltimaPlantilla() {
     else { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; }
 }
 
+// Subcontratas del CSV (gestión y COBie) del modelo elegido: [[nombre, n]], vacíos al final como ['', n].
 function subcontratasAud() {
-    const m = new Map();
-    aud.archivos.forEach(a => R.subcontratasDe(a.csv, aud.modelo).forEach(([s, n]) => m.set(s, Math.max(n, m.get(s) || 0))));
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    const m = new Map();   // norm -> [nombre, n]
+    aud.archivos.forEach(a => R.subcontratasDe(a.csv, aud.modelo).forEach(([s, n]) => {
+        const k = R.norm(s), prev = m.get(k);
+        m.set(k, [prev ? prev[0] : s, Math.max(n, prev ? prev[1] : 0)]);
+    }));
+    const lista = [...m.values()];
+    return [...lista.filter(x => x[0]).sort((a, b) => b[1] - a[1]), ...lista.filter(x => !x[0])];
+}
+const hayColSubcontrata = () => (aud?.archivos || []).some(a => a.csv.headers.some(x => /^CSII_SUBCONTRATISTA$/i.test(x)));
+
+function htmlSelectorSubcontrata(subs) {
+    if (!hayColSubcontrata()) {
+        return `<label class="block">Subcontrata auditada
+            <input value="${escapeHtml(aud.subcontrata)}" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1"></label>
+            <p class="text-[10px] text-slate-500">El CSV no trae la columna CSII_SUBCONTRATISTA: escribe la subcontrata.</p>`;
+    }
+    const actual = (aud.subcontrata || '').trim();
+    const conN = subs.filter(([s]) => s);
+    const vacios = subs.find(([s]) => !s)?.[1] || 0;
+    const enCsv = !actual || conN.some(([s]) => R.norm(s) === R.norm(actual));
+    const n = (x) => x.toLocaleString('es-PE');
+    const opts = [
+        ...conN.map(([s, c]) => `<option value="${escapeHtml(s)}" ${R.norm(s) === R.norm(actual) && actual ? 'selected' : ''}>${escapeHtml(s)} · ${n(c)} elem.</option>`),
+        `<option value="" ${!actual ? 'selected' : ''}>(sin subcontrata) · ${n(vacios)} elem.</option>`,
+        ...(enCsv ? [] : [`<option value="${escapeHtml(actual)}" selected>${escapeHtml(actual)} · 0 elem. (no está en el CSV)</option>`])
+    ];
+    return `<label class="block">Subcontrata auditada
+            <select onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1">${opts.join('')}</select></label>
+            ${enCsv ? '' : `<p class="text-[11px] text-orange-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>"${escapeHtml(actual)}" no aparece en CSII_SUBCONTRATISTA de este CSV (viene de la plantilla o del borrador). Elige otra si no es la correcta.</p>`}`;
 }
 
 function recalcular() {
@@ -673,10 +700,7 @@ function htmlAuditoriaEnCurso() {
                 <label class="block">Especialidad<input value="${escapeHtml(aud.especialidad)}" onchange="window.audCampo('especialidad', this.value)" class="w-full border rounded px-2 py-1" list="aud-especialidades"></label>
                 <datalist id="aud-especialidades">${[...new Set(cache.resultados.map(r => r.especialidad).filter(Boolean))].sort().map(e => `<option value="${escapeHtml(e)}">`).join('')}</datalist>
                 <label class="block">Descripción<input value="${escapeHtml(aud.descripcion)}" onchange="window.audCampo('descripcion', this.value)" class="w-full border rounded px-2 py-1"></label>
-                <label class="block">Subcontrata auditada
-                    <input value="${escapeHtml(aud.subcontrata)}" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1" list="aud-subs"></label>
-                <datalist id="aud-subs">${subs.map(([s]) => `<option value="${escapeHtml(s)}">`).join('')}${[...new Set(cache.resultados.map(r => r.subcontrata).filter(Boolean))].map(s => `<option value="${escapeHtml(s)}">`).join('')}</datalist>
-                ${subs.length ? `<p class="text-[10px] text-slate-500">En el CSV: ${subs.map(([s, n]) => `${escapeHtml(s)} (${n})`).join(', ')}</p>` : ''}
+                ${htmlSelectorSubcontrata(subs)}
                 <label class="flex items-center gap-2"><input type="checkbox" ${aud.plantilla.filtrar_subcontrata ? 'checked' : ''} onchange="window.audPlantilla('filtrar_subcontrata', this.checked)"> Evaluar solo los elementos con CSII_SUBCONTRATISTA = subcontrata auditada</label>
                 <p class="text-[10px] text-slate-500"><b>Fecha del archivo:</b> ${fa ? `${fmtDate(fa)} → ${sem(R.semanaDeFecha(fa))}` : 'el nombre no trae fecha (aammdd)'}</p>
             </div>
@@ -764,7 +788,7 @@ function htmlAuditoriaEnCurso() {
             <h4 class="font-bold text-sm text-slate-800 mb-2">5 · Validar y guardar</h4>
             <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
-            ${filtraSub() && (aud.gest || aud.cobie) && !(aud.gest || aud.cobie).elementos ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> El filtro por subcontrata ${escapeHtml(aud.subcontrata)} deja 0 elementos: revisa la subcontrata o desmarca el filtro antes de validar.</p>` : ''}
+            ${filtraSub() && (aud.gest || aud.cobie) && !(aud.gest || aud.cobie).elementos ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> El filtro por subcontrata ${nombreSub()} deja 0 elementos: revisa la subcontrata o desmarca el filtro antes de validar.</p>` : ''}
             ${aud.gest?.correlacionResumen?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Correlación código–nombre de partida: ${pctCorr(aud.gest.correlacionResumen.inconsistentes, aud.gest.correlacionResumen.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion(true)" class="underline">Ver detalle</button></p>` : ''}
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
@@ -931,7 +955,8 @@ function htmlBarraLote() {
 }
 
 // ---- Elementos evaluados y aviso del filtro por subcontrata ----
-const filtraSub = () => !!(aud.plantilla?.filtrar_subcontrata && aud.subcontrata);
+const filtraSub = () => !!aud.plantilla?.filtrar_subcontrata && hayColSubcontrata();
+const nombreSub = () => aud.subcontrata ? escapeHtml(aud.subcontrata) : '(sin subcontrata)';
 function txtElementos(e) {
     if (!e) return '–';
     const n = e.elementos.toLocaleString('es-PE');
@@ -940,8 +965,8 @@ function txtElementos(e) {
 function htmlAvisoFiltroSub() {
     if (!filtraSub() || !(aud.gest || aud.cobie)) return '';
     const e = aud.gest || aud.cobie;
-    if (!e.elementos) return `<p class="mt-1 p-1.5 rounded border border-red-300 bg-red-50 text-[11px] text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Filtrado por subcontrata <b>${escapeHtml(aud.subcontrata)}</b>: ningún elemento del modelo tiene CSII_SUBCONTRATISTA = ${escapeHtml(aud.subcontrata)}. Desmarca el filtro en "1 · Datos del modelo" o elige otra subcontrata.</p>`;
-    return `<p class="mt-1 text-[11px] text-orange-700"><i class="fa-solid fa-filter mr-1"></i>Filtrado por subcontrata <b>${escapeHtml(aud.subcontrata)}</b>: se evalúan ${e.elementos.toLocaleString('es-PE')} de ${(e.elementosModelo ?? e.elementos).toLocaleString('es-PE')} elementos del modelo.</p>`;
+    if (!e.elementos) return `<p class="mt-1 p-1.5 rounded border border-red-300 bg-red-50 text-[11px] text-red-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Filtrado por subcontrata <b>${nombreSub()}</b>: ningún elemento del modelo tiene CSII_SUBCONTRATISTA = ${nombreSub()}. Desmarca el filtro en "1 · Datos del modelo" o elige otra subcontrata.</p>`;
+    return `<p class="mt-1 text-[11px] text-orange-700"><i class="fa-solid fa-filter mr-1"></i>Filtrado por subcontrata <b>${nombreSub()}</b>: se evalúan ${e.elementos.toLocaleString('es-PE')} de ${(e.elementosModelo ?? e.elementos).toLocaleString('es-PE')} elementos del modelo.</p>`;
 }
 
 // ---- Alerta de correlación código–nombre (no afecta el %) ----
