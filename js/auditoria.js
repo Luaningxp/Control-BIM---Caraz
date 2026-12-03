@@ -618,8 +618,9 @@ function recalcular() {
     aud.cobie = c ? R.evaluarCobie(c.csv, opts) : null;
     aud.nc = R.resumenNC(aud.gest, aud.cobie);
     aud.matrizNC = {
-        gestion: g ? R.matrizNC(g.csv, 'gestion', opts) : null,
-        cobie: c ? R.matrizNC(c.csv, 'cobie', opts) : null
+        // Solo los parámetros marcados para evaluar en "3 · Revisar parámetros".
+        gestion: g ? R.matrizNC(g.csv, 'gestion', { ...opts, soloCols: new Set(aud.gest.params.filter(p => p.evaluado).map(p => p.col)) }) : null,
+        cobie: c ? R.matrizNC(c.csv, 'cobie', { ...opts, soloCols: new Set(aud.cobie.params.filter(p => p.evaluado).map(p => p.col)) }) : null
     };
 }
 
@@ -1548,8 +1549,7 @@ window.audImportarHistorial = async () => {
 // Tabla N/C: categorías vs parámetros no definidos
 // ---------------------------------------------------------------------
 // m = { gestion: {elementos, categorias, celdas, detalle?}, cobie: {...} } (en vivo o guardada)
-let ncVista = { tipo: 'gestion', modo: 'n', buscar: '', orden: 'total', sufijos: true, celda: null };
-const esSufijoCol = (col) => /[_ ]0*\d+$/.test(col);
+let ncVista = { tipo: 'gestion', modo: 'n', buscar: '', orden: 'total', celda: null };
 
 function datosMatrizNC(m) {
     const tipos = ['gestion', 'cobie'].filter(t => m?.[t]);
@@ -1558,7 +1558,7 @@ function datosMatrizNC(m) {
     const d = m[tipo];
     const totCol = {};
     Object.values(d.celdas || {}).forEach(c => Object.entries(c).forEach(([col, n]) => { totCol[col] = (totCol[col] || 0) + n; }));
-    let cols = Object.keys(totCol).filter(c => ncVista.sufijos || !esSufijoCol(c)).sort((a, b) => totCol[b] - totCol[a] || a.localeCompare(b));
+    let cols = Object.keys(totCol).sort((a, b) => totCol[b] - totCol[a] || a.localeCompare(b));
     const q = ncVista.buscar.trim().toLowerCase();
     let cats = Object.keys(d.categorias || {}).filter(c => !q || c.toLowerCase().includes(q))
         .map(cat => ({ cat, n: d.categorias[cat], tot: cols.reduce((a, col) => a + (d.celdas?.[cat]?.[col] || 0), 0),
@@ -1579,11 +1579,10 @@ function htmlMatrizNC(m, { vivo = false, info = '' } = {}) {
         ${tipos.includes('gestion') ? btn('gestion', 'Gestión CSII') : ''}${tipos.includes('cobie') ? btn('cobie', 'COBie / Uniclass') : ''}
         <select onchange="window.audNC('modo', this.value)" class="border rounded px-1 py-0.5"><option value="n" ${ncVista.modo === 'n' ? 'selected' : ''}>Nº de elementos</option><option value="pct" ${ncVista.modo === 'pct' ? 'selected' : ''}>% de la categoría</option></select>
         <select onchange="window.audNC('orden', this.value)" class="border rounded px-1 py-0.5"><option value="total" ${ncVista.orden === 'total' ? 'selected' : ''}>Ordenar por total N/C</option><option value="nombre" ${ncVista.orden === 'nombre' ? 'selected' : ''}>Ordenar por categoría</option></select>
-        <label class="flex items-center gap-1"><input type="checkbox" ${ncVista.sufijos ? 'checked' : ''} onchange="window.audNC('sufijos', this.checked)"> Incluir sufijos</label>
         <input value="${escapeHtml(ncVista.buscar)}" placeholder="Buscar categoría" onchange="window.audNC('buscar', this.value)" class="border rounded px-2 py-0.5 w-40">
         <button onclick="window.audDescargarNC(${vivo ? 'true' : 'false'})" class="px-2 py-1 border rounded bg-white hover:bg-slate-50 ml-auto"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
     </div>`;
-    const resumen = `<p class="text-[11px] text-slate-600 mb-2">${cats.length ? `<b>${cats.length}</b> categoría(s) con N/C en <b>${cols.length}</b> parámetro(s) · <b class="text-red-700">${nTodos}</b> combinación(es) categoría–parámetro sin asignar en todos sus elementos (“Todos”).` : 'Ningún elemento tiene N/C en estos parámetros.'} Elementos evaluados: ${Number(d.elementos || 0).toLocaleString('es-PE')}.${vivo ? ' Clic en una celda para ver los elementos.' : ''}</p>`;
+    const resumen = `<p class="text-[11px] text-slate-600 mb-2">${cats.length ? `<b>${cats.length}</b> categoría(s) con N/C en <b>${cols.length}</b> parámetro(s) · <b class="text-red-700">${nTodos}</b> combinación(es) categoría–parámetro sin asignar en todos sus elementos (“Todos”).` : 'Ningún elemento tiene N/C en estos parámetros.'} N/C en los ${vivo && aud?.[tipo === 'cobie' ? 'cobie' : 'gest'] ? `${aud[tipo === 'cobie' ? 'cobie' : 'gest'].params.filter(p => p.evaluado).length} parámetros evaluados` : 'parámetros evaluados'}. Elementos evaluados: ${Number(d.elementos || 0).toLocaleString('es-PE')}.${vivo ? ' Clic en una celda para ver los elementos.' : ''}</p>`;
     if (!cats.length) return cab + controles + resumen;
     const celda = (c, col) => {
         const n = d.celdas?.[c.cat]?.[col] || 0;
