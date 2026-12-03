@@ -33,7 +33,8 @@ export const MIGRACIONES = [
     { numero: 21, nombre: '021_usuarios_baja_eliminar',          titulo: 'Usuarios: dar de baja, reactivar y eliminar' },
     { numero: 22, nombre: '022_revizto_issues',                titulo: 'Dashboard de issues de Revizto (tablas y actualización diaria)' },
     { numero: 23, nombre: '023_revizto_empresas_historial',    titulo: 'Issues Revizto: empresa, zona, nivel y fechas de resolución (historial)' },
-    { numero: 24, nombre: '024_auditoria_modelos',             titulo: 'Auditoría de modelos (CSV LinkParamExtract, resultados, plantillas, borradores)' }
+    { numero: 24, nombre: '024_auditoria_modelos',             titulo: 'Auditoría de modelos (CSV LinkParamExtract, resultados, plantillas, borradores)' },
+    { numero: 25, nombre: '025_auditoria_nc_categorias',       titulo: 'Auditoría de modelos: tabla de parámetros no definidos (N/C) por categoría' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno

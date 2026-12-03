@@ -58,7 +58,9 @@ async function cargar(forzar = false) {
         borradores = data || [];
     }
     resultados.forEach(r => { r.subcontrata = r.subcontrata || ''; });
-    cache = { cargado: true, config: config || { pesos: {}, listas: {} }, resultados, modelos: modelos || [], plantillas: plantillas || [], borradores };
+    // Tabla N/C por categoría (script 025); si aún no existe, se ignora.
+    const { data: nc, error: eNc } = await supabaseClient.from('auditoria_nc_categorias').select('*');
+    cache = { cargado: true, config: config || { pesos: {}, listas: {} }, resultados, modelos: modelos || [], plantillas: plantillas || [], borradores, nc: nc || [], falta025: !!eNc };
     const semanas = [...new Set(resultados.map(r => r.semana))].sort((a, b) => b - a);
     if (filtro.semana == null || !semanas.includes(filtro.semana)) filtro.semana = semanas[0] ?? null;
 }
@@ -221,10 +223,11 @@ function htmlResumen() {
                             <td class="p-2 text-right font-bold">${pctTxt(r.pct_total, 2)}</td>
                             <td class="p-2 whitespace-nowrap text-right">
                                 ${r.origen === 'historial' ? '<span class="text-[10px] text-slate-400" title="Importado del Excel Resumen general">Excel</span>' : ''}
+                                <button title="Parámetros no definidos por categoría (N/C), última revisión" onclick="window.audVerNC('${encodeURIComponent(r.modelo)}','${encodeURIComponent(r.subcontrata || '')}')" class="ml-1 ${(cache.nc || []).some(x => x.modelo === r.modelo && (x.subcontrata || '') === (r.subcontrata || '')) ? 'text-orange-600 hover:text-orange-800' : 'text-slate-300 hover:text-slate-500'}"><i class="fa-solid fa-table-cells"></i></button>
                                 ${puedeAuditar() && editandoRes !== r.id ? `<button title="Editar valores manuales" onclick="window.audEditarResultado(${r.id})" class="ml-1 text-slate-600 hover:text-sky-700"><i class="fa-solid fa-pen"></i></button>` : ''}
                                 ${esAdmin() ? `<button title="Eliminar este resultado" onclick="window.audEliminarResultado(${r.id})" class="ml-1 text-red-600 hover:text-red-800"><i class="fa-solid fa-trash-can"></i></button>` : ''}
                             </td>
-                        </tr>${editandoRes === r.id ? htmlEditarResultado(r) : ''}`).join('')}
+                        </tr>${editandoRes === r.id ? htmlEditarResultado(r) : ''}${ncAbierta === `${r.modelo}||${r.subcontrata || ''}` ? htmlNCGuardada(r) : ''}`).join('')}
                 </tbody>
             </table>
         </div>`;
@@ -614,6 +617,10 @@ function recalcular() {
     aud.gest = g ? R.evaluarGestion(g.csv, opts) : null;
     aud.cobie = c ? R.evaluarCobie(c.csv, opts) : null;
     aud.nc = R.resumenNC(aud.gest, aud.cobie);
+    aud.matrizNC = {
+        gestion: g ? R.matrizNC(g.csv, 'gestion', opts) : null,
+        cobie: c ? R.matrizNC(c.csv, 'cobie', opts) : null
+    };
 }
 
 function fechaArchivo() { return aud.archivos.map(a => a.fecha).filter(Boolean).sort().pop() || null; }
@@ -730,6 +737,9 @@ function htmlAuditoriaEnCurso() {
             </div>
             ${htmlTablaParametros()}
             <div id="aud-fallas">${htmlFallas()}</div>
+        </div>
+        <div class="card p-4 mb-4 text-xs">
+            ${htmlMatrizNC(aud.matrizNC, { vivo: true })}
         </div>
 
         <div class="card p-4 mb-4">
@@ -1260,8 +1270,15 @@ window.audValidar = async () => {
         if (aud.especialidad || aud.descripcion) {
             await supabaseClient.from('auditoria_modelos').upsert({ codigo: aud.modelo, especialidad: aud.especialidad?.trim() || null, descripcion: aud.descripcion?.trim() || null, actualizado_en: new Date().toISOString() }, { onConflict: 'codigo' });
         }
+        // Tabla N/C por categoría: solo se conserva la última revisión de cada modelo + subcontrata.
+        let avisoNC = '';
+        if (aud.matrizNC && (aud.matrizNC.gestion || aud.matrizNC.cobie)) {
+            const { data: okNC, error: eNC } = await supabaseClient.rpc('auditoria_guardar_nc', { p_modelo: aud.modelo, p_subcontrata: sub, p_semana: semana, p_fecha: fecha, p_matriz: matrizNCParaGuardar(aud.matrizNC) });
+            if (eNC) avisoNC = ' (la tabla N/C no se guardó: falta ejecutar sql/025_auditoria_nc_categorias.sql)';
+            else if (okNC === false) avisoNC = ' (la tabla N/C guardada es de una semana más nueva y se conserva)';
+        }
         if (aud.borradorId) await supabaseClient.from('auditoria_borradores').delete().eq('id', aud.borradorId);
-        toast(`Resultado guardado en ${sem(semana)}`);
+        toast(`Resultado guardado en ${sem(semana)}${avisoNC}`);
         filtro = { ...filtro, semana, modelo: aud.modelo, subcontrata: sub || '', especialidad: '' };
         aud = null;
         await cargar(true);
@@ -1526,3 +1543,116 @@ window.audImportarHistorial = async () => {
         vista = 'resumen';
     } finally { ocupado = false; dibujar(); }
 };
+
+// ---------------------------------------------------------------------
+// Tabla N/C: categorías vs parámetros no definidos
+// ---------------------------------------------------------------------
+// m = { gestion: {elementos, categorias, celdas, detalle?}, cobie: {...} } (en vivo o guardada)
+let ncVista = { tipo: 'gestion', modo: 'n', buscar: '', orden: 'total', sufijos: true, celda: null };
+const esSufijoCol = (col) => /[_ ]0*\d+$/.test(col);
+
+function datosMatrizNC(m) {
+    const tipos = ['gestion', 'cobie'].filter(t => m?.[t]);
+    if (!tipos.length) return null;
+    const tipo = tipos.includes(ncVista.tipo) ? ncVista.tipo : tipos[0];
+    const d = m[tipo];
+    const totCol = {};
+    Object.values(d.celdas || {}).forEach(c => Object.entries(c).forEach(([col, n]) => { totCol[col] = (totCol[col] || 0) + n; }));
+    let cols = Object.keys(totCol).filter(c => ncVista.sufijos || !esSufijoCol(c)).sort((a, b) => totCol[b] - totCol[a] || a.localeCompare(b));
+    const q = ncVista.buscar.trim().toLowerCase();
+    let cats = Object.keys(d.categorias || {}).filter(c => !q || c.toLowerCase().includes(q))
+        .map(cat => ({ cat, n: d.categorias[cat], tot: cols.reduce((a, col) => a + (d.celdas?.[cat]?.[col] || 0), 0),
+            todos: cols.filter(col => (d.celdas?.[cat]?.[col] || 0) === d.categorias[cat]).length }));
+    cats = cats.filter(c => c.tot > 0);
+    cats.sort(ncVista.orden === 'nombre' ? (a, b) => a.cat.localeCompare(b.cat, 'es') : (a, b) => b.tot - a.tot || a.cat.localeCompare(b.cat, 'es'));
+    return { tipos, tipo, d, cols, cats };
+}
+
+function htmlMatrizNC(m, { vivo = false, info = '' } = {}) {
+    const cab = `<div class="flex flex-wrap items-center gap-2 mb-1"><h4 class="font-bold text-sm text-slate-800 mr-2"><i class="fa-solid fa-table-cells mr-1"></i>Parámetros no definidos por categoría (N/C)</h4>${info}</div>`;
+    const x = datosMatrizNC(m);
+    if (!x) return cab + '<p class="text-slate-400">Sin datos.</p>';
+    const { tipos, tipo, d, cols, cats } = x;
+    const nTodos = cats.reduce((a, c) => a + c.todos, 0);
+    const btn = (t, txt) => `<button onclick="window.audNC('tipo','${t}')" class="px-3 py-1 rounded-full ${tipo === t ? 'bg-sky-600 text-white' : 'bg-slate-100'}">${txt}</button>`;
+    const controles = `<div class="flex flex-wrap items-center gap-2 mb-2">
+        ${tipos.includes('gestion') ? btn('gestion', 'Gestión CSII') : ''}${tipos.includes('cobie') ? btn('cobie', 'COBie / Uniclass') : ''}
+        <select onchange="window.audNC('modo', this.value)" class="border rounded px-1 py-0.5"><option value="n" ${ncVista.modo === 'n' ? 'selected' : ''}>Nº de elementos</option><option value="pct" ${ncVista.modo === 'pct' ? 'selected' : ''}>% de la categoría</option></select>
+        <select onchange="window.audNC('orden', this.value)" class="border rounded px-1 py-0.5"><option value="total" ${ncVista.orden === 'total' ? 'selected' : ''}>Ordenar por total N/C</option><option value="nombre" ${ncVista.orden === 'nombre' ? 'selected' : ''}>Ordenar por categoría</option></select>
+        <label class="flex items-center gap-1"><input type="checkbox" ${ncVista.sufijos ? 'checked' : ''} onchange="window.audNC('sufijos', this.checked)"> Incluir sufijos</label>
+        <input value="${escapeHtml(ncVista.buscar)}" placeholder="Buscar categoría" onchange="window.audNC('buscar', this.value)" class="border rounded px-2 py-0.5 w-40">
+        <button onclick="window.audDescargarNC(${vivo ? 'true' : 'false'})" class="px-2 py-1 border rounded bg-white hover:bg-slate-50 ml-auto"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
+    </div>`;
+    const resumen = `<p class="text-[11px] text-slate-600 mb-2">${cats.length ? `<b>${cats.length}</b> categoría(s) con N/C en <b>${cols.length}</b> parámetro(s) · <b class="text-red-700">${nTodos}</b> combinación(es) categoría–parámetro sin asignar en todos sus elementos (“Todos”).` : 'Ningún elemento tiene N/C en estos parámetros.'} Elementos evaluados: ${Number(d.elementos || 0).toLocaleString('es-PE')}.${vivo ? ' Clic en una celda para ver los elementos.' : ''}</p>`;
+    if (!cats.length) return cab + controles + resumen;
+    const celda = (c, col) => {
+        const n = d.celdas?.[c.cat]?.[col] || 0;
+        if (!n) return `<td class="p-1 text-center text-slate-300 border-l">·</td>`;
+        const f = n / c.n, todos = n === c.n;
+        const bg = todos ? 'background:rgba(220,38,38,.85);color:#fff' : `background:rgba(249,115,22,${(0.15 + 0.6 * f).toFixed(2)})`;
+        const txt = todos ? 'Todos' : ncVista.modo === 'pct' ? `${(f * 100).toFixed(f < 0.1 ? 1 : 0)} %` : n.toLocaleString('es-PE');
+        const sel = ncVista.celda && ncVista.celda.cat === c.cat && ncVista.celda.col === col;
+        return `<td class="p-1 text-center border-l whitespace-nowrap ${vivo ? 'cursor-pointer hover:ring-2 hover:ring-sky-400' : ''} ${sel ? 'ring-2 ring-sky-600' : ''}" style="${bg}" title="${escapeHtml(c.cat)} · ${escapeHtml(col)}: ${n.toLocaleString('es-PE')} de ${c.n.toLocaleString('es-PE')} elementos con N/C"
+            ${vivo ? `onclick="window.audNCCelda('${encodeURIComponent(c.cat)}','${encodeURIComponent(col)}')"` : ''}>${txt}</td>`;
+    };
+    const tabla = `<div data-scroll-key="nc-${tipo}" class="overflow-auto border rounded" style="max-height:480px">
+        <table class="text-[11px] border-collapse">
+            <thead class="sticky top-0 z-10 bg-white dark:bg-slate-800"><tr>
+                <th class="p-1.5 text-left sticky left-0 z-20 bg-white dark:bg-slate-800 min-w-[200px]">Categoría</th>
+                <th class="p-1.5 text-right">Elem.</th><th class="p-1.5 text-right">N/C</th>
+                ${cols.map(col => `<th class="p-1 border-l align-bottom" title="${escapeHtml(col)}"><div style="writing-mode:vertical-rl;transform:rotate(180deg);max-height:160px" class="whitespace-nowrap overflow-hidden text-ellipsis font-medium">${escapeHtml(col)}</div></th>`).join('')}
+            </tr></thead>
+            <tbody>${cats.map(c => `<tr class="border-t">
+                <td class="p-1.5 sticky left-0 bg-white dark:bg-slate-800 font-medium whitespace-nowrap">${escapeHtml(c.cat)}${c.todos ? ` <span class="text-[9px] text-red-700">(${c.todos} sin asignar)</span>` : ''}</td>
+                <td class="p-1.5 text-right">${c.n.toLocaleString('es-PE')}</td><td class="p-1.5 text-right font-semibold">${c.tot.toLocaleString('es-PE')}</td>
+                ${cols.map(col => celda(c, col)).join('')}</tr>`).join('')}</tbody>
+        </table></div>`;
+    return cab + controles + resumen + tabla + (vivo ? htmlDetalleNC(d) : '');
+}
+
+function htmlDetalleNC(d) {
+    const s = ncVista.celda;
+    if (!s) return '';
+    const lista = d.detalle?.[s.cat + '\u0000' + s.col] || [];
+    const n = d.celdas?.[s.cat]?.[s.col] || 0;
+    return `<div class="mt-3"><div class="flex justify-between items-center mb-1"><h5 class="font-semibold">Elementos con N/C · ${escapeHtml(s.cat)} · ${escapeHtml(s.col)} (${n.toLocaleString('es-PE')})</h5>
+        <button onclick="window.audNCCelda(null)" class="px-2 py-0.5 border rounded hover:bg-slate-50">Cerrar</button></div>
+        <div class="overflow-auto border rounded" style="max-height:16rem"><table class="w-full"><thead class="sticky top-0 bg-white dark:bg-slate-800"><tr class="text-left"><th class="p-1.5">ID</th><th class="p-1.5">Familia</th><th class="p-1.5">Tipo</th></tr></thead>
+        <tbody>${lista.map(f => `<tr class="border-t"><td class="p-1.5">${escapeHtml(f.id)}</td><td class="p-1.5">${escapeHtml(f.familia)}</td><td class="p-1.5">${escapeHtml(f.tipo)}</td></tr>`).join('')}</tbody></table></div>
+        ${n > lista.length ? `<p class="text-[10px] text-slate-500 mt-1">Se muestran ${lista.length} de ${n.toLocaleString('es-PE')}.</p>` : ''}</div>`;
+}
+
+window.audNC = (k, v) => { ncVista[k] = v; if (k === 'tipo') ncVista.celda = null; dibujar(); };
+window.audNCCelda = (cat, col) => { ncVista.celda = cat == null ? null : { cat: decodeURIComponent(cat), col: decodeURIComponent(col) }; dibujar(); };
+
+// Matriz sin el detalle de elementos (lo que se guarda en la base).
+const matrizNCParaGuardar = (m) => Object.fromEntries(['gestion', 'cobie'].filter(t => m?.[t]).map(t => [t, { elementos: m[t].elementos, categorias: m[t].categorias, celdas: m[t].celdas }]));
+
+window.audDescargarNC = (vivo) => {
+    const m = vivo ? aud?.matrizNC : ncGuardadaAbierta()?.matriz;
+    const x = datosMatrizNC(m);
+    if (!x) return;
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const filas = [['Categoría', 'Elementos', 'Total N/C', ...x.cols].map(q).join(',')];
+    x.cats.forEach(c => filas.push([c.cat, c.n, c.tot, ...x.cols.map(col => x.d.celdas?.[c.cat]?.[col] || 0)].map(q).join(',')));
+    const blob = new Blob(['﻿' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    const modelo = vivo ? aud?.modelo : ncGuardadaAbierta()?.modelo;
+    a.href = URL.createObjectURL(blob); a.download = `NC_por_categoria_${x.tipo}_${modelo || 'modelo'}.csv`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+
+// ---- Tabla N/C guardada (última revisión por modelo + subcontrata) ----
+let ncAbierta = null;   // clave modelo||subcontrata
+const ncGuardadaAbierta = () => ncAbierta ? (cache.nc || []).find(n => `${n.modelo}||${n.subcontrata || ''}` === ncAbierta) : null;
+window.audVerNC = (modelo, sub) => {
+    const k = `${decodeURIComponent(modelo)}||${decodeURIComponent(sub)}`;
+    ncAbierta = ncAbierta === k ? null : k; ncVista.celda = null; dibujar();
+};
+function htmlNCGuardada(r) {
+    const n = (cache.nc || []).find(x => x.modelo === r.modelo && (x.subcontrata || '') === (r.subcontrata || ''));
+    if (!n) return `<tr class="bg-slate-50"><td colspan="12" class="p-3 text-xs text-slate-500">No hay tabla N/C guardada para este modelo y subcontrata (se guarda al validar una auditoría con CSV).</td></tr>`;
+    const info = `<span class="text-[11px] text-slate-500">Revisión ${sem(n.semana)} · ${fmtDate(n.fecha)} · última guardada</span>
+        <button onclick="window.audVerNC('${encodeURIComponent(r.modelo)}','${encodeURIComponent(r.subcontrata || '')}')" class="px-2 py-0.5 border rounded hover:bg-slate-50 ml-2">Cerrar</button>`;
+    return `<tr class="bg-slate-50"><td colspan="12" class="p-3 text-xs">${htmlMatrizNC(n.matriz, { vivo: false, info })}</td></tr>`;
+}
