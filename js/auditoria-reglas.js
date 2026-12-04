@@ -313,6 +313,7 @@ export function plantillaCompleta(cfg) {
     c.especiales = JSON.parse(JSON.stringify(c.especiales || {}));
     delete c.manual;        // los valores del bloque manual de una plantilla van aparte (no son reglas)
     delete c.subcontrata;   // la subcontrata guardada en una plantilla se aplica al campo, no es una regla
+    delete c.sub_filtro;    // ídem: valor de CSII_SUBCONTRATISTA con el que se filtran los elementos
     return c;
 }
 

@@ -558,7 +558,7 @@ window.audSubirCSV = async (files) => {
 };
 
 function nuevaAuditoria() {
-    return { borradorId: null, archivos: [], modelo: '', subcontrata: '', especialidad: '', descripcion: '', plantilla: R.plantillaCompleta(), plantillaOrigen: 'Por defecto',
+    return { borradorId: null, archivos: [], modelo: '', subcontrata: '', subFiltro: null, especialidad: '', descripcion: '', plantilla: R.plantillaCompleta(), plantillaOrigen: 'Por defecto',
              manual: null, valorizado: null, observaciones: '', semanaOpcion: 'archivo', sel: null, gest: null, cobie: null, tablaTipo: 'gestion' };
 }
 
@@ -571,7 +571,13 @@ function prepararModelo() {
     aud.modelos = [...modelos.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
     if (!aud.modelo || !aud.modelos.includes(aud.modelo)) aud.modelo = aud.modelos[0] || '';
     const subs = subcontratasAud();
-    if (!aud.subcontrata && subs.length && subs[0][0]) aud.subcontrata = subs[0][0];
+    // Subcontrata con la que se guarda: la última auditada del modelo; si no hay, la más frecuente del CSV si ya existe en el historial.
+    if (!aud.subcontrata) {
+        const ult = ultimoResultado(aud.modelo, null);
+        if (ult?.subcontrata) aud.subcontrata = ult.subcontrata;
+        else { const h = subs.find(([x]) => x && subHistorial(x)); if (h) aud.subcontrata = subHistorial(h[0]); }
+    }
+    if (aud.subFiltro == null) aud.subFiltro = subEnCsv(aud.subcontrata) ?? (subs[0]?.[0] || '');
     completarDatosModelo();
 }
 
@@ -599,8 +605,28 @@ function aplicarUltimaPlantilla() {
     const ult = cache.resultados
         .filter(r => r.modelo === aud.modelo && r.subcontrata === (aud.subcontrata || '') && r.origen === 'csv' && r.config && Object.keys(r.config).length)
         .sort((a, b) => b.semana - a.semana)[0];
-    if (ult) { aud.plantilla = R.plantillaCompleta(ult.config); aud.plantillaOrigen = `Última usada (${sem(ult.semana)})`; }
+    if (ult) {
+        aud.plantilla = R.plantillaCompleta(ult.config); aud.plantillaOrigen = `Última usada (${sem(ult.semana)})`;
+        if (ult.config.sub_filtro != null && aud.plantilla.filtrar_subcontrata) aud.subFiltro = String(ult.config.sub_filtro);
+    }
     else { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; }
+}
+
+// Subcontratas con auditorías guardadas (para el campo con el que se guarda el resultado).
+const subsHistorial = () => [...new Set(cache.resultados.map(r => (r.subcontrata || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+// Nombre del historial que coincide (sin distinguir mayúsculas ni espacios), o null.
+const subHistorial = (s) => { const k = R.norm(s); return k ? (subsHistorial().find(x => R.norm(x) === k) ?? null) : null; };
+// Valor del CSV que coincide con un nombre (sin distinguir mayúsculas ni espacios), o null.
+const subEnCsv = (s) => { const k = R.norm(s); return k ? (subcontratasAud().find(([x]) => x && R.norm(x) === k)?.[0] ?? null) : null; };
+
+function htmlSubGuardar() {
+    const actual = (aud.subcontrata || '').trim();
+    const nueva = actual && !subHistorial(actual);
+    return `<label class="block">Subcontrata (con la que se guarda la auditoría)
+            <input value="${escapeHtml(actual)}" list="aud-subs-hist" placeholder="Elige o escribe" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1"></label>
+            <datalist id="aud-subs-hist">${subsHistorial().map(x => `<option value="${escapeHtml(x)}">`).join('')}</datalist>
+            ${nueva ? `<p class="text-[11px] text-orange-700"><i class="fa-solid fa-circle-plus mr-1"></i>Subcontrata nueva: "${escapeHtml(actual)}" no tiene auditorías guardadas. Revisa que no sea otra ya existente escrita distinto.</p>` : ''}
+            ${!actual ? `<p class="text-[10px] text-slate-500">Vacío = se guarda sin subcontrata.</p>` : ''}`;
 }
 
 // Subcontratas del CSV (gestión y COBie) del modelo elegido: [[nombre, n]], vacíos al final como ['', n].
@@ -617,11 +643,10 @@ const hayColSubcontrata = () => (aud?.archivos || []).some(a => a.csv.headers.so
 
 function htmlSelectorSubcontrata(subs) {
     if (!hayColSubcontrata()) {
-        return `<label class="block">Subcontrata auditada
-            <input value="${escapeHtml(aud.subcontrata)}" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1"></label>
-            <p class="text-[10px] text-slate-500">El CSV no trae la columna CSII_SUBCONTRATISTA: escribe la subcontrata.</p>`;
+        return `<p class="text-[10px] text-slate-500">El CSV no trae la columna CSII_SUBCONTRATISTA: no se puede filtrar por subcontrata (se audita todo el modelo).</p>`;
     }
-    const actual = (aud.subcontrata || '').trim();
+    const on = !!aud.plantilla.filtrar_subcontrata;
+    const actual = (aud.subFiltro || '').trim();
     const conN = subs.filter(([s]) => s);
     const vacios = subs.find(([s]) => !s)?.[1] || 0;
     const enCsv = !actual || conN.some(([s]) => R.norm(s) === R.norm(actual));
@@ -631,16 +656,16 @@ function htmlSelectorSubcontrata(subs) {
         `<option value="" ${!actual ? 'selected' : ''}>(sin subcontrata) · ${n(vacios)} elem.</option>`,
         ...(enCsv ? [] : [`<option value="${escapeHtml(actual)}" selected>${escapeHtml(actual)} · 0 elem. (no está en el CSV)</option>`])
     ];
-    return `<label class="block">Subcontrata auditada
-            <select onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1">${opts.join('')}</select></label>
-            ${enCsv ? '' : `<p class="text-[11px] text-orange-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>"${escapeHtml(actual)}" no aparece en CSII_SUBCONTRATISTA de este CSV (viene de la plantilla o del borrador). Elige otra si no es la correcta.</p>`}`;
+    return `<label class="flex items-center gap-2"><input type="checkbox" ${on ? 'checked' : ''} onchange="window.audPlantilla('filtrar_subcontrata', this.checked)"> Evaluar solo los elementos con CSII_SUBCONTRATISTA =</label>
+            <select ${on ? '' : 'disabled'} onchange="window.audCampo('subFiltro', this.value)" class="w-full border rounded px-2 py-1 ${on ? '' : 'opacity-50'}" title="${on ? '' : 'Marca el check para filtrar; sin él se audita todo el modelo'}">${opts.join('')}</select>
+            ${on && !enCsv ? `<p class="text-[11px] text-orange-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>"${escapeHtml(actual)}" no aparece en CSII_SUBCONTRATISTA de este CSV (viene de la plantilla o del borrador). Elige otra si no es la correcta.</p>` : ''}`;
 }
 
 function recalcular() {
     if (!aud) return;
     const listas = cache.config?.listas || {};
     const g = archivo('gestion'), c = archivo('cobie');
-    const opts = { modelo: aud.modelo, subcontrata: aud.subcontrata, plantilla: aud.plantilla, listas };
+    const opts = { modelo: aud.modelo, subcontrata: aud.subFiltro || '', plantilla: aud.plantilla, listas };
     aud.gest = g ? R.evaluarGestion(g.csv, opts) : null;
     aud.cobie = c ? R.evaluarCobie(c.csv, opts) : null;
     aud.nc = R.resumenNC(aud.gest, aud.cobie);
@@ -700,8 +725,8 @@ function htmlAuditoriaEnCurso() {
                 <label class="block">Especialidad<input value="${escapeHtml(aud.especialidad)}" onchange="window.audCampo('especialidad', this.value)" class="w-full border rounded px-2 py-1" list="aud-especialidades"></label>
                 <datalist id="aud-especialidades">${[...new Set(cache.resultados.map(r => r.especialidad).filter(Boolean))].sort().map(e => `<option value="${escapeHtml(e)}">`).join('')}</datalist>
                 <label class="block">Descripción<input value="${escapeHtml(aud.descripcion)}" onchange="window.audCampo('descripcion', this.value)" class="w-full border rounded px-2 py-1"></label>
-                ${htmlSelectorSubcontrata(subs)}
-                <label class="flex items-center gap-2"><input type="checkbox" ${aud.plantilla.filtrar_subcontrata ? 'checked' : ''} onchange="window.audPlantilla('filtrar_subcontrata', this.checked)"> Evaluar solo los elementos con CSII_SUBCONTRATISTA = subcontrata auditada</label>
+                ${htmlSubGuardar()}
+                <div class="pt-1 border-t space-y-1">${htmlSelectorSubcontrata(subs)}</div>
                 <p class="text-[10px] text-slate-500"><b>Fecha del archivo:</b> ${fa ? `${fmtDate(fa)} → ${sem(R.semanaDeFecha(fa))}` : 'el nombre no trae fecha (aammdd)'}</p>
             </div>
 
@@ -956,7 +981,7 @@ function htmlBarraLote() {
 
 // ---- Elementos evaluados y aviso del filtro por subcontrata ----
 const filtraSub = () => !!aud.plantilla?.filtrar_subcontrata && hayColSubcontrata();
-const nombreSub = () => aud.subcontrata ? escapeHtml(aud.subcontrata) : '(sin subcontrata)';
+const nombreSub = () => aud.subFiltro ? escapeHtml(aud.subFiltro) : '(sin subcontrata)';
 function txtElementos(e) {
     if (!e) return '–';
     const n = e.elementos.toLocaleString('es-PE');
@@ -1164,13 +1189,15 @@ window.audCargarPlantilla = (v) => {
             // La plantilla también trae la subcontrata auditada (si se guardó con una).
             const sub = String(p.config?.subcontrata || '').trim();
             if (sub && sub !== aud.subcontrata) { aud.subcontrata = sub; completarDatosModelo(); }
+            if (p.config?.sub_filtro != null) aud.subFiltro = String(p.config.sub_filtro);
+            else if (sub) aud.subFiltro = subEnCsv(sub) ?? sub;   // plantillas anteriores: una sola subcontrata para todo
         }
     }
     recalcular(); dibujar();
 };
 
 // Lo que se guarda en una plantilla: las reglas + la subcontrata auditada (el bloque manual va en cada resultado).
-const configPlantilla = () => ({ ...structuredClone(aud.plantilla), subcontrata: (aud.subcontrata || '').trim() });
+const configPlantilla = () => ({ ...structuredClone(aud.plantilla), subcontrata: (aud.subcontrata || '').trim(), sub_filtro: (aud.subFiltro || '').trim() });
 
 window.audGuardarPlantilla = async () => {
     const nombre = document.getElementById('aud-nombre-plantilla')?.value.trim();
@@ -1188,7 +1215,7 @@ window.audGuardarPlantilla = async () => {
 window.audActualizarPlantilla = async (id) => {
     const p = cache.plantillas.find(x => x.id === id);
     if (!p || !aud) return;
-    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (subcontrata, sufijos, filtro, casillas y criterios)?`)) return;
+    if (!confirm(`¿Actualizar la plantilla "${p.nombre}" con la configuración actual (subcontrata para guardar y para filtrar, sufijos, filtro, casillas y criterios)?`)) return;
     const config = configPlantilla();
     const { error } = await supabaseClient.from('auditoria_plantillas')
         .update({ config, actualizado_en: new Date().toISOString() }).eq('id', id);
@@ -1202,9 +1229,15 @@ window.audActualizarPlantilla = async (id) => {
 window.audCampo = (k, v) => {
     if (k === 'valorizado') aud.valorizado = v === '' ? null : Math.max(0, Math.min(100, Number(v))) / 100;
     else aud[k] = v;
-    if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; prepararModelo(); }
-    if (k === 'subcontrata') { completarDatosModelo(); if (!aud.plantillaTocada) aplicarUltimaPlantilla(); }
-    if (['modelo', 'subcontrata'].includes(k)) recalcular();
+    if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; aud.subFiltro = null; prepararModelo(); }
+    if (k === 'subcontrata') {
+        // Mismo nombre que uno del historial con otra escritura → se usa el del historial (evita duplicados).
+        aud.subcontrata = subHistorial(v) ?? String(v || '').trim();
+        const enCsv = subEnCsv(aud.subcontrata);
+        if (enCsv != null) aud.subFiltro = enCsv;
+        completarDatosModelo(); if (!aud.plantillaTocada) aplicarUltimaPlantilla();
+    }
+    if (['modelo', 'subcontrata', 'subFiltro'].includes(k)) recalcular();
     dibujar();
 };
 
@@ -1219,7 +1252,7 @@ window.audManual = (id, v) => {
 window.audDescargarFallas = () => {
     if (!aud.sel) return;
     const listas = cache.config?.listas || {};
-    const opts = { modelo: aud.modelo, subcontrata: aud.subcontrata, plantilla: aud.plantilla, listas, maxFallas: Infinity };
+    const opts = { modelo: aud.modelo, subcontrata: aud.subFiltro || '', plantilla: aud.plantilla, listas, maxFallas: Infinity };
     const ev = aud.sel.tipo === 'cobie' ? R.evaluarCobie(archivo('cobie').csv, opts) : R.evaluarGestion(archivo('gestion').csv, opts);
     const p = ev.params.find(x => x.col === aud.sel.col);
     if (!p) return;
@@ -1243,7 +1276,7 @@ async function guardarBorrador(silencioso = false) {
     const estado = {
         archivos: aud.archivos.map(a => a.nombre), especialidad: aud.especialidad, descripcion: aud.descripcion, plantilla: aud.plantilla,
         plantillaOrigen: aud.plantillaOrigen, plantillaTocada: !!aud.plantillaTocada, manual: aud.manual, manualTocado: !!aud.manualTocado, manualOrigen: aud.manualOrigen,
-        valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion
+        valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion, subFiltro: aud.subFiltro ?? ''
     };
     const fila = { modelo: aud.modelo, subcontrata: aud.subcontrata, archivos, estado, actualizado_en: new Date().toISOString() };
     let res;
@@ -1281,7 +1314,8 @@ window.audContinuar = async (id) => {
         const e = data.estado || {};
         Object.assign(a, { modelo: data.modelo || '', subcontrata: data.subcontrata || '', especialidad: e.especialidad || '', descripcion: e.descripcion || '',
             plantilla: R.plantillaCompleta(e.plantilla), plantillaOrigen: e.plantillaOrigen || 'Por defecto', plantillaTocada: e.plantillaTocada ?? true,
-            manual: e.manual ?? null, manualTocado: !!e.manualTocado, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo' });
+            manual: e.manual ?? null, manualTocado: !!e.manualTocado, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo',
+            subFiltro: e.subFiltro ?? data.subcontrata ?? null });
         aud = a;
         prepararModelo();
         recalcular();
@@ -1314,7 +1348,7 @@ window.audValidar = async () => {
         const fila = {
             ...base, semana, fecha, modelo: aud.modelo, subcontrata: sub,
             especialidad: aud.especialidad?.trim() || null, descripcion: aud.descripcion?.trim() || null,
-            pct_valorizado_acum: aud.valorizado, config: aud.plantilla, observaciones: aud.observaciones?.trim() || null,
+            pct_valorizado_acum: aud.valorizado, config: { ...aud.plantilla, sub_filtro: (aud.subFiltro || '').trim() }, observaciones: aud.observaciones?.trim() || null,
             origen: 'csv', auditado_por: state.currentUser?.id || null, auditado_en: new Date().toISOString()
         };
         const { error } = await supabaseClient.from('auditoria_resultados').upsert(fila, { onConflict: 'semana,modelo,subcontrata' });
@@ -1352,7 +1386,7 @@ const cabCfg = (titulo, lapiz) => `<div class="flex items-start justify-between 
 
 function htmlFilaPlantillaCfg(p) {
     return `<tr class="border-t"><td class="p-1.5 font-medium">${escapeHtml(p.nombre)}</td>
-        <td class="p-1.5 text-slate-500">${p.config?.subcontrata ? `${escapeHtml(p.config.subcontrata)} · ` : ''}sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
+        <td class="p-1.5 text-slate-500">${p.config?.subcontrata ? `${escapeHtml(p.config.subcontrata)} · ` : ''}${p.config?.filtrar_subcontrata && p.config?.sub_filtro != null ? `filtro: ${escapeHtml(p.config.sub_filtro || '(sin subcontrata)')} · ` : ''}sufijos hasta _${p.config?.sufijos_max || 0}${p.config?.filtrar_subcontrata ? ' · filtra subcontrata' : ''}${(p.config?.desactivar || []).length ? ` · ${(p.config.desactivar).length} desmarcados` : ''}${(p.config?.activar || []).length ? ` · +${p.config.activar.join(', ')}` : ''}</td>
         <td class="p-1.5 text-right">${puedeAuditar() ? `<button onclick="window.audEliminarPlantilla(${p.id})" class="text-red-600" title="Eliminar plantilla"><i class="fa-solid fa-trash-can"></i></button>` : ''}</td></tr>`;
 }
 
