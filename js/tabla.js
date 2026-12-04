@@ -1,4 +1,5 @@
 import { supabaseClient, state, fetchAll } from './db.js';
+import { marcarAperturaModalTask } from './esc-modal.js';
 import { 
     escapeHtml, fmtDate, cdeBadge, nombreResponsable, toast, 
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
@@ -1053,6 +1054,7 @@ export function openModal() {
 
     document.getElementById('modal-task').classList.remove('hidden');
     document.getElementById('modal-task').classList.add('flex');
+    marcarAperturaModalTask();
 }
 
 export function editTask(id) {
@@ -1134,6 +1136,7 @@ export function editTask(id) {
 
     document.getElementById('modal-task').classList.remove('hidden');
     document.getElementById('modal-task').classList.add('flex');
+    marcarAperturaModalTask();
 }
 
 export function duplicateTask(id) {
@@ -1213,6 +1216,7 @@ export function duplicateTask(id) {
 
     document.getElementById('modal-task').classList.remove('hidden');
     document.getElementById('modal-task').classList.add('flex');
+    marcarAperturaModalTask();
 }
 
 function nombreEspecialidad(id) {
