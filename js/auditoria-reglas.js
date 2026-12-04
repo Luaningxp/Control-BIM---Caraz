@@ -438,8 +438,20 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         correlacionResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { correlacionResumen[k] += r[k]; });
     });
+    // Consistencia protocolo → link de calidad: solo alerta. Comparación exacta (solo se quitan espacios de los extremos).
+    const colsProt = columnasDe(h, 'CSII_PROTOCOLO'), colsLink = columnasDe(h, 'CSII_LINK_CALIDAD');
+    const protocolo = [];
+    const protocoloResumen = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, porSufijo: [], sinPar: [] };
+    colsProt.filter(c => c.sufijo <= cfg.sufijos_max).forEach(c => {
+        const link = colsLink.find(n => n.sufijo === c.sufijo);
+        if (!link) { protocoloResumen.sinPar.push(c.col); return; }
+        const r = revisarCorrelacion({ cod: c, nom: link }, filas, protocolo, { clave: (s) => s, valor: (s) => s });
+        r.colA = c.col; r.colB = link.col;
+        protocoloResumen.porSufijo.push(r);
+        ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { protocoloResumen[k] += r[k]; });
+    });
     const elementosModelo = cfg.filtrar_subcontrata ? poblacion(csv, { modelo, filtrar: false }).length : filas.length;
-    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen };
+    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen };
 }
 
 /**
@@ -449,12 +461,12 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
  * Devuelve el conteo de elementos (con código y nombre): concordantes = su código tiene un
  * solo nombre; inconsistentes = su código aparece con 2 o más nombres distintos.
  */
-function revisarCorrelacion(par, filas, alertas) {
+function revisarCorrelacion(par, filas, alertas, norma = { clave: normCodigo, valor: normNombre }) {
     const grupos = new Map();   // código normalizado -> Map(nombre normalizado -> {n, texto})
     filas.forEach(f => {
         const cod = String(f[par.cod.idx] || '').trim(), nom = String(f[par.nom.idx] || '').trim();
         if (!cod || !nom || tipoEspecial(cod) || tipoEspecial(nom)) return;
-        const kc = normCodigo(cod), kn = normNombre(nom);
+        const kc = norma.clave(cod), kn = norma.valor(nom);
         if (!grupos.has(kc)) grupos.set(kc, new Map());
         const g = grupos.get(kc);
         if (!g.has(kn)) g.set(kn, { n: 0, texto: nom });
@@ -467,7 +479,7 @@ function revisarCorrelacion(par, filas, alertas) {
         if (g.size < 2) { r.concordantes += n; return; }
         r.inconsistentes += n; r.codigos++;
         const orden = [...g.values()].sort((a, b) => b.n - a.n);
-        alertas.push({ sufijo: par.cod.sufijo, codigo: kc, nombres: orden.map(x => ({ nombre: x.texto, n: x.n })) });
+        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: kc, nombres: orden.map(x => ({ nombre: x.texto, n: x.n })) });
     });
     return r;
 }
