@@ -621,13 +621,24 @@ const subEnCsv = (s) => { const k = R.norm(s); return k ? (subcontratasAud().fin
 
 function htmlSubGuardar() {
     const actual = (aud.subcontrata || '').trim();
+    const hist = subsHistorial();
     const nueva = actual && !subHistorial(actual);
+    const escribir = aud.subEscribir || nueva;
+    const opts = [
+        `<option value="" ${!actual && !escribir ? 'selected' : ''}>(sin subcontrata)</option>`,
+        ...hist.map(x => `<option value="${escapeHtml(x)}" ${x === actual ? 'selected' : ''}>${escapeHtml(x)}</option>`),
+        `<option value="__otra" ${escribir ? 'selected' : ''}>Otra (escribir)…</option>`
+    ];
     return `<label class="block">Subcontrata (con la que se guarda la auditoría)
-            <input value="${escapeHtml(actual)}" list="aud-subs-hist" placeholder="Elige o escribe" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1"></label>
-            <datalist id="aud-subs-hist">${subsHistorial().map(x => `<option value="${escapeHtml(x)}">`).join('')}</datalist>
-            ${nueva ? `<p class="text-[11px] text-orange-700"><i class="fa-solid fa-circle-plus mr-1"></i>Subcontrata nueva: "${escapeHtml(actual)}" no tiene auditorías guardadas. Revisa que no sea otra ya existente escrita distinto.</p>` : ''}
-            ${!actual ? `<p class="text-[10px] text-slate-500">Vacío = se guarda sin subcontrata.</p>` : ''}`;
+            <select onchange="window.audSubGuardar(this.value)" class="w-full border rounded px-2 py-1">${opts.join('')}</select></label>
+            ${escribir ? `<input id="aud-sub-nueva" value="${escapeHtml(nueva ? actual : '')}" placeholder="Escribe la subcontrata nueva" onchange="window.audCampo('subcontrata', this.value)" class="w-full border rounded px-2 py-1">` : ''}
+            ${nueva ? `<p class="text-[11px] text-orange-700"><i class="fa-solid fa-circle-plus mr-1"></i>Subcontrata nueva: "${escapeHtml(actual)}" no tiene auditorías guardadas. Revisa que no sea otra ya existente escrita distinto.</p>` : ''}`;
 }
+window.audSubGuardar = (v) => {
+    if (v === '__otra') { aud.subEscribir = true; dibujar(); document.getElementById('aud-sub-nueva')?.focus(); return; }
+    aud.subEscribir = false;
+    window.audCampo('subcontrata', v);
+};
 
 // Subcontratas del CSV (gestión y COBie) del modelo elegido: [[nombre, n]], vacíos al final como ['', n].
 function subcontratasAud() {
@@ -1233,6 +1244,7 @@ window.audCampo = (k, v) => {
     if (k === 'subcontrata') {
         // Mismo nombre que uno del historial con otra escritura → se usa el del historial (evita duplicados).
         aud.subcontrata = subHistorial(v) ?? String(v || '').trim();
+        if (!aud.subcontrata || subHistorial(aud.subcontrata)) aud.subEscribir = false;
         const enCsv = subEnCsv(aud.subcontrata);
         if (enCsv != null) aud.subFiltro = enCsv;
         completarDatosModelo(); if (!aud.plantillaTocada) aplicarUltimaPlantilla();
