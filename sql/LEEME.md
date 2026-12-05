@@ -39,8 +39,10 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 022 | `022_revizto_issues.sql` | pestaña Issues Revizto: tablas de issues, conexión (tokens ocultos a la app) y actualización diaria 11 pm Lima. Requiere desplegar la función `supabase/functions/revizto` (ver su LEEME) |
 | 023 | `023_revizto_empresas_historial.sql` | Issues Revizto: empresa del asignado/reportador, zona, nivel, enlace al issue y fecha de resolución desde el historial de estados (como la plantilla Power BI de Revizto); corrige fechas 01/01/2000 = sin fecha. Requiere la función `revizto` actualizada |
 | 024 | `024_auditoria_modelos.sql` | Auditoría de modelos: resultados semanales por modelo y subcontrata (CSV de LinkParamExtract + bloque manual + historial importado del Excel Resumen general), pesos y listas de validación (solo admin), plantillas de auditoría y borradores temporales (se borran a los 7 días con pg_cron). Suben y auditan admin y supervisores; todos ven |
+| 025 | `025_auditoria_nc_categorias.sql` | Auditoría de modelos: tabla de parámetros no definidos (N/C) por categoría |
+| 026 | `026_eliminar_reprogramaciones.sql` | eliminar reprogramaciones (solo admin, desde el historial ×N): las fechas actuales no cambian, se recalculan la línea base y las fotos del PPC afectadas; copia en `reprogramaciones_eliminadas` (solo admin la lee). Nadie borra directo en la tabla. Requiere 015 y 018 |
 
-**Ojo:** algunos scripts redefinen funciones de otros anteriores (Manpower: 001, 004, 005, 006;
+**Ojo:** algunos scripts redefinen funciones de otros anteriores (línea base: 018, 026; Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.
 Configuración > Base de datos te avisa si alguna función quedó en una versión vieja.
 

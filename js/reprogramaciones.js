@@ -1,4 +1,4 @@
-import { supabaseClient, state } from './db.js';
+import { supabaseClient, state, fetchSemanasDashboard } from './db.js';
 import { escapeHtml, fmtDate, nombreFormateado, toast } from './utils.js';
 
 export const TIPOS_REPROGRAMACION = {
@@ -181,6 +181,8 @@ window.verHistorialReprogramaciones = function(pendienteId) {
     const desvio = (fin0 && t.fecha_fin) ? diasEntre(fin0, t.fecha_fin) : null;
 
     const puedeEditarMotivo = !!(state.isAdmin || state.isCoordinador);
+    // Eliminar: solo admin y coordinador (manpower_es_admin en Supabase), nunca supervisores
+    const puedeEliminar = !!state.isAdmin;
 
     const tarjetas = eventos.map(r => {
         const causa = causaNombre(r.causa_id);
@@ -192,7 +194,7 @@ window.verHistorialReprogramaciones = function(pendienteId) {
             <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-3 space-y-1.5">
                 <div class="flex justify-between items-center">
                     <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200 text-[10px] font-bold">${TIPOS_REPROGRAMACION[r.tipo] || 'Otro'}</span>
-                    <span class="text-[10px] text-slate-400">${fecha}${puedeEditarMotivo ? ` <button type="button" onclick="window.editarMotivoReprogramacion(${r.id}, ${t.id})" class="ml-1 text-sky-600 hover:text-sky-800" title="Editar motivo"><i class="fa-solid fa-pen"></i></button>` : ''}</span>
+                    <span class="text-[10px] text-slate-400">${fecha}${puedeEditarMotivo ? ` <button type="button" onclick="window.editarMotivoReprogramacion(${r.id}, ${t.id})" class="ml-1 text-sky-600 hover:text-sky-800" title="Editar motivo"><i class="fa-solid fa-pen"></i></button>` : ''}${puedeEliminar ? ` <button type="button" onclick="window.eliminarReprogramacion(${r.id}, ${t.id})" class="ml-1 text-red-600 hover:text-red-800" title="Eliminar reprogramación (error de programación)"><i class="fa-solid fa-trash"></i></button>` : ''}</span>
                 </div>
                 <div class="text-[11px] space-y-0.5">${detalle}</div>
                 ${causa ? `<div class="text-[11px]"><span class="text-slate-500 dark:text-slate-400">Causa:</span> <span class="font-semibold text-slate-800 dark:text-slate-200">${escapeHtml(causa)}</span></div>` : ''}
@@ -290,5 +292,99 @@ window.editarMotivoReprogramacion = function(eventoId, pendienteId) {
         document.querySelectorAll('div.fixed').forEach(el => { if (el.querySelector('#hr-cerrar')) el.remove(); });
         window.verHistorialReprogramaciones(pendienteId);
         toast('Motivo actualizado');
+    };
+};
+
+
+// ------------------------------------------------------------------
+// ELIMINAR REPROGRAMACIÓN (solo admin / coordinador) · sql/026
+// Las fechas actuales no cambian; la línea base y el PPC se recalculan en
+// Supabase. Queda una copia en reprogramaciones_eliminadas.
+// ------------------------------------------------------------------
+window.eliminarReprogramacion = function(eventoId, pendienteId) {
+    if (!state.isAdmin) { toast('Solo los administradores pueden eliminar reprogramaciones.'); return; }
+    const r = (state.reprogramacionesCache || []).find(x => Number(x.id) === Number(eventoId));
+    if (!r) return;
+
+    const detalle = r.es_migrada
+        ? 'Registro migrado (sin fechas)'
+        : [r.inicio_anterior && r.inicio_nuevo && r.inicio_anterior !== r.inicio_nuevo ? `Inicio ${fmtDate(r.inicio_anterior)} → ${fmtDate(r.inicio_nuevo)}` : '',
+           r.fin_anterior && r.fin_nuevo && r.fin_anterior !== r.fin_nuevo ? `Fin ${fmtDate(r.fin_anterior)} → ${fmtDate(r.fin_nuevo)}` : '']
+            .filter(Boolean).join(' · ') || 'Sin cambio de fechas';
+
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4';
+    overlay.style.zIndex = '80';
+    overlay.innerHTML = `
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-xl max-w-sm w-full p-4">
+            <h3 class="font-bold text-sm text-slate-800 dark:text-white"><i class="fa-solid fa-trash text-red-600 mr-1"></i> Eliminar reprogramación</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">${escapeHtml(detalle)}</p>
+            <div class="text-[11px] text-slate-600 dark:text-slate-300 mt-3 space-y-1">
+                <p>Las fechas actuales de la actividad <b>no cambian</b>: el cambio pasa a contar como planificación.</p>
+                <p>Se recalculan la fecha original (línea base) y el PPC de las semanas afectadas, y deja de contar en el Pareto.</p>
+                <p>Queda una copia en la auditoría (solo admins). No se puede deshacer desde la app.</p>
+            </div>
+            <form id="er-form" class="space-y-3 text-xs mt-3">
+                <div>
+                    <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Motivo (opcional)</label>
+                    <textarea id="er-motivo" rows="2" class="inp" placeholder="Ej.: Error de programación del supervisor"></textarea>
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+                    <button type="button" id="er-cancelar" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300">Cancelar</button>
+                    <button type="submit" id="er-eliminar" class="px-4 py-1.5 bg-red-600 text-white font-semibold rounded hover:bg-red-700 disabled:opacity-60">Eliminar</button>
+                </div>
+            </form>
+        </div>`;
+    document.body.appendChild(overlay);
+    const cerrar = () => overlay.remove();
+    overlay.querySelector('#er-cancelar').onclick = cerrar;
+
+    overlay.querySelector('#er-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = overlay.querySelector('#er-eliminar');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Eliminando…';
+        const motivo = overlay.querySelector('#er-motivo').value.trim() || null;
+        const { data, error } = await supabaseClient.rpc('eliminar_reprogramacion', { p_id: Number(eventoId), p_motivo: motivo });
+        if (error) {
+            const falta = /eliminar_reprogramacion/.test(error.message || '') && /not find|does not exist|no existe/i.test(error.message || '');
+            toast(falta ? 'Falta ejecutar sql/026_eliminar_reprogramaciones.sql en Supabase.' : 'Error: ' + error.message);
+            btn.disabled = false; btn.textContent = 'Eliminar';
+            return;
+        }
+
+        // Caché local: quitar el registro, heredar fecha nueva y nueva línea base
+        state.reprogramacionesCache = (state.reprogramacionesCache || []).filter(x => Number(x.id) !== Number(eventoId));
+        if (data?.heredada_por) {
+            const prev = state.reprogramacionesCache.find(x => Number(x.id) === Number(data.heredada_por));
+            if (prev) {
+                if (r.fin_nuevo) prev.fin_nuevo = r.fin_nuevo;
+                if (r.inicio_nuevo) prev.inicio_nuevo = r.inicio_nuevo;
+            }
+        }
+        const tarea = (state.tasksTodasCache || []).find(x => Number(x.id) === Number(pendienteId));
+        if (tarea && data) {
+            tarea.fecha_inicio_original = data.fecha_inicio_original ?? tarea.fecha_inicio_original;
+            tarea.fecha_fin_original = data.fecha_fin_original ?? tarea.fecha_fin_original;
+        }
+        await fetchSemanasDashboard();
+
+        cerrar();
+        document.querySelectorAll('div.fixed').forEach(el => { if (el.querySelector('#hr-cerrar')) el.remove(); });
+
+        // Repintar sin perder el scroll
+        const caja = document.querySelector('#tabla-scroll');
+        const top = caja ? caja.scrollTop : 0, left = caja ? caja.scrollLeft : 0;
+        const pagina = window.scrollY;
+        window.renderView();
+        const nueva = document.querySelector('#tabla-scroll');
+        if (nueva) { nueva.scrollTop = top; nueva.scrollLeft = left; }
+        window.scrollTo(0, pagina);
+
+        if (state.reprogramacionesCache.some(x => Number(x.pendiente_id) === Number(pendienteId))) {
+            window.verHistorialReprogramaciones(pendienteId);
+        }
+        toast('Reprogramación eliminada');
     };
 };

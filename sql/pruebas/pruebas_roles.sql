@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021)
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -349,7 +349,22 @@ begin
                 (51, 'Un usuario dado de baja modifica datos (sesión aún abierta)',
                  $q$update public.perfiles set dado_de_baja_en = now() where id = {YO}$q$,
                  $q$insert into public.grupos_bim (nombre) values ('ZZ PRUEBA DE ROL')$q$,
-                 $q$select exists (select 1 from public.grupos_bim where nombre = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN')
+                 $q$select exists (select 1 from public.grupos_bim where nombre = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN'),
+                -- 52-53: sql/026_eliminar_reprogramaciones.sql
+                (52, 'Eliminar una reprogramación (línea base = fecha actual, copia en auditoría)',
+                 $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} + 10, fecha_fin = {HOY} + 15 where id = {X};
+                    insert into public.reprogramaciones_bim (pendiente_id, inicio_anterior, inicio_nuevo, fin_anterior, fin_nuevo, comentario, usuario_id)
+                    values ({X}, {HOY}, {HOY} + 10, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO})$q$,
+                 $q$select public.eliminar_reprogramacion((select max(id) from public.reprogramaciones_bim where pendiente_id = {X} and comentario = 'ZZ PRUEBA DE ROL'), 'ZZ PRUEBA DE ROL')$q$,
+                 $q$select p.fecha_inicio_original = {HOY} + 10 and p.fecha_fin_original = {HOY} + 15
+                       and not exists (select 1 from public.reprogramaciones_bim where pendiente_id = {X} and comentario = 'ZZ PRUEBA DE ROL')
+                       and exists (select 1 from public.reprogramaciones_eliminadas where pendiente_id = {X} and motivo = 'ZZ PRUEBA DE ROL')
+                    from public.pendientes_bim p where p.id = {X}$q$, 'SSNNN'),
+                (53, 'Borrar una reprogramación directamente (sin la opción eliminar)',
+                 $q$insert into public.reprogramaciones_bim (pendiente_id, fin_anterior, fin_nuevo, comentario, usuario_id)
+                    values ({X}, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO})$q$,
+                 $q$delete from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL'$q$,
+                 $q$select not exists (select 1 from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..5 loop
