@@ -6,6 +6,22 @@ import { calcularEstancadas, calcularFlujo, umbralEstancada } from './flujo.js';
 
 
 // ------------------------------------------------------------------
+// MODO PDF (js/reporte-dashboard.js): mismo Dashboard sin controles
+// interactivos, filtros escritos como texto, listas completas y el
+// flujo dos veces (por grupo y por especialidad).
+// ------------------------------------------------------------------
+let modoPDF = false;
+
+/** Texto de los filtros activos del Dashboard (encabezado del PDF). */
+export function textoFiltrosDashboard() {
+    const esp = paretoState.especialidad
+        ? ((state.especialidadesCache || []).find(e => String(e.id) === String(paretoState.especialidad))?.nombre || 'Especialidad elegida')
+        : 'Todas las especialidades';
+    const periodo = paretoState.semanas ? `Últimas ${paretoState.semanas} semanas` : 'Todo el proyecto';
+    return `Pareto y restricciones: ${periodo} · ${esp} · Flujo por grupo y por especialidad · Meta PPC ${metaPPC()}%`;
+}
+
+// ------------------------------------------------------------------
 // ESTADO DEL PORTAFOLIO (vista ejecutiva para gerencia)
 // Todas las actividades (sin canceladas/anuladas) en una categoría exclusiva.
 // ------------------------------------------------------------------
@@ -240,6 +256,13 @@ function bloquePareto(id, titulo, subtitulo, pareto) {
         </div>`;
 }
 
+function textoFiltroPareto() {
+    const esp = paretoState.especialidad
+        ? ((state.especialidadesCache || []).find(e => String(e.id) === String(paretoState.especialidad))?.nombre || 'Especialidad elegida')
+        : 'Todas las especialidades';
+    return `Filtro: ${paretoState.semanas ? `Últimas ${paretoState.semanas} semanas` : 'Todo el proyecto'} · ${esp}`;
+}
+
 function seccionParetos() {
     const esps = state.especialidadesCache || [];
     const m = metricasCierreVsPlan();
@@ -253,7 +276,7 @@ function seccionParetos() {
                     <h4 class="font-semibold text-sm text-slate-800">Pareto 80/20 de causas</h4>
                     <p class="text-[11px] text-slate-500">Las barras resaltadas son las pocas causas que explican ~80% de los casos: atacarlas primero.</p>
                 </div>
-                <div class="flex gap-2 text-xs">
+                ${modoPDF ? `<p class="text-[11px] font-semibold text-slate-600">${escapeHtml(textoFiltroPareto())}</p>` : `<div class="flex gap-2 text-xs">
                     <select class="inp" onchange="window.setParetoFiltro('semanas', this.value)">
                         ${[[4, 'Últimas 4 semanas'], [8, 'Últimas 8 semanas'], [0, 'Todo el proyecto']].map(([v, t]) => `<option value="${v}" ${paretoState.semanas === v ? 'selected' : ''}>${t}</option>`).join('')}
                     </select>
@@ -261,7 +284,7 @@ function seccionParetos() {
                         <option value="">Todas las especialidades</option>
                         ${esps.map(e => `<option value="${e.id}" ${String(paretoState.especialidad) === String(e.id) ? 'selected' : ''}>${escapeHtml(e.nombre)}</option>`).join('')}
                     </select>
-                </div>
+                </div>`}
             </div>
             <div class="grid lg:grid-cols-5 gap-3">
                 <div class="lg:col-span-2">${bloquePareto('chart-pareto-reprog', 'Reprogramaciones por motivo', periodoTxt, paretoReprogramaciones())}</div>
@@ -595,10 +618,10 @@ function seccionEstancadas() {
                         <p class="text-[10px] text-slate-400">${x.sub}</p>
                     </div>`).join('')}
             </div>
-            <div class="card overflow-x-auto" style="max-height: 420px; overflow-y: auto;">
+            <div class="card overflow-x-auto" ${modoPDF ? '' : 'style="max-height: 420px; overflow-y: auto;"'}>
                 <table class="w-full text-left text-xs">
                     <thead class="bg-slate-100 text-slate-600 uppercase font-semibold sticky top-0">
-                        <tr><th class="p-3">Actividad</th><th class="p-3">Responsable</th><th class="p-3">Grupo</th><th class="p-3">Tipo</th><th class="p-3">Última hora</th><th class="p-3" title="Días laborables terminados sin horas">Días sin horas</th><th class="p-3"></th></tr>
+                        <tr><th class="p-3">Actividad</th><th class="p-3">Responsable</th><th class="p-3">Grupo</th><th class="p-3">Tipo</th><th class="p-3">Última hora</th><th class="p-3" title="Días laborables terminados sin horas">Días sin horas</th>${modoPDF ? '' : '<th class="p-3"></th>'}</tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         ${lista.map(e => `<tr class="hover:bg-slate-50">
@@ -608,8 +631,8 @@ function seccionEstancadas() {
                             <td class="p-3"><span class="text-[10px] font-bold px-2 py-0.5 rounded ${e.tipo === 'Sin arrancar' ? 'bg-orange-100 text-orange-800' : 'bg-amber-100 text-amber-800'}">${e.tipo}</span></td>
                             <td class="p-3 whitespace-nowrap">${e.ultima ? fmtDate(e.ultima) : '—'}</td>
                             <td class="p-3 font-bold ${e.dias >= n * 3 ? 'text-red-700' : e.dias >= n * 2 ? 'text-amber-700' : 'text-slate-700'}">${e.dias}${e.tope ? '+' : ''}</td>
-                            <td class="p-3 text-right"><button onclick="window.editTask(${e.t.id})" class="text-sky-600 hover:underline whitespace-nowrap">Abrir</button></td>
-                        </tr>`).join('') || '<tr><td colspan="7" class="text-center py-4 text-slate-400">No hay actividades estancadas. 👍</td></tr>'}
+                            ${modoPDF ? '' : `<td class="p-3 text-right"><button onclick="window.editTask(${e.t.id})" class="text-sky-600 hover:underline whitespace-nowrap">Abrir</button></td>`}
+                        </tr>`).join('') || `<tr><td colspan="${modoPDF ? 6 : 7}" class="text-center py-4 text-slate-400">No hay actividades estancadas. 👍</td></tr>`}
                     </tbody>
                 </table>
             </div>
@@ -629,28 +652,28 @@ window.setFlujoPor = function(v) {
     window.renderView();
 };
 
-function claveFlujo(t) {
-    if (flujoState.por === 'especialidad') {
+function claveFlujo(t, por) {
+    if (por === 'especialidad') {
         return (state.especialidadesTodasCache || []).find(e => String(e.id) === String(t.especialidad_id))?.nombre || 'GENERAL';
     }
     return t.grupo || 'SIN GRUPO';
 }
 
-function datosFlujo() {
+function datosFlujo(por = flujoState.por) {
     return calcularFlujo({
         tareas: state.tasksCache,
         manpower: state.manpowerCache,
         esLaborable: esDiaLaborable,
         hoy: hoyLima(),
         semanas: SEMANAS_FLUJO,
-        claveDe: claveFlujo
+        claveDe: t => claveFlujo(t, por)
     });
 }
 
 const fmtCiclo = v => v === null || v === undefined ? '—' : `${v} d`;
 
-function seccionFlujo() {
-    const d = datosFlujo();
+function seccionFlujo(por = flujoState.por, canvasId = 'chart-flujo') {
+    const d = datosFlujo(por);
     const tot = d.total;
     const semanasCompletas = tot.porSemana.slice(0, -1);
     const promSemana = semanasCompletas.length ? Math.round(semanasCompletas.reduce((s, v) => s + v, 0) / semanasCompletas.length * 10) / 10 : 0;
@@ -675,10 +698,10 @@ function seccionFlujo() {
         <div class="mb-4">
             <div class="flex flex-wrap items-end justify-between gap-2 mb-2">
                 <div>
-                    <h4 class="font-semibold text-sm text-slate-800">Flujo · throughput y tiempo de ciclo</h4>
+                    <h4 class="font-semibold text-sm text-slate-800">Flujo · throughput y tiempo de ciclo${modoPDF ? ` · ${por === 'especialidad' ? 'por especialidad' : 'por grupo'}` : ''}</h4>
                     <p class="text-[11px] text-slate-500">Throughput = actividades cerradas por semana (lunes a domingo, según fecha de cierre). Tiempo de ciclo = días laborables del responsable (Roster) desde la fecha de inicio programada hasta el cierre, ambos incluidos.</p>
                 </div>
-                <div class="flex gap-1 text-[11px]">${btn('grupo', 'Por grupo')}${btn('especialidad', 'Por especialidad')}</div>
+                ${modoPDF ? '' : `<div class="flex gap-1 text-[11px]">${btn('grupo', 'Por grupo')}${btn('especialidad', 'Por especialidad')}</div>`}
             </div>
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
                 ${tarjetas.map(x => `
@@ -691,12 +714,12 @@ function seccionFlujo() {
             <div class="grid lg:grid-cols-5 gap-3">
                 <div class="lg:col-span-2 card p-4">
                     <h5 class="font-semibold text-xs text-slate-700 mb-2">Cerradas por semana y tiempo de ciclo (mediana)</h5>
-                    <div class="chart-box" style="height: 260px;"><canvas id="chart-flujo"></canvas></div>
+                    <div class="chart-box" style="height: 260px;"><canvas id="${canvasId}"></canvas></div>
                 </div>
                 <div class="lg:col-span-3 card overflow-x-auto">
                     <table class="w-full text-left text-[11px]">
                         <thead class="bg-slate-100 text-slate-600 uppercase font-semibold">
-                            <tr><th class="p-2">${flujoState.por === 'especialidad' ? 'Especialidad' : 'Grupo'}</th>${cab}<th class="p-2 text-center">Total</th><th class="p-2 text-center" title="Mediana del tiempo de ciclo">Típico</th><th class="p-2 text-center" title="Percentil 85 del tiempo de ciclo">P85</th><th class="p-2 text-center" title="Cerradas sin ninguna hora en Manpower">Sin horas</th></tr>
+                            <tr><th class="p-2">${por === 'especialidad' ? 'Especialidad' : 'Grupo'}</th>${cab}<th class="p-2 text-center">Total</th><th class="p-2 text-center" title="Mediana del tiempo de ciclo">Típico</th><th class="p-2 text-center" title="Percentil 85 del tiempo de ciclo">P85</th><th class="p-2 text-center" title="Cerradas sin ninguna hora en Manpower">Sin horas</th></tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100">
                             ${d.filas.map(r => fila(r, r.clave)).join('') || `<tr><td colspan="${d.lunes.length + 5}" class="text-center py-4 text-slate-400">Sin actividades cerradas en las últimas ${SEMANAS_FLUJO} semanas.</td></tr>`}
@@ -709,14 +732,14 @@ function seccionFlujo() {
         </div>`;
 }
 
-function renderFlujo() {
-    if (state.charts.flujo) { state.charts.flujo.destroy(); state.charts.flujo = null; }
-    const el = document.getElementById('chart-flujo');
+function renderFlujo(por = flujoState.por, canvasId = 'chart-flujo') {
+    if (state.charts[canvasId]) { state.charts[canvasId].destroy(); delete state.charts[canvasId]; }
+    const el = document.getElementById(canvasId);
     if (!el) return;
-    const d = datosFlujo();
+    const d = datosFlujo(por);
     const labels = d.lunes.map((l, i) => fmtDate(l).slice(0, 5) + (i === d.lunes.length - 1 ? '*' : ''));
     const azafran = colorTema('--accent', '#d97706');
-    state.charts.flujo = new Chart(el, {
+    state.charts[canvasId] = new Chart(el, {
         data: {
             labels,
             datasets: [
@@ -756,7 +779,12 @@ function nombreResponsableDash(t) {
 // Orden de reporte: 1 Portafolio · 2 Operación de la semana (+ Flujo) · 3 Causas
 // · 4 Restricciones (En espera + Estancadas) · 5 Equipo. Cada cifra aparece una sola vez.
 // ------------------------------------------------------------------
-export function renderDashboard(container) {
+export function renderDashboard(container, opciones = {}) {
+    modoPDF = !!opciones.pdf;
+    try { dibujarDashboard(container, opciones); } finally { modoPDF = false; }
+}
+
+function dibujarDashboard(container, opciones) {
     const hoyStr = hoyLima();
     const lunes = lunesDeSemana(hoyStr);
     const domingo = sumarDias(lunes, 6);
@@ -796,8 +824,13 @@ export function renderDashboard(container) {
             <div>
                 <h3 class="font-bold text-sm text-slate-800">Dashboard de Control BIM</h3>
                 <p class="text-[11px] text-slate-500">Reporte del portafolio: estado, cumplimiento del plan, causas, restricciones y equipo.</p>
+                ${modoPDF ? `<p class="text-[11px] text-slate-600 mt-1">${escapeHtml(opciones.encabezado || '')}</p>
+                <p class="text-[11px] text-slate-500">${escapeHtml(textoFiltrosDashboard())}</p>` : ''}
             </div>
-            <button onclick="window.fetchAll().then(window.renderView)" class="text-xs text-sky-600 hover:underline font-medium"><i class="fa-solid fa-rotate-right mr-1"></i> Actualizar</button>
+            ${modoPDF ? '' : `<div class="flex items-center gap-4">
+                <button onclick="window.abrirExportarDashboardPDF()" class="text-xs text-sky-600 hover:underline font-medium"><i class="fa-solid fa-file-pdf mr-1"></i> Exportar PDF</button>
+                <button onclick="window.fetchAll().then(window.renderView)" class="text-xs text-sky-600 hover:underline font-medium"><i class="fa-solid fa-rotate-right mr-1"></i> Actualizar</button>
+            </div>`}
         </div>
 
         ${seccionPortafolio()}
@@ -823,7 +856,7 @@ export function renderDashboard(container) {
 
         ${seccionComparacionSemanas()}
 
-        ${seccionFlujo()}
+        ${modoPDF ? seccionFlujo('grupo', 'chart-flujo') + seccionFlujo('especialidad', 'chart-flujo-esp') : seccionFlujo()}
 
         ${seccionParetos()}
 
@@ -849,7 +882,13 @@ export function renderDashboard(container) {
     renderCharts();
     renderParetos();
     renderPortafolio();
-    renderFlujo();
+    if (modoPDF) {
+        renderFlujo('grupo', 'chart-flujo');
+        renderFlujo('especialidad', 'chart-flujo-esp');
+    } else {
+        if (state.charts['chart-flujo-esp']) { state.charts['chart-flujo-esp'].destroy(); delete state.charts['chart-flujo-esp']; }
+        renderFlujo();
+    }
 }
 
 function renderCharts() {
@@ -989,7 +1028,7 @@ function seccionDesempeno() {
             ${xs.map(x => `<td class="p-3 text-center">${celda(x)}</td>`).join('')}
             <td class="p-3 text-center">${acum === null ? '<span class="text-slate-300">—</span>' : `<span class="px-2 py-0.5 rounded font-bold ${clasePPC(acum)}">${acum}%</span>`}</td>
             <td class="p-3 text-center">${tend}</td>
-            <td class="p-3 font-bold text-slate-700">${m.carga}</td>
+            <td class="p-3 font-bold text-slate-700">${Math.round(m.carga * 10) / 10}</td>
         </tr>`;
     }).join('');
 
