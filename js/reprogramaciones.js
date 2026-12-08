@@ -9,6 +9,56 @@ export const TIPOS_REPROGRAMACION = {
     otro: 'Otro'
 };
 
+export const MAX_CAUSAS_REPROGRAMACION = 5;
+
+// Causas de una reprogramación, en orden (la primera es la principal).
+// Antes del sql/027 solo existía causa_id.
+export function causasDeReprogramacion(r) {
+    if (Array.isArray(r?.causas_ids) && r.causas_ids.length) return r.causas_ids.map(Number);
+    return r?.causa_id ? [Number(r.causa_id)] : [];
+}
+
+// Lista de hasta 5 selectores de causa dentro de `cont`.
+// Devuelve una función que lee los ids elegidos (sin vacíos ni repetidos).
+function montarSelectorCausas(cont, opciones, iniciales, { textoVacio = '— Seleccionar —', etiquetaInactiva = false } = {}) {
+    const opcionesHtml = (sel) => `<option value="">${textoVacio}</option>` + opciones.map(c =>
+        `<option value="${c.id}" ${Number(c.id) === Number(sel) ? 'selected' : ''}>${escapeHtml(c.nombre)}${etiquetaInactiva && c.activo === false ? ' (inactiva)' : ''}</option>`).join('');
+    const filas = cont.querySelector('[data-causas-filas]');
+    const btnAgregar = cont.querySelector('[data-causas-agregar]');
+
+    const actualizar = () => {
+        const n = filas.children.length;
+        btnAgregar.classList.toggle('hidden', n >= MAX_CAUSAS_REPROGRAMACION);
+        filas.querySelectorAll('[data-causa-quitar]').forEach(b => b.classList.toggle('invisible', n <= 1));
+        filas.querySelectorAll('[data-causa-num]').forEach((el, i) => { el.textContent = i + 1; });
+    };
+    const agregar = (sel = null) => {
+        if (filas.children.length >= MAX_CAUSAS_REPROGRAMACION) return;
+        const fila = document.createElement('div');
+        fila.className = 'flex items-center gap-1';
+        fila.innerHTML = `
+            <span data-causa-num class="w-4 text-[10px] text-slate-400 text-right flex-shrink-0"></span>
+            <select class="inp flex-1" data-causa-select>${opcionesHtml(sel)}</select>
+            <button type="button" data-causa-quitar class="px-1.5 text-slate-400 hover:text-red-600" title="Quitar causa"><i class="fa-solid fa-xmark"></i></button>`;
+        fila.querySelector('[data-causa-quitar]').onclick = () => { fila.remove(); actualizar(); };
+        filas.appendChild(fila);
+        actualizar();
+    };
+
+    (iniciales.length ? iniciales : [null]).slice(0, MAX_CAUSAS_REPROGRAMACION).forEach(agregar);
+    btnAgregar.onclick = () => agregar();
+
+    return () => [...new Set([...filas.querySelectorAll('[data-causa-select]')]
+        .map(s => s.value).filter(Boolean).map(Number))];
+}
+
+const htmlSelectorCausas = (titulo) => `
+    <div data-causas>
+        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">${titulo} <span class="font-normal text-slate-400">(hasta ${MAX_CAUSAS_REPROGRAMACION})</span></label>
+        <div data-causas-filas class="space-y-1"></div>
+        <button type="button" data-causas-agregar class="mt-1 text-[11px] text-sky-600 hover:text-sky-800 font-semibold"><i class="fa-solid fa-plus mr-1"></i>Agregar otra causa</button>
+    </div>`;
+
 function diasEntre(a, b) {
     return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
 }
@@ -46,7 +96,7 @@ export function detectarReprogramacion(previa, payload) {
     return r;
 }
 
-// Muestra el modal y devuelve { causa_id, comentario }, { planificacion: true }
+// Muestra el modal y devuelve { causas_ids, comentario }, { planificacion: true }
 // (solo admins: "Es planificación, no registrar") o null si se cancela
 export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } = {}) {
     return new Promise(resolve => {
@@ -74,13 +124,8 @@ export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } =
                     </div>
                 </div>
                 <form id="rp-form" class="space-y-3 text-xs">
-                    <div>
-                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Causa *</label>
-                        <select id="rp-causa" required class="inp">
-                            <option value="">— Seleccionar —</option>
-                            ${causas.map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join('')}
-                        </select>
-                    </div>
+                    ${htmlSelectorCausas('Causas *')}
+                    <p id="rp-causa-error" class="hidden text-[11px] text-red-600">Elige al menos una causa.</p>
                     <div>
                         <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Comentario</label>
                         <textarea id="rp-comentario" rows="2" class="inp" placeholder="Detalle breve del motivo"></textarea>
@@ -99,6 +144,7 @@ export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } =
                 </form>
             </div>`;
         document.body.appendChild(overlay);
+        const leerCausas = montarSelectorCausas(overlay.querySelector('[data-causas]'), causas, []);
 
         const cerrar = (valor) => { overlay.remove(); resolve(valor); };
         overlay.querySelector('#rp-cancelar').onclick = () => cerrar(null);
@@ -106,10 +152,11 @@ export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } =
         if (btnPlan) btnPlan.onclick = () => cerrar({ planificacion: true });
         overlay.querySelector('#rp-form').onsubmit = (e) => {
             e.preventDefault();
-            const causaId = overlay.querySelector('#rp-causa').value;
-            if (!causaId) return;
+            const causasIds = leerCausas();
+            overlay.querySelector('#rp-causa-error').classList.toggle('hidden', causasIds.length > 0);
+            if (!causasIds.length) return;
             cerrar({
-                causa_id: Number(causaId),
+                causas_ids: causasIds,
                 comentario: overlay.querySelector('#rp-comentario').value.trim()
             });
         };
@@ -123,20 +170,27 @@ export async function fijarLineaBasePlanificacion(pendienteId) {
     return error;
 }
 
+// Si falta la columna causas_ids (sql/027 sin ejecutar) avisa con un mensaje claro
+const faltaSql027 = (error) => /causas_ids/.test(error?.message || '');
+const MSG_FALTA_027 = 'Falta ejecutar sql/027_reprogramacion_varias_causas.sql en Supabase.';
+
 export async function registrarReprogramacion(pendienteId, r, motivo) {
-    const { error } = await supabaseClient.from('reprogramaciones_bim').insert([{
+    const fila = {
         pendiente_id: parseInt(pendienteId),
         inicio_anterior: r.iniAnt,
         inicio_nuevo: r.iniNuevo,
         fin_anterior: r.finAnt,
         fin_nuevo: r.finNuevo,
         tipo: r.tipo,
-        causa_id: motivo.causa_id,
+        causa_id: motivo.causas_ids[0],
+        causas_ids: motivo.causas_ids,
         comentario: motivo.comentario || null,
         estado_al_reprogramar: r.estado,
         usuario_id: state.currentUser.id
-    }]);
-    return error;
+    };
+    const { error } = await supabaseClient.from('reprogramaciones_bim').insert([fila]);
+    if (error) return faltaSql027(error) ? { message: MSG_FALTA_027 } : error;
+    return null;
 }
 // --- INSIGNIA E HISTORIAL ---
 export function getReprogramaciones(pendienteId) {
@@ -185,7 +239,7 @@ window.verHistorialReprogramaciones = function(pendienteId) {
     const puedeEliminar = !!state.isAdmin;
 
     const tarjetas = eventos.map(r => {
-        const causa = causaNombre(r.causa_id);
+        const causas = causasDeReprogramacion(r).map(id => causaNombre(id) || 'Causa eliminada');
         const fecha = new Date(r.created_at).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' });
         const detalle = r.es_migrada
             ? '<div class="text-slate-400 italic">Registro migrado del estado "Reprogramado" (sin detalle de fechas).</div>'
@@ -197,7 +251,7 @@ window.verHistorialReprogramaciones = function(pendienteId) {
                     <span class="text-[10px] text-slate-400">${fecha}${puedeEditarMotivo ? ` <button type="button" onclick="window.editarMotivoReprogramacion(${r.id}, ${t.id})" class="ml-1 text-sky-600 hover:text-sky-800" title="Editar motivo"><i class="fa-solid fa-pen"></i></button>` : ''}${puedeEliminar ? ` <button type="button" onclick="window.eliminarReprogramacion(${r.id}, ${t.id})" class="ml-1 text-red-600 hover:text-red-800" title="Eliminar reprogramación (error de programación)"><i class="fa-solid fa-trash"></i></button>` : ''}</span>
                 </div>
                 <div class="text-[11px] space-y-0.5">${detalle}</div>
-                ${causa ? `<div class="text-[11px]"><span class="text-slate-500 dark:text-slate-400">Causa:</span> <span class="font-semibold text-slate-800 dark:text-slate-200">${escapeHtml(causa)}</span></div>` : ''}
+                ${causas.length ? `<div class="text-[11px]"><span class="text-slate-500 dark:text-slate-400">${causas.length > 1 ? 'Causas' : 'Causa'}:</span> <span class="font-semibold text-slate-800 dark:text-slate-200">${causas.map(escapeHtml).join(' · ')}</span></div>` : ''}
                 ${r.comentario ? `<div class="text-[11px] italic text-slate-600 dark:text-slate-300">"${escapeHtml(r.comentario)}"</div>` : ''}
                 <div class="text-[10px] text-slate-400">Por ${escapeHtml(quien(r.usuario_id))}${r.estado_al_reprogramar ? ` · estaba en "${escapeHtml(r.estado_al_reprogramar)}"` : ''}</div>
             </div>`;
@@ -243,21 +297,16 @@ window.editarMotivoReprogramacion = function(eventoId, pendienteId) {
     if (!r) return;
 
     const todas = state.causasTodasCache || state.causasCache || [];
-    const opciones = todas.filter(c => c.activo !== false || Number(c.id) === Number(r.causa_id));
+    const actuales = causasDeReprogramacion(r);
+    const opciones = todas.filter(c => c.activo !== false || actuales.includes(Number(c.id)));
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4';
     overlay.style.zIndex = '80';
     overlay.innerHTML = `
         <div class="bg-white dark:bg-slate-800 rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
-            <h3 class="font-bold text-sm text-slate-800 dark:text-white"><i class="fa-solid fa-pen text-sky-600 mr-1"></i> Editar motivo</h3>
+            <h3 class="font-bold text-sm text-slate-800 dark:text-white"><i class="fa-solid fa-pen text-sky-600 mr-1"></i> Editar motivos</h3>
             <form id="em-form" class="space-y-3 text-xs">
-                <div>
-                    <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Causa</label>
-                    <select id="em-causa" class="inp">
-                        <option value="">— Sin causa —</option>
-                        ${opciones.map(c => `<option value="${c.id}" ${Number(c.id) === Number(r.causa_id) ? 'selected' : ''}>${escapeHtml(c.nombre)}${c.activo === false ? ' (inactiva)' : ''}</option>`).join('')}
-                    </select>
-                </div>
+                ${htmlSelectorCausas('Causas')}
                 <div>
                     <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Comentario</label>
                     <textarea id="em-comentario" rows="3" class="inp">${escapeHtml(r.comentario || '')}</textarea>
@@ -269,6 +318,8 @@ window.editarMotivoReprogramacion = function(eventoId, pendienteId) {
             </form>
         </div>`;
     document.body.appendChild(overlay);
+    const leerCausas = montarSelectorCausas(overlay.querySelector('[data-causas]'), opciones, actuales,
+        { textoVacio: '— Sin causa —', etiquetaInactiva: true });
     const cerrar = () => overlay.remove();
     overlay.querySelector('#em-cancelar').onclick = cerrar;
 
@@ -277,14 +328,15 @@ window.editarMotivoReprogramacion = function(eventoId, pendienteId) {
         const btn = overlay.querySelector('#em-guardar');
         if (btn.disabled) return;
         btn.disabled = true;
-        const causaVal = overlay.querySelector('#em-causa').value;
+        const causasIds = leerCausas();
         const cambios = {
-            causa_id: causaVal ? Number(causaVal) : null,
+            causa_id: causasIds[0] ?? null,
+            causas_ids: causasIds,
             comentario: overlay.querySelector('#em-comentario').value.trim() || null
         };
         const { data, error } = await supabaseClient.from('reprogramaciones_bim')
             .update(cambios).eq('id', eventoId).select('id');
-        if (error) { toast('Error: ' + error.message); btn.disabled = false; return; }
+        if (error) { toast(faltaSql027(error) ? MSG_FALTA_027 : 'Error: ' + error.message); btn.disabled = false; return; }
         if (!data || data.length === 0) { toast('No se pudo editar: la base de datos no te lo permite (falta política UPDATE).'); btn.disabled = false; return; }
 
         Object.assign(r, cambios);

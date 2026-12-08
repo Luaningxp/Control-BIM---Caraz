@@ -4,6 +4,7 @@ import { esDiaLaborable } from './roster.js';
 import { WEIGHT, DAY, today, daysToDeadline, isCerrado, semaforo, escapeHtml, getCriticidad, fmtDate, nombreFormateado, isoLocal, hoyLima, sumarDias, lunesDeSemana, TZ_PROYECTO, latenciaPromedio, cerradaTarde, esAdminManpower } from './utils.js';
 import { puedeVerLogros } from './reporte-logros.js';
 import { calcularEstancadas, calcularFlujo, umbralEstancada } from './flujo.js';
+import { causasDeReprogramacion } from './reprogramaciones.js';
 
 
 // ------------------------------------------------------------------
@@ -139,7 +140,7 @@ function renderPortafolio() {
 
 // ------------------------------------------------------------------
 // PARETO 80/20: reprogramaciones e incumplimientos
-// Cuenta eventos (cada reprogramación o causa registrada vale 1).
+// Cuenta eventos (cada causa registrada vale 1; una reprogramación puede tener hasta 5).
 // Excluye reprogramaciones migradas. Lo que no tiene causa va en "Sin causa".
 // ------------------------------------------------------------------
 let paretoState = { semanas: 8, especialidad: '' };
@@ -192,8 +193,9 @@ function paretoReprogramaciones() {
         const fecha = r.created_at ? fmtLimaDia(r.created_at) : null;
         if (desde && (!fecha || fecha < desde)) return;
         if (!tareaPasaFiltro(r.pendiente_id)) return;
-        const n = nombreCausa(r.causa_id);
-        conteo[n] = (conteo[n] || 0) + 1;
+        // Cada causa de la reprogramación suma 1 (hasta 5, sql/027)
+        const ids = causasDeReprogramacion(r);
+        (ids.length ? ids.map(nombreCausa) : ['Sin causa']).forEach(n => { conteo[n] = (conteo[n] || 0) + 1; });
     });
     return calcularPareto(conteo);
 }

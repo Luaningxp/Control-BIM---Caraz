@@ -8,7 +8,7 @@ import { state } from './db.js';
 import { escapeHtml, nombreFormateado, semaforo, getCriticidad, hoyLima, sumarDias, lunesDeSemana, fmtDate } from './utils.js';
 import { esDiaLaborable } from './roster.js';
 import { calcularEstancadas, umbralEstancada } from './flujo.js';
-import { TIPOS_REPROGRAMACION } from './reprogramaciones.js';
+import { TIPOS_REPROGRAMACION, causasDeReprogramacion } from './reprogramaciones.js';
 
 export const ESTADOS = ['No iniciado', 'En proceso', 'En espera', 'Cerrado'];
 
@@ -86,7 +86,7 @@ const vacio = (v) => v === '' || v === false || v === null || v === undefined ||
 function reprogRelevantes(t, f, ctx) {
     let lista = ctx.reprogPor.get(String(t.id)) || [];
     if (f.reprogTipos.length) lista = lista.filter(r => f.reprogTipos.includes(r.tipo));
-    if (f.reprogCausas.length) lista = lista.filter(r => f.reprogCausas.includes(String(r.causa_id)));
+    if (f.reprogCausas.length) lista = lista.filter(r => causasDeReprogramacion(r).some(id => f.reprogCausas.includes(String(id))));
     if (f.reprogCuando === 'semana') lista = lista.filter(r => r._fecha && r._fecha >= ctx.lunes && r._fecha <= ctx.domingo);
     else if (f.reprogCuando === '4sem') lista = lista.filter(r => r._fecha && r._fecha >= sumarDias(ctx.lunes, -21));
     else if (f.reprogCuando === 'rango') {

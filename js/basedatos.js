@@ -35,7 +35,8 @@ export const MIGRACIONES = [
     { numero: 23, nombre: '023_revizto_empresas_historial',    titulo: 'Issues Revizto: empresa, zona, nivel y fechas de resolución (historial)' },
     { numero: 24, nombre: '024_auditoria_modelos',             titulo: 'Auditoría de modelos (CSV LinkParamExtract, resultados, plantillas, borradores)' },
     { numero: 25, nombre: '025_auditoria_nc_categorias',       titulo: 'Auditoría de modelos: tabla de parámetros no definidos (N/C) por categoría' },
-    { numero: 26, nombre: '026_eliminar_reprogramaciones',     titulo: 'Eliminar reprogramaciones (solo admin): recalcula línea base y PPC, copia en auditoría' }
+    { numero: 26, nombre: '026_eliminar_reprogramaciones',     titulo: 'Eliminar reprogramaciones (solo admin): recalcula línea base y PPC, copia en auditoría' },
+    { numero: 27, nombre: '027_reprogramacion_varias_causas',  titulo: 'Reprogramaciones con hasta 5 causas' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno

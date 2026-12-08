@@ -708,7 +708,11 @@ export async function deleteCausa(id) {
     // ¿La causa tiene historial? (cierres tardíos o reprogramaciones)
     const [tc, rp] = await Promise.all([
         supabaseClient.from('tarea_causas').select('*', { count: 'exact', head: true }).eq('causa_id', id),
-        supabaseClient.from('reprogramaciones_bim').select('*', { count: 'exact', head: true }).eq('causa_id', id)
+        // Cualquiera de sus hasta 5 causas (sql/027); sin el 027 solo existe causa_id
+        supabaseClient.from('reprogramaciones_bim').select('*', { count: 'exact', head: true }).contains('causas_ids', [id])
+            .then(res => res.error && /causas_ids/.test(res.error.message || '')
+                ? supabaseClient.from('reprogramaciones_bim').select('*', { count: 'exact', head: true }).eq('causa_id', id)
+                : res)
     ]);
     if (tc.error || rp.error) { toast('No se pudo verificar el uso de la causa.'); return; }
     const usos = (tc.count || 0) + (rp.count || 0);

@@ -41,6 +41,7 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 024 | `024_auditoria_modelos.sql` | Auditoría de modelos: resultados semanales por modelo y subcontrata (CSV de LinkParamExtract + bloque manual + historial importado del Excel Resumen general), pesos y listas de validación (solo admin), plantillas de auditoría y borradores temporales (se borran a los 7 días con pg_cron). Suben y auditan admin y supervisores; todos ven |
 | 025 | `025_auditoria_nc_categorias.sql` | Auditoría de modelos: tabla de parámetros no definidos (N/C) por categoría |
 | 026 | `026_eliminar_reprogramaciones.sql` | eliminar reprogramaciones (solo admin, desde el historial ×N): las fechas actuales no cambian, se recalculan la línea base y las fotos del PPC afectadas; copia en `reprogramaciones_eliminadas` (solo admin la lee). Nadie borra directo en la tabla. Requiere 015 y 018 |
+| 027 | `027_reprogramacion_varias_causas.sql` | reprogramaciones con hasta 5 causas: columna `causas_ids` (la primera sigue en `causa_id` como principal; un trigger las mantiene alineadas). En el Pareto cada causa suma 1 |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (línea base: 018, 026; Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.
