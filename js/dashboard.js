@@ -2,6 +2,7 @@ import { colorTema } from './tema.js';
 import { state } from './db.js';
 import { esDiaLaborable } from './roster.js';
 import { WEIGHT, DAY, today, daysToDeadline, isCerrado, semaforo, escapeHtml, getCriticidad, fmtDate, nombreFormateado, isoLocal, hoyLima, sumarDias, lunesDeSemana, TZ_PROYECTO, latenciaPromedio, cerradaTarde, esAdminManpower } from './utils.js';
+import { puedeVerLogros } from './reporte-logros.js';
 import { calcularEstancadas, calcularFlujo, umbralEstancada } from './flujo.js';
 
 
@@ -829,6 +830,7 @@ function dibujarDashboard(container, opciones) {
             </div>
             ${modoPDF ? '' : `<div class="flex items-center gap-4">
                 <button onclick="window.abrirExportarDashboardPDF()" class="text-xs text-sky-600 hover:underline font-medium"><i class="fa-solid fa-file-pdf mr-1"></i> Exportar PDF</button>
+                ${puedeVerLogros() ? `<button onclick="window.abrirLogrosPDF()" class="text-xs text-sky-600 hover:underline font-medium" title="PDF de actividades cerradas en un periodo"><i class="fa-solid fa-trophy mr-1"></i> Logros PDF</button>` : ''}
                 <button onclick="window.fetchAll().then(window.renderView)" class="text-xs text-sky-600 hover:underline font-medium"><i class="fa-solid fa-rotate-right mr-1"></i> Actualizar</button>
             </div>`}
         </div>
