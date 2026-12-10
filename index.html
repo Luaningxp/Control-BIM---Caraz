@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Control BIM · Hospital Caraz II-1</title>
     
+    <!-- three.js para el Visor 3D (se descarga solo al abrir esa pestaña) -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+            "camera-controls": "https://cdn.jsdelivr.net/npm/camera-controls@3.1.2/dist/camera-controls.module.min.js"
+        }
+    }
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -144,6 +154,7 @@
                 <button data-tab="roster" onclick="window.switchTab('roster')" title="Roster" class="tab-btn side-item"><i class="fa-solid fa-calendar-days fa-fw side-icon"></i><span class="side-label">Roster</span></button>
                 <p class="side-group">Calidad BIM</p>
                 <button data-tab="auditoria" onclick="window.switchTab('auditoria')" title="Auditoría de modelos" class="tab-btn side-item"><i class="fa-solid fa-clipboard-check fa-fw side-icon"></i><span class="side-label">Auditoría de modelos</span></button>
+                <button data-tab="visor" onclick="window.switchTab('visor')" title="Visor 3D" class="tab-btn side-item"><i class="fa-solid fa-cube fa-fw side-icon"></i><span class="side-label">Visor 3D</span></button>
                 <button data-tab="revizto" onclick="window.switchTab('revizto')" title="Issues Revizto" class="tab-btn side-item"><img src="assets/revizto.png" alt="" class="side-icon side-img"><span class="side-label">Issues Revizto</span></button>
                 <button data-tab="log-planos" onclick="window.switchTab('log-planos')" title="Log de planos" class="tab-btn side-item"><i class="fa-solid fa-compass-drafting fa-fw side-icon"></i><span class="side-label">Log de planos</span></button>
             </nav>

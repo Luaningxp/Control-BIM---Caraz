@@ -1,0 +1,1137 @@
+// =====================================================================
+// VISOR 3D (V1): modelos .glb exportados por el add-in de Revit "WebModelExport".
+//
+// Formato esperado (definido con el usuario, 2026-12-10):
+//  - Un .glb por modelo, en metros, Y hacia arriba, comprimido con
+//    EXT_meshopt_compression (o Draco). Coordenadas COMPARTIDAS.
+//  - Nodos: raíz -> Nivel -> Categoría -> elemento (con nombre en cada nodo).
+//    Cada elemento puede tener varias mallas hijas (una por material) y los
+//    repetidos comparten malla.
+//  - node.extras del elemento (= object.userData):
+//      { id, uid, cat, fam, tipo, nivel, params: { ... } }
+//  - scene.extras: { archivo, fecha_export, version_addin, parametros: [...] }
+//
+// Reglas del visor:
+//  - Federado: varios .glb a la vez. Árbol Modelo -> Nivel -> Categoría -> elemento.
+//  - Archivo local (V1): no se sube a ningún sitio. Al salir de la pestaña se
+//    libera la memoria (hay que volver a abrir los archivos).
+//  - Coordenadas grandes: se resta UN desplazamiento común (centro del primer
+//    modelo cargado) a todos los modelos, así siguen alineados y la imagen no
+//    tiembla. El panel muestra las coordenadas reales.
+//  - Clic: Raycaster sobre lo visible y se sube por object.parent hasta el
+//    nodo con userData.uid. Elemento = modelo + uid (dos modelos pueden repetir).
+//  - Navegación como Revizto (modo "Revizto"), con camera-controls:
+//      izq. arrastrar = girar alrededor del punto pinchado (puntito azafrán),
+//      der. o rueda presionada = desplazar, rueda = acercar al cursor,
+//      clic = seleccionar, Ctrl+clic = sumar a la selección, doble clic = encuadrar,
+//      Alt+clic = teletransporte. Teclado: W/S A/D Q/E (+Shift), Ctrl+F, Ctrl+Inicio,
+//      Ctrl+0..9 (o solo 0..9) vistas, Ctrl+H ocultar/mostrar, Esc, Tab paneles.
+//  - Solo se vuelve a dibujar cuando la cámara se mueve o algo cambia.
+//  - three.js se descarga solo al abrir esta pestaña (import map en index.html).
+// =====================================================================
+import { state } from './db.js';
+import { escapeHtml, toast } from './utils.js';
+import { colorTema } from './tema.js';
+
+const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/';
+const MAX_ELEMENTOS_LISTA = 300;     // elementos por categoría antes de "ver más"
+const MAX_RESULTADOS_BUSQUEDA = 200;
+
+let T = null;            // módulo three
+let libs = null;         // { CameraControls, GLTFLoader, DRACOLoader, MeshoptDecoder }
+let v = null;            // motor del visor (renderer, escena, cámara...); null = liberado
+let raiz = null;         // nodo DOM del visor (se conserva entre re-render de la misma pestaña)
+
+// ---------------------------------------------------------------------
+// Estado de datos (vive mientras el motor exista)
+// ---------------------------------------------------------------------
+function estadoVacio() {
+    return {
+        modelos: [],            // [{ id, archivo, bytes, ms, extras, group, niveles: Map, elementos: [], stats }]
+        porObjeto: new Map(),   // Object3D (nodo del elemento) -> elemento
+        offset: null,           // Vector3 restado a todos los modelos
+        sel: [],                // elementos seleccionados (Ctrl+clic suma)
+        vistaInicio: null,      // { pos, target } para Ctrl+Inicio
+        panelesOcultos: false,  // Tab
+        filtroNivel: '',        // '' = todos
+        abiertos: new Set(),    // claves del árbol expandidas
+        verMas: new Map(),      // clave de categoría -> nº de elementos a mostrar
+        busqueda: '',
+        propBusqueda: '',
+        ocultarVacios: false,
+        metaAbierta: true,
+        sigId: 1
+    };
+}
+let d = estadoVacio();
+
+// ---------------------------------------------------------------------
+// Entrada desde app.js
+// ---------------------------------------------------------------------
+export async function renderVisor(container) {
+    if (raiz && v) {               // misma sesión del visor: se re-engancha el DOM
+        container.appendChild(raiz);
+        ajustarTamano();
+        aplicarFondo();
+        pedirRender();
+        return;
+    }
+    container.innerHTML = '<p class="text-xs text-slate-400 p-6 text-center"><i class="fa-solid fa-spinner fa-spin"></i> Cargando el visor 3D…</p>';
+    try {
+        await cargarLibrerias();
+    } catch (e) {
+        console.error(e);
+        container.innerHTML = '<div class="card p-6 text-sm text-red-600">No se pudo descargar three.js. Revisa tu conexión a internet y vuelve a abrir la pestaña.</div>';
+        return;
+    }
+    if (state.currentTab !== 'visor') return;
+    container.innerHTML = '';
+    raiz = document.createElement('div');
+    raiz.innerHTML = plantilla();
+    container.appendChild(raiz);
+    iniciarMotor();
+    conectarEventos();
+    conectarDocks();
+    dibujarArbol();
+    dibujarPanel();
+    dibujarMeta();
+    dibujarBarra();
+}
+
+/** Libera memoria de GPU y del navegador. Se llama al salir de la pestaña. */
+export function liberarVisor() {
+    if (!v) { raiz = null; return; }
+    cancelAnimationFrame(v.raf);
+    window.removeEventListener('keydown', v.onKeyDown);
+    window.removeEventListener('keyup', v.onKeyUp);
+    window.removeEventListener('blur', v.onBlur);
+    d.modelos.forEach(m => liberarObjeto(m.group));
+    v.selMat?.dispose();
+    v.marcador?.geometry.dispose(); v.marcador?.material.dispose();
+    v.controls.dispose();
+    v.ro?.disconnect();
+    v.mo?.disconnect();
+    v.renderer.dispose();
+    v.renderer.forceContextLoss?.();
+    v = null;
+    raiz = null;
+    d = estadoVacio();
+}
+
+async function cargarLibrerias() {
+    if (T && libs) return;
+    const [three, cc, gl, dr, mo] = await Promise.all([
+        import('three'),
+        import('camera-controls'),
+        import('three/addons/loaders/GLTFLoader.js'),
+        import('three/addons/loaders/DRACOLoader.js'),
+        import('three/addons/libs/meshopt_decoder.module.js')
+    ]);
+    T = three;
+    cc.default.install({ THREE: three });
+    libs = { CameraControls: cc.default, GLTFLoader: gl.GLTFLoader, DRACOLoader: dr.DRACOLoader, MeshoptDecoder: mo.MeshoptDecoder };
+}
+
+// ---------------------------------------------------------------------
+// Maquetación
+// ---------------------------------------------------------------------
+function plantilla() {
+    const pin = (lado) => `<button type="button" data-acc="fijar" data-lado="${lado}" class="vz-pin text-slate-400 hover:text-sky-700 px-1" title="Fijar panel (no se oculta)"><i class="fa-solid fa-thumbtack"></i></button>`;
+    return `
+    <div class="card p-3 mb-3 vz-lateral">
+        <div class="flex flex-wrap items-center gap-2" id="vz-barra"></div>
+    </div>
+    <div id="vz-cuerpo">
+        <div id="vz-zona" class="relative flex gap-3 overflow-hidden" style="height: calc(100vh - 190px); min-height: 360px;">
+            <div class="vz-dock vz-izq vz-lateral" data-lado="izq">
+                <div class="vz-dock-card card p-3 flex flex-col">
+                    <div class="flex items-center justify-between mb-2 gap-1">
+                        <h3 class="text-sm font-semibold flex-1">Modelos</h3>
+                        <button type="button" data-acc="abrir" class="text-xs px-2 py-1 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-plus"></i> Agregar .glb</button>
+                        ${pin('izq')}
+                    </div>
+                    <input id="vz-buscar" type="search" class="inp text-xs mb-2" placeholder="Buscar elemento (id, familia, tipo)…">
+                    <div id="vz-arbol" class="text-xs overflow-auto flex-1 min-h-0 select-none"></div>
+                </div>
+                <div class="vz-asa" data-acc="asa" data-lado="izq" title="Árbol de modelos (pasa el mouse para abrir)"><span><i class="fa-solid fa-sitemap"></i></span></div>
+            </div>
+            <div id="vz-lienzo" class="card relative overflow-hidden flex-1 min-w-0 h-full" style="padding: 0;">
+                <div id="vz-vacio" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
+                    <i class="fa-solid fa-cube text-4xl text-slate-300 mb-3"></i>
+                    <p class="text-sm font-semibold">Arrastra aquí uno o varios archivos .glb</p>
+                    <p class="text-xs text-slate-500 mt-1">o usa <b>Agregar .glb</b> en el panel de la izquierda. Los archivos se abren en tu navegador, no se suben a ningún sitio.</p>
+                    <p class="text-xs text-slate-400 mt-1">Al salir de esta pestaña se liberan los modelos.</p>
+                </div>
+                <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
+                <div id="vz-cargando" class="absolute top-2 left-1/2 -translate-x-1/2 hidden text-xs px-3 py-1.5 rounded shadow" style="background: var(--struct); color: var(--on-struct);"></div>
+                <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · Tab paneles</div>
+            </div>
+            <div class="vz-dock vz-der vz-lateral" data-lado="der">
+                <div class="vz-asa" data-acc="asa" data-lado="der" title="Propiedades (pasa el mouse para abrir)"><span><i class="fa-solid fa-list-ul"></i></span></div>
+                <div class="vz-dock-card card p-3 flex flex-col">
+                    <div class="flex items-center justify-between mb-2 gap-1">
+                        <h3 class="text-sm font-semibold flex-1">Propiedades</h3>
+                        ${pin('der')}
+                    </div>
+                    <div id="vz-panel" class="overflow-auto flex-1 min-h-0"></div>
+                </div>
+            </div>
+        </div>
+        <div class="card p-3 mt-3 vz-lateral" id="vz-meta"></div>
+    </div>
+    <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">`;
+}
+
+// Paneles laterales: ocultos por defecto, se abren al pasar el mouse por su
+// pestaña y se cierran al salir; la chincheta los fija (se recuerda en este navegador).
+function leerFijo(lado) { try { return localStorage.getItem(`visor_fijar_${lado}`) === '1'; } catch (e) { return false; } }
+function aplicarDocks() {
+    raiz.querySelectorAll('.vz-dock').forEach(dock => {
+        const lado = dock.dataset.lado;
+        const fijo = leerFijo(lado);
+        dock.classList.toggle('fijo', fijo);
+        if (fijo) dock.classList.remove('abierto');
+        const b = dock.querySelector('.vz-pin');
+        b.classList.toggle('vz-pin-on', fijo);
+        b.title = fijo ? 'Soltar panel (se oculta solo)' : 'Fijar panel (no se oculta)';
+    });
+    ajustarTamano();
+}
+function conectarDocks() {
+    raiz.querySelectorAll('.vz-dock').forEach(dock => {
+        let t = null;
+        const cerrar = () => {
+            if (dock.classList.contains('fijo') || dock.matches(':hover')) return;
+            const act = document.activeElement;
+            if (act && dock.contains(act) && act.tagName === 'INPUT' && act.type !== 'checkbox') return;
+            dock.classList.remove('abierto');
+        };
+        dock.addEventListener('mouseenter', () => { clearTimeout(t); if (!dock.classList.contains('fijo')) dock.classList.add('abierto'); });
+        dock.addEventListener('mouseleave', () => { clearTimeout(t); t = setTimeout(cerrar, 350); });
+        dock.addEventListener('focusout', () => { clearTimeout(t); t = setTimeout(cerrar, 350); });
+    });
+    aplicarDocks();
+}
+
+function dibujarBarra() {
+    const el = raiz?.querySelector('#vz-barra');
+    if (!el) return;
+    const niveles = nivelesGlobales();
+    const hay = d.modelos.length > 0;
+    const dis = hay ? '' : 'disabled';
+    const btn = (acc, icono, texto, titulo, extra = '') =>
+        `<button type="button" data-acc="${acc}" ${dis} ${extra} title="${titulo}" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid ${icono}"></i> ${texto}</button>`;
+    el.innerHTML = `
+        <span class="text-sm font-semibold mr-1"><i class="fa-solid fa-cube"></i> Visor 3D</span>
+        <label class="text-xs flex items-center gap-1">Nivel
+            <select id="vz-filtro-nivel" class="inp text-xs" style="width:auto" ${dis}>
+                <option value="">Todos los niveles</option>
+                ${niveles.map(n => `<option value="${escapeHtml(n)}" ${n === d.filtroNivel ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
+            </select>
+        </label>
+        <span class="w-px h-5 bg-slate-200 mx-1"></span>
+        ${btn('encajar', 'fa-expand', 'Encajar todo', 'Ver todo lo visible')}
+        ${btn('encajar-sel', 'fa-crosshairs', 'Encajar selección', 'Acercar a lo seleccionado', d.sel.length ? '' : 'disabled')}
+        ${btn('vista-3', 'fa-cube', '3D', 'Vista isométrica (tecla 3)')}
+        ${btn('vista-5', 'fa-arrow-down', 'Planta', 'Vista desde arriba (tecla 5)')}
+        ${btn('vista-2', 'fa-square', 'Frontal', 'Vista frontal (tecla 2)')}
+        ${btn('vista-6', 'fa-square-caret-right', 'Lateral', 'Vista lateral derecha (tecla 6)')}
+        ${btn('inicio', 'fa-house', 'Inicio', 'Volver a la vista inicial (Ctrl+Inicio)')}
+        <span class="w-px h-5 bg-slate-200 mx-1"></span>
+        ${btn('aislar', 'fa-eye-low-vision', 'Aislar', 'Ver solo lo seleccionado', d.sel.length ? '' : 'disabled')}
+        ${btn('ocultar-sel', 'fa-eye-slash', 'Ocultar', 'Ocultar lo seleccionado (Ctrl+H)', d.sel.length ? '' : 'disabled')}
+        ${btn('mostrar-todo', 'fa-eye', 'Mostrar todo', 'Mostrar todos los elementos y quitar el filtro de nivel')}`;
+    el.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+}
+
+// ---------------------------------------------------------------------
+// Motor three.js
+// ---------------------------------------------------------------------
+function iniciarMotor() {
+    const lienzo = raiz.querySelector('#vz-lienzo');
+    const renderer = new T.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = T.SRGBColorSpace;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+    lienzo.prepend(renderer.domElement);
+
+    const scene = new T.Scene();
+    const camera = new T.PerspectiveCamera(45, 1, 0.05, 5000);
+    camera.position.set(30, 25, 30);
+
+    scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 1.6));
+    const sol = new T.DirectionalLight(0xffffff, 1.8);
+    sol.position.set(0.6, 1, 0.45);
+    scene.add(sol);
+    const relleno = new T.DirectionalLight(0xffffff, 0.5);
+    relleno.position.set(-0.5, 0.3, -0.8);
+    scene.add(relleno);
+
+    const modelos = new T.Group();
+    modelos.name = 'modelos';
+    scene.add(modelos);
+
+    // Navegación tipo Revizto
+    const CC = libs.CameraControls;
+    const controls = new CC(camera, renderer.domElement);
+    controls.mouseButtons.left = CC.ACTION.ROTATE;
+    controls.mouseButtons.right = CC.ACTION.TRUCK;
+    controls.mouseButtons.middle = CC.ACTION.TRUCK;
+    controls.mouseButtons.wheel = CC.ACTION.DOLLY;
+    controls.touches.one = CC.ACTION.TOUCH_ROTATE;
+    controls.touches.two = CC.ACTION.TOUCH_DOLLY_TRUCK;
+    controls.dollyToCursor = true;
+    controls.infinityDolly = true;     // la rueda atraviesa el punto en vez de frenarse
+    controls.minDistance = 0.5;
+    controls.smoothTime = 0.35;        // transiciones de Encajar / vistas (~0,5 s)
+    controls.draggingSmoothTime = 0.05;
+    controls.addEventListener('controlstart', () => {
+        if (controls.currentAction === CC.ACTION.ROTATE || controls.currentAction === CC.ACTION.TOUCH_ROTATE) mostrarMarcador(true);
+    });
+    controls.addEventListener('controlend', () => mostrarMarcador(false));
+
+    // Puntito azafrán del centro de giro (tamaño constante en pantalla)
+    const acento = new T.Color(colorTema('--accent', '#F59E0B'));
+    const marcador = new T.Mesh(new T.SphereGeometry(1, 16, 12), new T.MeshBasicMaterial({ color: acento, depthTest: false, transparent: true, opacity: 0.95 }));
+    marcador.renderOrder = 999;
+    marcador.visible = false;
+    scene.add(marcador);
+
+    const loader = new libs.GLTFLoader();
+    const draco = new libs.DRACOLoader();
+    draco.setDecoderPath(DRACO_PATH);
+    loader.setDRACOLoader(draco);
+    loader.setMeshoptDecoder(libs.MeshoptDecoder);
+
+    const selMat = new T.MeshStandardMaterial({ color: acento, emissive: acento, emissiveIntensity: 0.35, roughness: 0.6, metalness: 0, side: T.DoubleSide });
+
+    v = { renderer, scene, camera, controls, loader, modelos, selMat, marcador, raycaster: new T.Raycaster(),
+          ultimo: performance.now(), sucio: true, raf: 0, teclas: new Set(), radio: 10, info: { calls: 0 } };
+
+    v.ro = new ResizeObserver(() => ajustarTamano());
+    v.ro.observe(lienzo);
+    // Cambio de tema claro/oscuro
+    v.mo = new MutationObserver(() => { aplicarFondo(); pedirRender(); });
+    v.mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
+    aplicarFondo();
+    ajustarTamano();
+    const bucle = () => {
+        if (!v) return;
+        v.raf = requestAnimationFrame(bucle);
+        const ahora = performance.now();
+        const dt = Math.min((ahora - v.ultimo) / 1000, 0.1);
+        v.ultimo = ahora;
+        moverConTeclado(dt);
+        const movio = v.controls.update(dt);
+        if (movio || v.sucio) {
+            v.sucio = false;
+            if (v.marcador.visible) escalarMarcador();
+            v.renderer.render(v.scene, v.camera);
+            const calls = v.renderer.info.render.calls;
+            if (calls !== v.info.calls) { v.info.calls = calls; actualizarDibujos(); }
+        }
+    };
+    bucle();
+}
+
+function aplicarFondo() {
+    if (!v) return;
+    v.scene.background = new T.Color(colorTema('--bg-soft', '#F6F3EC'));
+}
+
+function ajustarTamano() {
+    if (!v || !raiz) return;
+    const lienzo = raiz.querySelector('#vz-lienzo');
+    const w = lienzo.clientWidth, h = lienzo.clientHeight;
+    if (!w || !h) return;
+    v.renderer.setSize(w, h, false);
+    v.renderer.domElement.style.width = w + 'px';
+    v.renderer.domElement.style.height = h + 'px';
+    v.camera.aspect = w / h;
+    v.camera.updateProjectionMatrix();
+    pedirRender();
+}
+
+function pedirRender() {
+    if (v) v.sucio = true;
+}
+
+function mostrarMarcador(si) {
+    if (!v) return;
+    v.marcador.visible = si;
+    if (si) { v.controls.getTarget(v.marcador.position); escalarMarcador(); }
+    pedirRender();
+}
+
+function escalarMarcador() {
+    v.controls.getTarget(v.marcador.position);
+    const dist = v.camera.position.distanceTo(v.marcador.position);
+    const r = Math.max(dist * Math.tan(T.MathUtils.degToRad(v.camera.fov) / 2) * 0.012, 0.005);
+    v.marcador.scale.setScalar(r);
+}
+
+/** W/S adelante-atrás, A/D lados, Q/E bajar-subir, Shift = más rápido (como Revizto). */
+function moverConTeclado(dt) {
+    if (!v.teclas.size) return;
+    const t = v.teclas;
+    const vel = Math.max(v.radio * 0.25, 2) * (t.has('shift') ? 4 : 1) * dt;
+    const f = (t.has('w') ? 1 : 0) - (t.has('s') ? 1 : 0);
+    const x = (t.has('d') ? 1 : 0) - (t.has('a') ? 1 : 0);
+    const y = (t.has('e') ? 1 : 0) - (t.has('q') ? 1 : 0);
+    if (f) v.controls.forward(f * vel, false);
+    if (x) v.controls.truck(x * vel, 0, false);
+    if (y) v.controls.elevate(y * vel, false);
+}
+
+function actualizarDibujos() {
+    const el = raiz?.querySelector('#vz-calls');
+    if (el) el.textContent = v.info.calls.toLocaleString('es-PE');
+}
+
+function liberarObjeto(obj) {
+    const geos = new Set(), mats = new Set();
+    obj.traverse(o => {
+        if (o.geometry) geos.add(o.geometry);
+        const ms = o.userData?.__matOrig ?? o.material;
+        (Array.isArray(ms) ? ms : [ms]).forEach(m => m && mats.add(m));
+    });
+    geos.forEach(g => g.dispose());
+    mats.forEach(m => {
+        if (m === v?.selMat) return;
+        Object.values(m).forEach(x => { if (x && x.isTexture) x.dispose(); });
+        m.dispose();
+    });
+    obj.removeFromParent();
+}
+
+// ---------------------------------------------------------------------
+// Carga de archivos
+// ---------------------------------------------------------------------
+async function cargarArchivos(files) {
+    const lista = [...files];
+    const malos = lista.filter(f => !/\.glb$/i.test(f.name));
+    if (malos.length) toast(`Solo se aceptan archivos .glb (ignorado: ${malos.map(f => f.name).join(', ')})`);
+    for (const f of lista.filter(f => /\.glb$/i.test(f.name))) {
+        if (!v) return;
+        if (d.modelos.some(m => m.archivo === f.name && m.bytes === f.size)) { toast(`${f.name} ya está abierto`); continue; }
+        await cargarUno(f);
+    }
+}
+
+async function cargarUno(file) {
+    const aviso = raiz.querySelector('#vz-cargando');
+    aviso.textContent = `Cargando ${file.name} (${mb(file.size)})…`;
+    aviso.classList.remove('hidden');
+    const t0 = performance.now();
+    try {
+        const buf = await file.arrayBuffer();
+        const gltf = await v.loader.parseAsync(buf, '');
+        if (!v) return;
+        const ms = performance.now() - t0;
+        registrarModelo(gltf, file, ms);
+    } catch (e) {
+        console.error(e);
+        toast(`No se pudo abrir ${file.name}: ${e?.message || e}`);
+    } finally {
+        aviso?.classList.add('hidden');
+    }
+}
+
+function registrarModelo(gltf, file, ms) {
+    const group = gltf.scene;
+    const id = d.sigId++;
+    const extras = { ...(group.userData || {}) };
+
+    // Desplazamiento común: centro del primer modelo (en coordenadas compartidas)
+    group.updateMatrixWorld(true);
+    if (!d.offset) {
+        const caja = new T.Box3().setFromObject(group);
+        d.offset = caja.isEmpty() ? new T.Vector3() : caja.getCenter(new T.Vector3());
+        d.offset.set(Math.round(d.offset.x), Math.round(d.offset.y), Math.round(d.offset.z));
+    }
+    group.position.sub(d.offset);
+    v.modelos.add(group);
+    group.updateMatrixWorld(true);
+    group.traverse(o => { o.matrixAutoUpdate = false; });
+
+    const modelo = { id, archivo: file.name, bytes: file.size, ms, extras, group, niveles: new Map(), elementos: [], stats: {} };
+
+    // Elementos = nodos con userData.uid
+    const geosUnicas = new Set();
+    let mallas = 0, triangulos = 0;
+    group.traverse(o => {
+        if (o.isMesh) {
+            mallas++;
+            geosUnicas.add(o.geometry);
+            const g = o.geometry;
+            triangulos += (g.index ? g.index.count : (g.attributes.position?.count || 0)) / 3;
+        }
+        const u = o.userData;
+        if (u && u.uid != null && u.uid !== '') {
+            const nivel = String(u.nivel ?? '').trim() || nombreNodo(o.parent?.parent) || 'Sin nivel';
+            const cat = String(u.cat ?? '').trim() || nombreNodo(o.parent) || 'Sin categoría';
+            const el = {
+                key: `${id}:${u.uid}`, modelo, obj: o, nivel, cat,
+                etiqueta: etiquetaElemento(u),
+                buscar: [u.id, u.uid, u.fam, u.tipo, u.cat].map(x => String(x ?? '')).join(' ').toLowerCase(),
+                userVis: true, caja: null
+            };
+            modelo.elementos.push(el);
+            d.porObjeto.set(o, el);
+            if (!modelo.niveles.has(nivel)) modelo.niveles.set(nivel, new Map());
+            const cats = modelo.niveles.get(nivel);
+            if (!cats.has(cat)) cats.set(cat, []);
+            cats.get(cat).push(el);
+        }
+    });
+    // Cajas por elemento (para encajar y coordenadas)
+    modelo.elementos.forEach(el => { el.caja = new T.Box3().setFromObject(el.obj); });
+
+    const categorias = new Set();
+    modelo.niveles.forEach(cats => cats.forEach((_, c) => categorias.add(c)));
+    modelo.stats = { elementos: modelo.elementos.length, niveles: modelo.niveles.size, categorias: categorias.size, mallas, unicas: geosUnicas.size, triangulos: Math.round(triangulos) };
+
+    if (!modelo.elementos.length) toast(`${file.name}: no se encontraron elementos con "uid". ¿Es un archivo de WebModelExport?`);
+
+    d.modelos.push(modelo);
+    d.abiertos.add(`m${id}`);
+    aplicarVisibilidad();
+    raiz.querySelector('#vz-vacio')?.classList.add('hidden');
+    v.radio = Math.max(cajaVisible().getSize(new T.Vector3()).length() / 2, 1);
+    if (d.modelos.length === 1) vistaPredefinida(3, { guardarInicio: true, sinTransicion: true }); else pedirRender();
+    dibujarBarra();
+    dibujarArbol();
+    dibujarPanel();
+    dibujarMeta();
+}
+
+function quitarModelo(id) {
+    const m = d.modelos.find(x => x.id === id);
+    if (!m) return;
+    if (d.sel.some(el => el.modelo === m)) deseleccionar();
+    m.elementos.forEach(el => d.porObjeto.delete(el.obj));
+    liberarObjeto(m.group);
+    d.modelos = d.modelos.filter(x => x !== m);
+    if (!d.modelos.length) {
+        d.offset = null;
+        d.filtroNivel = '';
+        d.vistaInicio = null;
+        raiz.querySelector('#vz-vacio')?.classList.remove('hidden');
+    } else if (d.filtroNivel && !nivelesGlobales().includes(d.filtroNivel)) {
+        d.filtroNivel = '';
+        aplicarVisibilidad();
+    }
+    pedirRender();
+    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta();
+}
+
+function nombreNodo(o) {
+    if (!o) return '';
+    return String(o.userData?.name || o.name || '').trim();
+}
+
+function etiquetaElemento(u) {
+    const fam = u.fam ?? '', tipo = u.tipo ?? '';
+    const base = fam && tipo ? `${fam} : ${tipo}` : (fam || tipo || u.cat || 'Elemento');
+    return `${base} [${u.id ?? '?'}]`;
+}
+
+function nivelesGlobales() {
+    const s = new Set();
+    d.modelos.forEach(m => m.niveles.forEach((_, n) => s.add(n)));
+    return [...s].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+}
+
+// ---------------------------------------------------------------------
+// Visibilidad
+// ---------------------------------------------------------------------
+function pasaFiltro(el) { return !d.filtroNivel || el.nivel === d.filtroNivel; }
+
+function aplicarVisibilidad() {
+    d.modelos.forEach(m => m.elementos.forEach(el => { el.obj.visible = el.userVis && pasaFiltro(el); }));
+    if (d.sel.some(el => !el.obj.visible)) fijarSeleccion(d.sel.filter(el => el.obj.visible));
+    pedirRender();
+}
+
+/** Elementos debajo de un nodo del árbol: m<id>, m<id>|<nivel>, m<id>|<nivel>|<cat> */
+function elementosDe(clave) {
+    const [mPart, nivel, cat] = clave.split('|');
+    const m = d.modelos.find(x => `m${x.id}` === mPart);
+    if (!m) return [];
+    if (nivel == null) return m.elementos;
+    const cats = m.niveles.get(nivel);
+    if (!cats) return [];
+    if (cat == null) return [...cats.values()].flat();
+    return cats.get(cat) || [];
+}
+
+function estadoCasilla(els) {
+    let vis = 0;
+    els.forEach(e => { if (e.userVis) vis++; });
+    return vis === 0 ? 'no' : vis === els.length ? 'si' : 'parcial';
+}
+
+// ---------------------------------------------------------------------
+// Árbol
+// ---------------------------------------------------------------------
+function dibujarArbol() {
+    const cont = raiz?.querySelector('#vz-arbol');
+    if (!cont) return;
+    const sc = cont.scrollTop;
+    if (!d.modelos.length) {
+        cont.innerHTML = '<p class="text-slate-400 p-2">Sin modelos abiertos.</p>';
+        return;
+    }
+    if (d.busqueda.trim()) { cont.innerHTML = htmlBusqueda(); cont.scrollTop = 0; return; }
+
+    const fila = (nivelSangria, clave, texto, n, opc = {}) => {
+        const abierto = d.abiertos.has(clave);
+        const caret = opc.hoja ? '<span class="inline-block w-3"></span>'
+            : `<i class="fa-solid ${abierto ? 'fa-caret-down' : 'fa-caret-right'} w-3 text-slate-400" data-acc="toggle" data-k="${escapeHtml(clave)}"></i>`;
+        return `<div class="vz-fila flex items-center gap-1 py-0.5 pr-1 rounded hover:bg-slate-100 group" style="padding-left:${nivelSangria * 12}px" data-k="${escapeHtml(clave)}">
+            ${caret}
+            <input type="checkbox" class="vz-chk" data-k="${escapeHtml(clave)}" data-estado="${opc.estado}" ${opc.estado === 'si' ? 'checked' : ''}>
+            <span class="flex-1 truncate ${opc.claseTexto || ''}" ${opc.hoja ? '' : `data-acc="toggle" data-k="${escapeHtml(clave)}"`} title="${escapeHtml(opc.titulo || texto)}">${escapeHtml(texto)}</span>
+            ${n != null ? `<span class="text-slate-400 tabular-nums">${n.toLocaleString('es-PE')}</span>` : ''}
+            ${opc.extra || ''}
+        </div>`;
+    };
+
+    let html = '';
+    d.modelos.forEach(m => {
+        const km = `m${m.id}`;
+        html += fila(0, km, m.archivo, m.elementos.length, {
+            estado: estadoCasilla(m.elementos), claseTexto: 'font-semibold',
+            extra: `<button type="button" class="text-slate-400 hover:text-sky-700 opacity-0 group-hover:opacity-100" title="Ver solo este modelo" data-acc="aislar-k" data-k="${km}"><i class="fa-solid fa-eye-low-vision"></i></button>
+                    <button type="button" class="text-slate-400 hover:text-red-600" title="Quitar modelo" data-acc="quitar" data-id="${m.id}"><i class="fa-solid fa-xmark"></i></button>`
+        });
+        if (!d.abiertos.has(km)) return;
+        [...m.niveles.keys()].sort((a, b) => a.localeCompare(b, 'es', { numeric: true })).forEach(nivel => {
+            const kn = `${km}|${nivel}`;
+            const cats = m.niveles.get(nivel);
+            const elsN = [...cats.values()].flat();
+            const fuera = d.filtroNivel && nivel !== d.filtroNivel;
+            html += fila(1, kn, nivel, elsN.length, {
+                estado: estadoCasilla(elsN), claseTexto: fuera ? 'text-slate-400 line-through' : '',
+                titulo: fuera ? `${nivel} (oculto por el filtro de nivel)` : nivel,
+                extra: `<button type="button" class="text-slate-400 hover:text-sky-700 opacity-0 group-hover:opacity-100" title="Ver solo este nivel" data-acc="aislar-k" data-k="${escapeHtml(kn)}"><i class="fa-solid fa-eye-low-vision"></i></button>`
+            });
+            if (!d.abiertos.has(kn)) return;
+            [...cats.keys()].sort((a, b) => a.localeCompare(b, 'es')).forEach(cat => {
+                const kc = `${kn}|${cat}`;
+                const els = cats.get(cat);
+                html += fila(2, kc, cat, els.length, {
+                    estado: estadoCasilla(els),
+                    extra: `<button type="button" class="text-slate-400 hover:text-sky-700 opacity-0 group-hover:opacity-100" title="Ver solo esta categoría" data-acc="aislar-k" data-k="${escapeHtml(kc)}"><i class="fa-solid fa-eye-low-vision"></i></button>`
+                });
+                if (!d.abiertos.has(kc)) return;
+                const max = d.verMas.get(kc) || MAX_ELEMENTOS_LISTA;
+                els.slice(0, max).forEach(el => { html += filaElemento(el, 3); });
+                if (els.length > max) {
+                    html += `<div style="padding-left:${3 * 12 + 16}px"><button type="button" class="text-sky-700 hover:underline py-0.5" data-acc="ver-mas" data-k="${escapeHtml(kc)}">Ver ${Math.min(MAX_ELEMENTOS_LISTA, els.length - max)} más (de ${els.length - max} restantes)</button></div>`;
+                }
+            });
+        });
+    });
+    cont.innerHTML = html;
+    cont.querySelectorAll('.vz-chk[data-estado="parcial"]').forEach(c => { c.indeterminate = true; });
+    cont.scrollTop = sc;
+}
+
+function filaElemento(el, sangria) {
+    const sel = d.sel.includes(el);
+    return `<div class="vz-fila flex items-center gap-1 py-0.5 pr-1 rounded cursor-pointer ${sel ? 'vz-sel' : 'hover:bg-slate-100'}" style="padding-left:${sangria * 12}px" data-el="${escapeHtml(el.key)}">
+        <span class="inline-block w-3"></span>
+        <input type="checkbox" class="vz-chk-el" data-el="${escapeHtml(el.key)}" ${el.userVis ? 'checked' : ''}>
+        <span class="flex-1 truncate ${pasaFiltro(el) ? '' : 'text-slate-400'}" title="${escapeHtml(el.etiqueta)}">${escapeHtml(el.etiqueta)}</span>
+    </div>`;
+}
+
+function htmlBusqueda() {
+    const q = d.busqueda.trim().toLowerCase();
+    const res = [];
+    for (const m of d.modelos) {
+        for (const el of m.elementos) {
+            if (el.buscar.includes(q)) { res.push(el); if (res.length > MAX_RESULTADOS_BUSQUEDA) break; }
+        }
+        if (res.length > MAX_RESULTADOS_BUSQUEDA) break;
+    }
+    if (!res.length) return '<p class="text-slate-400 p-2">Sin resultados.</p>';
+    const extra = res.length > MAX_RESULTADOS_BUSQUEDA ? `<p class="text-slate-400 p-1">Se muestran los primeros ${MAX_RESULTADOS_BUSQUEDA}. Escribe más para afinar.</p>` : '';
+    return `<p class="text-slate-500 p-1">${res.length > MAX_RESULTADOS_BUSQUEDA ? `Más de ${MAX_RESULTADOS_BUSQUEDA}` : res.length} resultado(s)</p>`
+        + res.slice(0, MAX_RESULTADOS_BUSQUEDA).map(el => filaElemento(el, 0).replace('</span>\n    </div>', `</span><span class="text-slate-400 truncate max-w-[6rem]" title="${escapeHtml(el.modelo.archivo)} · ${escapeHtml(el.nivel)}">${escapeHtml(el.nivel)}</span>\n    </div>`)).join('')
+        + extra;
+}
+
+function buscarElemento(key) {
+    for (const m of d.modelos) {
+        if (!key.startsWith(`${m.id}:`)) continue;
+        return m.elementos.find(e => e.key === key) || null;
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------
+// Selección
+// ---------------------------------------------------------------------
+/**
+ * Selecciona un elemento. sumar = Ctrl+clic (agrega o quita de la selección).
+ */
+function seleccionar(el, { encajarSel = false, desdeArbol = false, sumar = false } = {}) {
+    let nueva;
+    if (!el) nueva = sumar ? d.sel : [];
+    else if (sumar) nueva = d.sel.includes(el) ? d.sel.filter(x => x !== el) : [...d.sel, el];
+    else nueva = [el];
+    fijarSeleccion(nueva);
+    if (el && d.sel.includes(el) && !desdeArbol) {
+        // abrir su rama en el árbol
+        const km = `m${el.modelo.id}`;
+        d.abiertos.add(km); d.abiertos.add(`${km}|${el.nivel}`); d.abiertos.add(`${km}|${el.nivel}|${el.cat}`);
+        const kc = `${km}|${el.nivel}|${el.cat}`;
+        const lista = el.modelo.niveles.get(el.nivel)?.get(el.cat) || [];
+        const pos = lista.indexOf(el);
+        if (pos >= (d.verMas.get(kc) || MAX_ELEMENTOS_LISTA)) d.verMas.set(kc, pos + 1);
+    }
+    if (encajarSel && d.sel.length) encajar(d.sel);
+    dibujarPanel();
+    dibujarArbol();
+    dibujarBarra();
+    if (el && !desdeArbol) {
+        const fila = raiz.querySelector(`#vz-arbol [data-el="${CSS.escape(el.key)}"]`);
+        fila?.scrollIntoView({ block: 'nearest' });
+    }
+}
+
+/** Cambia la selección resaltada (pinta en azafrán y restaura los materiales). */
+function fijarSeleccion(lista) {
+    const nueva = new Set(lista);
+    d.sel.filter(el => !nueva.has(el)).forEach(el => el.obj.traverse(o => {
+        if (o.isMesh && o.userData.__matOrig) { o.material = o.userData.__matOrig; delete o.userData.__matOrig; }
+    }));
+    lista.forEach(el => el.obj.traverse(o => {
+        if (!o.isMesh || o.userData.__matOrig) return;
+        o.userData.__matOrig = o.material;
+        o.material = Array.isArray(o.material) ? o.material.map(() => v.selMat) : v.selMat;
+    }));
+    d.sel = [...nueva];
+    pedirRender();
+}
+
+function deseleccionar(redibujar = true) {
+    fijarSeleccion([]);
+    if (redibujar) { dibujarPanel(); dibujarArbol(); dibujarBarra(); }
+}
+
+function elementoDeObjeto(o) {
+    while (o && o !== v.modelos) {
+        if (o.userData && o.userData.uid != null && d.porObjeto.has(o)) return d.porObjeto.get(o);
+        o = o.parent;
+    }
+    return null;
+}
+
+function esVisible(o) {
+    while (o && o !== v.modelos) { if (!o.visible) return false; o = o.parent; }
+    return true;
+}
+
+/** Primer elemento visible bajo el cursor: { el, punto } o null. */
+function golpeEnPantalla(ev) {
+    const r = v.renderer.domElement.getBoundingClientRect();
+    const p = new T.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    v.raycaster.setFromCamera(p, v.camera);
+    const hits = v.raycaster.intersectObject(v.modelos, true);
+    for (const h of hits) {
+        if (!esVisible(h.object)) continue;
+        const el = elementoDeObjeto(h.object);
+        if (el) return { el, punto: h.point };
+    }
+    return null;
+}
+
+function elegirEnPantalla(ev) { return golpeEnPantalla(ev)?.el || null; }
+
+// ---------------------------------------------------------------------
+// Cámara
+// ---------------------------------------------------------------------
+function cajaVisible(lista) {
+    const caja = new T.Box3();
+    (lista || d.modelos.flatMap(m => m.elementos).filter(el => el.obj.visible)).forEach(el => { if (el.caja && !el.caja.isEmpty()) caja.union(el.caja); });
+    if (caja.isEmpty()) d.modelos.forEach(m => caja.expandByObject(m.group));
+    return caja;
+}
+
+function encajar(lista, dir = null, { sinTransicion = false } = {}) {
+    if (!v) return;
+    const caja = cajaVisible(lista);
+    if (caja.isEmpty()) return;
+    const centro = caja.getCenter(new T.Vector3());
+    const radio = Math.max(caja.getSize(new T.Vector3()).length() / 2, 0.5);
+    const fov = T.MathUtils.degToRad(v.camera.fov);
+    const dist = radio / Math.sin(Math.min(fov, fov * v.camera.aspect) / 2) * 1.05;
+    const actual = v.camera.position.clone().sub(v.controls.getTarget(new T.Vector3()));
+    const direccion = dir ? dir.clone().normalize() : actual.normalize();
+    if (!isFinite(direccion.x) || direccion.lengthSq() === 0) direccion.set(1, 0.8, 1).normalize();
+    const pos = centro.clone().addScaledVector(direccion, dist);
+    ajustarPlanos(Math.max(dist, v.radio));
+    v.controls.setFocalOffset(0, 0, 0, !sinTransicion);
+    v.controls.setLookAt(pos.x, pos.y, pos.z, centro.x, centro.y, centro.z, !sinTransicion);
+    pedirRender();
+}
+
+function ajustarPlanos(escala) {
+    v.camera.near = Math.max(escala / 5000, 0.01);
+    v.camera.far = escala * 50;
+    v.camera.updateProjectionMatrix();
+}
+
+/** Teletransporte (Alt+clic): la cámara viaja hasta quedar frente al punto. */
+function teletransportar(punto) {
+    const pos = v.camera.position.clone();
+    const dir = punto.clone().sub(pos);
+    const dist = dir.length();
+    if (dist < 0.01) return;
+    dir.normalize();
+    const nueva = punto.clone().addScaledVector(dir, -Math.min(Math.max(v.radio * 0.04, 1.5), dist * 0.8));
+    v.controls.setFocalOffset(0, 0, 0, true);
+    v.controls.setLookAt(nueva.x, nueva.y, nueva.z, punto.x, punto.y, punto.z, true);
+}
+
+/**
+ * Vistas como Revizto (Ctrl+0..9): 0 inferior, 1 sup.-frontal-izq., 2 frontal,
+ * 3 sup.-frontal-der., 4 izquierda, 5 superior, 6 derecha, 7 sup.-posterior-izq.,
+ * 8 posterior, 9 sup.-posterior-der. Encuadran la selección si hay una.
+ */
+const DIR_VISTAS = {
+    0: [0, -1, 0.0001], 1: [-1, 0.8, 1], 2: [0, 0, 1], 3: [1, 0.8, 1], 4: [-1, 0, 0],
+    5: [0, 1, 0.0001], 6: [1, 0, 0], 7: [-1, 0.8, -1], 8: [0, 0, -1], 9: [1, 0.8, -1]
+};
+function vistaPredefinida(n, { guardarInicio = false, sinTransicion = false } = {}) {
+    const dir = new T.Vector3(...DIR_VISTAS[n]);
+    encajar(d.sel.length && !guardarInicio ? d.sel : null, dir, { sinTransicion });
+    if (guardarInicio) {
+        v.controls.update(0);
+        d.vistaInicio = { pos: v.camera.position.clone(), target: v.controls.getTarget(new T.Vector3()) };
+    }
+}
+
+function irAInicio() {
+    if (!d.vistaInicio) return encajar(null);
+    const { pos, target } = d.vistaInicio;
+    v.controls.setFocalOffset(0, 0, 0, true);
+    v.controls.setLookAt(pos.x, pos.y, pos.z, target.x, target.y, target.z, true);
+}
+
+// ---------------------------------------------------------------------
+// Panel de propiedades
+// ---------------------------------------------------------------------
+function dibujarPanel() {
+    const cont = raiz?.querySelector('#vz-panel');
+    if (!cont) return;
+    if (d.sel.length > 1) {
+        cont.innerHTML = `<div class="flex items-start justify-between gap-2 mb-2">
+                <h3 class="text-sm font-semibold">${d.sel.length} elementos seleccionados</h3>
+                <button type="button" class="text-slate-400 hover:text-slate-700" title="Quitar selección (Esc)" data-acc="deseleccionar"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <p class="text-[11px] text-slate-500 mb-2">Ctrl+clic suma o quita elementos. Clic en uno para ver sus propiedades.</p>
+            ${d.sel.map(e => `<div class="vz-fila flex items-center gap-1 py-0.5 px-1 rounded cursor-pointer hover:bg-slate-100 text-xs" data-el="${escapeHtml(e.key)}"><span class="flex-1 truncate" title="${escapeHtml(e.etiqueta)}">${escapeHtml(e.etiqueta)}</span><span class="text-slate-400">${escapeHtml(e.nivel)}</span></div>`).join('')}`;
+        return;
+    }
+    const el = d.sel[0];
+    if (!el) {
+        cont.innerHTML = `<p class="text-xs text-slate-400">${d.modelos.length ? 'Haz clic en un elemento del modelo o del árbol para ver sus propiedades.' : 'Abre un modelo para empezar.'}</p>`;
+        return;
+    }
+    const u = el.obj.userData;
+    const centro = el.caja && !el.caja.isEmpty() ? el.caja.getCenter(new T.Vector3()).add(d.offset) : null;
+    // glTF (Y arriba) -> Revit (Z arriba): Este = X, Norte = -Z, Cota = Y
+    const fmt = (n) => n.toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    const filaDato = (k, val, copiable = true) => `<tr class="border-b border-slate-100">
+        <td class="py-1 pr-2 text-slate-500 align-top w-2/5" style="overflow-wrap:anywhere">${escapeHtml(k)}</td>
+        <td class="py-1" style="overflow-wrap:break-word; word-break:break-word">${escapeHtml(val ?? '')}</td>
+        <td class="py-1 pl-1 align-top">${copiable && val !== '' && val != null ? `<button type="button" class="text-slate-300 hover:text-sky-700" title="Copiar" data-acc="copiar" data-v="${escapeHtml(val)}"><i class="fa-regular fa-copy"></i></button>` : ''}</td>
+    </tr>`;
+
+    const params = u.params && typeof u.params === 'object' ? Object.entries(u.params) : [];
+    const q = d.propBusqueda.trim().toLowerCase();
+    const filtrados = params.filter(([k, val]) => {
+        const vacio = val == null || String(val).trim() === '';
+        if (d.ocultarVacios && vacio) return false;
+        return !q || k.toLowerCase().includes(q) || String(val ?? '').toLowerCase().includes(q);
+    });
+
+    cont.innerHTML = `
+        <div class="flex items-start justify-between gap-2 mb-2">
+            <h3 class="text-sm font-semibold break-words">${escapeHtml(el.etiqueta)}</h3>
+            <button type="button" class="text-slate-400 hover:text-slate-700" title="Quitar selección (Esc)" data-acc="deseleccionar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <table class="w-full text-xs mb-3"><tbody>
+            ${filaDato('Modelo', el.modelo.archivo)}
+            ${filaDato('Id', u.id)}
+            ${filaDato('UID', u.uid)}
+            ${filaDato('Categoría', u.cat ?? el.cat)}
+            ${filaDato('Familia', u.fam)}
+            ${filaDato('Tipo', u.tipo)}
+            ${filaDato('Nivel', u.nivel ?? el.nivel)}
+            ${centro ? filaDato('Este (m)', fmt(centro.x)) + filaDato('Norte (m)', fmt(-centro.z)) + filaDato('Cota (m)', fmt(centro.y)) : ''}
+        </tbody></table>
+        <div class="flex items-center justify-between mb-1">
+            <h4 class="text-xs font-semibold">Parámetros <span class="text-slate-400 font-normal">(${filtrados.length}${filtrados.length !== params.length ? ` de ${params.length}` : ''})</span></h4>
+            <label class="text-[11px] flex items-center gap-1"><input type="checkbox" id="vz-ocultar-vacios" ${d.ocultarVacios ? 'checked' : ''}> Ocultar vacíos</label>
+        </div>
+        <input id="vz-prop-buscar" type="search" class="inp text-xs mb-2" placeholder="Filtrar parámetros…" value="${escapeHtml(d.propBusqueda)}">
+        ${params.length ? `<table class="w-full text-xs"><tbody>${filtrados.map(([k, val]) => filaDato(k, val)).join('')}</tbody></table>`
+            : '<p class="text-xs text-slate-400">Este elemento no trae parámetros.</p>'}`;
+}
+
+// ---------------------------------------------------------------------
+// Metadatos (scene.extras + datos calculados)
+// ---------------------------------------------------------------------
+const CLAVES_CONOCIDAS = ['archivo', 'fecha_export', 'version_addin', 'parametros'];
+
+function fechaLegible(s) {
+    if (!s) return '';
+    const f = new Date(s);
+    if (isNaN(f)) return String(s);
+    return f.toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' });
+}
+
+function dibujarMeta() {
+    const cont = raiz?.querySelector('#vz-meta');
+    if (!cont) return;
+    if (!d.modelos.length) { cont.classList.add('hidden'); return; }
+    cont.classList.remove('hidden');
+    const tot = d.modelos.reduce((a, m) => ({ el: a.el + m.stats.elementos, tri: a.tri + m.stats.triangulos, mallas: a.mallas + m.stats.mallas, bytes: a.bytes + m.bytes }), { el: 0, tri: 0, mallas: 0, bytes: 0 });
+    const n = (x) => Number(x || 0).toLocaleString('es-PE');
+    const filas = d.modelos.map(m => {
+        const x = m.extras;
+        const params = Array.isArray(x.parametros) ? x.parametros : null;
+        const otros = Object.entries(x).filter(([k]) => !CLAVES_CONOCIDAS.includes(k));
+        return `<tr class="border-b border-slate-100 align-top">
+            <td class="py-1 pr-2 font-semibold break-all">${escapeHtml(m.archivo)}</td>
+            <td class="py-1 pr-2 break-all">${escapeHtml(x.archivo ?? '—')}</td>
+            <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(x.fecha_export) || '—')}</td>
+            <td class="py-1 pr-2">${escapeHtml(x.version_addin ?? '—')}</td>
+            <td class="py-1 pr-2 text-right" ${params ? `title="${escapeHtml(params.join(', '))}"` : ''}>${params ? n(params.length) : '—'}</td>
+            <td class="py-1 pr-2 text-right">${n(m.stats.elementos)}</td>
+            <td class="py-1 pr-2 text-right">${n(m.stats.niveles)}</td>
+            <td class="py-1 pr-2 text-right">${n(m.stats.categorias)}</td>
+            <td class="py-1 pr-2 text-right" title="${n(m.stats.unicas)} mallas distintas, ${n(m.stats.mallas)} dibujadas">${n(m.stats.mallas)} <span class="text-slate-400">(${n(m.stats.unicas)})</span></td>
+            <td class="py-1 pr-2 text-right">${n(m.stats.triangulos)}</td>
+            <td class="py-1 pr-2 text-right whitespace-nowrap">${mb(m.bytes)}</td>
+            <td class="py-1 pr-2 text-right whitespace-nowrap">${(m.ms / 1000).toFixed(1)} s</td>
+        </tr>${otros.length ? `<tr class="border-b border-slate-100"><td></td><td colspan="11" class="pb-1 text-slate-500 break-all">${otros.map(([k, val]) => `<b>${escapeHtml(k)}</b>: ${escapeHtml(typeof val === 'object' ? JSON.stringify(val) : val)}`).join(' · ')}</td></tr>` : ''}`;
+    }).join('');
+    cont.innerHTML = `
+        <div class="flex items-center justify-between cursor-pointer" data-acc="meta">
+            <h3 class="text-sm font-semibold"><i class="fa-solid ${d.metaAbierta ? 'fa-caret-down' : 'fa-caret-right'} w-3"></i> Datos de los modelos</h3>
+            <span class="text-xs text-slate-500">${d.modelos.length} modelo(s) · ${n(tot.el)} elementos · ${n(tot.tri)} triángulos · ${mb(tot.bytes)} · <span title="Llamadas de dibujo por cuadro (rendimiento)">dibujos: <span id="vz-calls">${n(v?.info.calls)}</span></span></span>
+        </div>
+        ${d.metaAbierta ? `<div class="overflow-auto mt-2"><table class="w-full text-xs">
+            <thead><tr class="text-left text-slate-500 border-b border-slate-200">
+                <th class="py-1 pr-2">Archivo</th><th class="py-1 pr-2">Archivo Revit</th><th class="py-1 pr-2">Exportado</th><th class="py-1 pr-2">Add-in</th>
+                <th class="py-1 pr-2 text-right">Parámetros</th><th class="py-1 pr-2 text-right">Elementos</th><th class="py-1 pr-2 text-right">Niveles</th><th class="py-1 pr-2 text-right">Categorías</th>
+                <th class="py-1 pr-2 text-right" title="Mallas dibujadas (entre paréntesis, distintas)">Mallas</th><th class="py-1 pr-2 text-right">Triángulos</th><th class="py-1 pr-2 text-right">Peso</th><th class="py-1 pr-2 text-right">Carga</th>
+            </tr></thead><tbody>${filas}</tbody></table></div>` : ''}`;
+}
+
+function mb(bytes) { return `${(bytes / 1048576).toFixed(1)} MB`; }
+
+// ---------------------------------------------------------------------
+// Eventos
+// ---------------------------------------------------------------------
+function conectarEventos() {
+    const lienzo = raiz.querySelector('#vz-lienzo');
+    const archivo = raiz.querySelector('#vz-archivo');
+    const canvas = v.renderer.domElement;
+
+    archivo.addEventListener('change', () => { cargarArchivos(archivo.files); archivo.value = ''; });
+
+    // Arrastrar y soltar
+    const soltar = raiz.querySelector('#vz-soltar');
+    let profundidad = 0;
+    raiz.addEventListener('dragenter', e => { if (!e.dataTransfer?.types?.includes('Files')) return; e.preventDefault(); profundidad++; soltar.classList.replace('hidden', 'flex'); });
+    raiz.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+    raiz.addEventListener('dragleave', () => { profundidad = Math.max(0, profundidad - 1); if (!profundidad) soltar.classList.replace('flex', 'hidden'); });
+    raiz.addEventListener('drop', e => {
+        if (!e.dataTransfer?.files?.length) return;
+        e.preventDefault(); profundidad = 0; soltar.classList.replace('flex', 'hidden');
+        cargarArchivos(e.dataTransfer.files);
+    });
+
+    // Clic vs arrastre en el lienzo. Con el botón izquierdo, el punto pinchado
+    // pasa a ser el centro de giro (sin mover la imagen), como en Revizto.
+    let abajo = null;
+    canvas.addEventListener('pointerdown', e => {
+        abajo = { x: e.clientX, y: e.clientY, b: e.button, golpe: null };
+        if (e.button !== 0 || !d.modelos.length) return;
+        const g = golpeEnPantalla(e);
+        abajo.golpe = g;
+        if (g && !e.altKey) v.controls.setOrbitPoint(g.punto.x, g.punto.y, g.punto.z);
+    }, { capture: true });
+    canvas.addEventListener('pointerup', e => {
+        if (!abajo || abajo.b !== 0) { abajo = null; return; }
+        const mov = Math.hypot(e.clientX - abajo.x, e.clientY - abajo.y);
+        const golpe = abajo.golpe;
+        abajo = null;
+        if (mov > 4 || !d.modelos.length) return;
+        if (e.altKey) { if (golpe) teletransportar(golpe.punto); return; }
+        const sumar = e.ctrlKey || e.metaKey;
+        if (golpe) seleccionar(golpe.el, { sumar });
+        else if (!sumar) deseleccionar();
+    });
+    canvas.addEventListener('dblclick', e => {
+        if (e.altKey) return;
+        const g = golpeEnPantalla(e);
+        if (g) seleccionar(g.el, { encajarSel: true }); else encajar(null);
+    });
+
+    // Teclado (solo con el Visor abierto y sin escribir en un campo)
+    const escribiendo = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const hayModal = () => [...document.querySelectorAll('[id^="modal"]')].some(m => m.offsetParent !== null && !m.classList.contains('hidden'));
+    v.onKeyDown = (e) => {
+        if (!v || state.currentTab !== 'visor' || escribiendo(e.target) || hayModal()) return;
+        const k = e.key.toLowerCase();
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (!ctrl && !e.altKey && 'wasdqe'.includes(k) && k.length === 1) { v.teclas.add(k); e.preventDefault(); return; }
+        if (k === 'shift') { v.teclas.add('shift'); return; }
+        if (/^[0-9]$/.test(e.key) && !e.altKey && d.modelos.length) { e.preventDefault(); vistaPredefinida(Number(e.key)); return; }
+        if (ctrl && k === 'f' && d.modelos.length) { e.preventDefault(); encajar(null); return; }
+        if (ctrl && e.key === 'Home' && d.modelos.length) { e.preventDefault(); irAInicio(); return; }
+        if (ctrl && k === 'h') { e.preventDefault(); ocultarSeleccion(); return; }
+        if (e.key === 'Escape' && d.sel.length) { deseleccionar(); return; }
+        if (e.key === 'Tab' && !ctrl && !e.altKey) { e.preventDefault(); alternarPaneles(); return; }
+    };
+    v.onKeyUp = (e) => {
+        if (!v) return;
+        const k = e.key.toLowerCase();
+        v.teclas.delete(k === 'shift' ? 'shift' : k);
+    };
+    v.onBlur = () => v?.teclas.clear();
+    window.addEventListener('keydown', v.onKeyDown);
+    window.addEventListener('keyup', v.onKeyUp);
+    window.addEventListener('blur', v.onBlur);
+
+    // Botones (delegación)
+    raiz.addEventListener('click', e => {
+        const b = e.target.closest('[data-acc]');
+        if (b && raiz.contains(b)) {
+            const acc = b.dataset.acc;
+            if (acc === 'abrir') return archivo.click();
+            if (acc === 'fijar') {
+                const lado = b.dataset.lado;
+                try { localStorage.setItem(`visor_fijar_${lado}`, leerFijo(lado) ? '0' : '1'); } catch (er) { /* sin almacenamiento */ }
+                return aplicarDocks();
+            }
+            if (acc === 'asa') { b.closest('.vz-dock')?.classList.toggle('abierto'); return; }   // toque en celular
+            if (acc === 'encajar') return encajar(null);
+            if (acc === 'encajar-sel') return d.sel.length && encajar(d.sel);
+            if (acc.startsWith('vista-')) return vistaPredefinida(Number(acc.slice(6)));
+            if (acc === 'inicio') return irAInicio();
+            if (acc === 'aislar') return d.sel.length && aislar(d.sel);
+            if (acc === 'ocultar-sel') return ocultarSeleccion();
+            if (acc === 'aislar-k') { e.stopPropagation(); return aislar(elementosDe(b.dataset.k)); }
+            if (acc === 'mostrar-todo') return mostrarTodo();
+            if (acc === 'quitar') { e.stopPropagation(); return quitarModelo(Number(b.dataset.id)); }
+            if (acc === 'toggle') {
+                const k = b.dataset.k;
+                d.abiertos.has(k) ? d.abiertos.delete(k) : d.abiertos.add(k);
+                return dibujarArbol();
+            }
+            if (acc === 'ver-mas') { const k = b.dataset.k; d.verMas.set(k, (d.verMas.get(k) || MAX_ELEMENTOS_LISTA) + MAX_ELEMENTOS_LISTA); return dibujarArbol(); }
+            if (acc === 'deseleccionar') return deseleccionar();
+            if (acc === 'copiar') { navigator.clipboard?.writeText(b.dataset.v).then(() => toast('Copiado'), () => toast('No se pudo copiar')); return; }
+            if (acc === 'meta') { d.metaAbierta = !d.metaAbierta; return dibujarMeta(); }
+            return;
+        }
+        // Clic en un elemento del árbol (fuera de su casilla)
+        const filaEl = e.target.closest('[data-el]');
+        if (filaEl && !e.target.matches('input')) {
+            const el = buscarElemento(filaEl.dataset.el);
+            if (el) seleccionar(el, { desdeArbol: true, sumar: e.ctrlKey || e.metaKey });
+        }
+    });
+    raiz.querySelector('#vz-arbol').addEventListener('dblclick', e => {
+        const filaEl = e.target.closest('[data-el]');
+        if (!filaEl || e.target.matches('input')) return;
+        const el = buscarElemento(filaEl.dataset.el);
+        if (el) { if (!el.obj.visible) toast('El elemento está oculto'); seleccionar(el, { encajarSel: true, desdeArbol: true }); }
+    });
+
+    raiz.addEventListener('change', e => {
+        const t = e.target;
+        if (t.classList.contains('vz-chk')) {
+            const els = elementosDe(t.dataset.k);
+            const mostrar = t.dataset.estado !== 'si';
+            els.forEach(el => { el.userVis = mostrar; });
+            aplicarVisibilidad(); dibujarArbol();
+        } else if (t.classList.contains('vz-chk-el')) {
+            const el = buscarElemento(t.dataset.el);
+            if (el) { el.userVis = t.checked; aplicarVisibilidad(); dibujarArbol(); }
+        } else if (t.id === 'vz-filtro-nivel') {
+            d.filtroNivel = t.value;
+            aplicarVisibilidad(); dibujarArbol();
+            encajar(null);
+        } else if (t.id === 'vz-ocultar-vacios') {
+            d.ocultarVacios = t.checked; dibujarPanel();
+        }
+    });
+
+    let tBusq = null;
+    raiz.addEventListener('input', e => {
+        const t = e.target;
+        if (t.id === 'vz-buscar') {
+            clearTimeout(tBusq);
+            tBusq = setTimeout(() => { d.busqueda = t.value; dibujarArbol(); }, 200);
+        } else if (t.id === 'vz-prop-buscar') {
+            d.propBusqueda = t.value;
+            const pos = t.selectionStart;
+            dibujarPanel();
+            const nuevo = raiz.querySelector('#vz-prop-buscar');
+            nuevo?.focus(); nuevo?.setSelectionRange(pos, pos);
+        }
+    });
+}
+
+function aislar(lista) {
+    if (!lista.length) return;
+    const set = new Set(lista);
+    d.modelos.forEach(m => m.elementos.forEach(el => { el.userVis = set.has(el); }));
+    aplicarVisibilidad();
+    dibujarArbol();
+    encajar(lista.filter(el => el.obj.visible).length ? lista.filter(el => el.obj.visible) : null);
+}
+
+function mostrarTodo() {
+    d.modelos.forEach(m => m.elementos.forEach(el => { el.userVis = true; }));
+    d.filtroNivel = '';
+    aplicarVisibilidad();
+    dibujarBarra();
+    dibujarArbol();
+}
+
+/** Ctrl+H: con selección oculta lo seleccionado; sin selección vuelve a mostrar lo ocultado a mano. */
+function ocultarSeleccion() {
+    if (!d.modelos.length) return;
+    if (d.sel.length) {
+        const lista = d.sel;
+        deseleccionar(false);
+        lista.forEach(el => { el.userVis = false; });
+        toast(`${lista.length} elemento(s) oculto(s). Ctrl+H sin selección los vuelve a mostrar.`);
+    } else {
+        d.modelos.forEach(m => m.elementos.forEach(el => { el.userVis = true; }));
+    }
+    aplicarVisibilidad();
+    dibujarPanel(); dibujarArbol(); dibujarBarra();
+}
+
+/** Tab: oculta o muestra los paneles para ver el modelo a pantalla completa. */
+function alternarPaneles() {
+    d.panelesOcultos = !d.panelesOcultos;
+    raiz.querySelectorAll('.vz-lateral').forEach(p => p.classList.toggle('hidden', d.panelesOcultos));
+    raiz.querySelector('#vz-zona').style.height = d.panelesOcultos ? 'calc(100vh - 110px)' : 'calc(100vh - 190px)';
+    ajustarTamano();
+}

@@ -15,6 +15,7 @@ import { renderLogPlanos } from './planos.js';
 import { renderRoster } from './roster.js';
 import { renderRevizto } from './revizto.js';
 import { renderAuditoria } from './auditoria.js';
+import { renderVisor, liberarVisor } from './visor.js';
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -112,8 +113,10 @@ const TABS_NO_VISITANTE = ['mitrabajo', 'manpower', 'config'];
 
 window.switchTab = async function(tab) {
     if (state.isVisitante && TABS_NO_VISITANTE.includes(tab)) tab = 'dashboard';
+    // Al salir del Visor 3D se libera la memoria de los modelos abiertos
+    if (state.currentTab === 'visor' && tab !== 'visor') liberarVisor();
     state.currentTab = tab;
-    ['mitrabajo', 'dashboard', 'revizto', 'tabla', 'roster', 'kanban', 'eisenhower', 'gantt', 'manpower', 'recursos','log-planos', 'auditoria', 'config'].forEach(t => {
+    ['mitrabajo', 'dashboard', 'revizto', 'tabla', 'roster', 'kanban', 'eisenhower', 'gantt', 'manpower', 'recursos','log-planos', 'auditoria', 'visor', 'config'].forEach(t => {
         const btn = document.querySelector(`[data-tab="${t}"]`);
         if(btn) btn.classList.toggle('tab-active', t === tab);
     });
@@ -164,6 +167,7 @@ window.renderView = function() {
     else if (state.currentTab === 'manpower') renderManpower(container);
     else if (state.currentTab === 'recursos') renderRecursos(container);
     else if (state.currentTab === 'auditoria') renderAuditoria(container);
+    else if (state.currentTab === 'visor') renderVisor(container);
     else if (state.currentTab === 'config') renderConfig(container);
 }
 window.openModal = openModal; window.closeModal = closeModal; window.saveTask = saveTask; window.editTask = editTask; window.deleteTask = deleteTask; window.restaurarTask = restaurarTask;
