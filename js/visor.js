@@ -27,6 +27,11 @@
 //      Alt+clic = teletransporte. Teclado: W/S A/D Q/E (+Shift), Ctrl+F, Ctrl+Inicio,
 //      Ctrl+0..9 (o solo 0..9) vistas, Ctrl+H ocultar/mostrar, Esc, Tab paneles.
 //  - Solo se vuelve a dibujar cuando la cámara se mueve o algo cambia.
+//  - Rendimiento (V1.1): al cargar, las mallas de cada modelo se agrupan por
+//    material en BatchedMesh (una llamada de dibujo por material; la geometría
+//    compartida se sube una sola vez). Cada elemento guarda sus instancias
+//    { b, id } para ocultar (setVisibleAt) y resaltar (setColorAt). El clic usa
+//    three-mesh-bvh. Mientras la cámara se mueve se dibuja a resolución ×1.
 //  - three.js se descarga solo al abrir esta pestaña (import map en index.html).
 // =====================================================================
 import { state } from './db.js';
@@ -120,15 +125,21 @@ export function liberarVisor() {
 
 async function cargarLibrerias() {
     if (T && libs) return;
-    const [three, cc, gl, dr, mo] = await Promise.all([
+    const [three, cc, gl, dr, mo, bvh] = await Promise.all([
         import('three'),
         import('camera-controls'),
         import('three/addons/loaders/GLTFLoader.js'),
         import('three/addons/loaders/DRACOLoader.js'),
-        import('three/addons/libs/meshopt_decoder.module.js')
+        import('three/addons/libs/meshopt_decoder.module.js'),
+        import('three-mesh-bvh')
     ]);
     T = three;
     cc.default.install({ THREE: three });
+    // Clic y punto de giro rápidos: índice espacial por geometría del lote
+    T.BatchedMesh.prototype.computeBoundsTree = bvh.computeBatchedBoundsTree;
+    T.BatchedMesh.prototype.disposeBoundsTree = bvh.disposeBatchedBoundsTree;
+    T.BatchedMesh.prototype.raycast = bvh.acceleratedRaycast;
+    T.Mesh.prototype.raycast = bvh.acceleratedRaycast;   // la usa internamente el raycast de lotes
     libs = { CameraControls: cc.default, GLTFLoader: gl.GLTFLoader, DRACOLoader: dr.DRACOLoader, MeshoptDecoder: mo.MeshoptDecoder };
 }
 
@@ -307,7 +318,10 @@ function iniciarMotor() {
 
     const selMat = new T.MeshStandardMaterial({ color: acento, emissive: acento, emissiveIntensity: 0.35, roughness: 0.6, metalness: 0, side: T.DoubleSide });
 
-    v = { renderer, scene, camera, controls, loader, modelos, selMat, marcador, raycaster: new T.Raycaster(),
+    const raycaster = new T.Raycaster();
+    raycaster.firstHitOnly = true;
+    v = { renderer, scene, camera, controls, loader, modelos, selMat, marcador, raycaster, colorSel: acento.clone(),
+          dprMax: Math.min(window.devicePixelRatio || 1, 2), dprActual: Math.min(window.devicePixelRatio || 1, 2), ultimoMov: 0, cuadros: [], fps: 0,
           ultimo: performance.now(), sucio: true, raf: 0, teclas: new Set(), radio: 10, info: { calls: 0 } };
 
     v.ro = new ResizeObserver(() => ajustarTamano());
@@ -326,12 +340,24 @@ function iniciarMotor() {
         v.ultimo = ahora;
         moverConTeclado(dt);
         const movio = v.controls.update(dt);
+        // Resolución adaptable: ×1 mientras se mueve, nitidez completa 200 ms después de parar
+        if (movio) {
+            v.ultimoMov = ahora;
+            if (v.dprActual !== 1 && v.dprMax > 1) { v.dprActual = 1; v.renderer.setPixelRatio(1); }
+        } else if (v.dprActual !== v.dprMax && ahora - v.ultimoMov > 200) {
+            v.dprActual = v.dprMax; v.renderer.setPixelRatio(v.dprMax); v.sucio = true;
+        }
         if (movio || v.sucio) {
             v.sucio = false;
             if (v.marcador.visible) escalarMarcador();
             v.renderer.render(v.scene, v.camera);
+            // cuadros por segundo (solo cuenta mientras hay movimiento)
+            v.cuadros.push(ahora);
+            while (v.cuadros.length && ahora - v.cuadros[0] > 1000) v.cuadros.shift();
+            if (movio && v.cuadros.length > 3) v.fps = Math.round(v.cuadros.length * 1000 / Math.max(ahora - v.cuadros[0], 1));
             const calls = v.renderer.info.render.calls;
-            if (calls !== v.info.calls) { v.info.calls = calls; actualizarDibujos(); }
+            if (calls !== v.info.calls) { v.info.calls = calls; }
+            actualizarDibujos();
         }
     };
     bucle();
@@ -389,14 +415,16 @@ function moverConTeclado(dt) {
 function actualizarDibujos() {
     const el = raiz?.querySelector('#vz-calls');
     if (el) el.textContent = v.info.calls.toLocaleString('es-PE');
+    const f = raiz?.querySelector('#vz-fps');
+    if (f) f.textContent = v.fps ? String(v.fps) : '—';
 }
 
 function liberarObjeto(obj) {
     const geos = new Set(), mats = new Set();
     obj.traverse(o => {
+        if (o.isBatchedMesh) { o.disposeBoundsTree?.(); o.dispose(); }
         if (o.geometry) geos.add(o.geometry);
-        const ms = o.userData?.__matOrig ?? o.material;
-        (Array.isArray(ms) ? ms : [ms]).forEach(m => m && mats.add(m));
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m && mats.add(m));
     });
     geos.forEach(g => g.dispose());
     mats.forEach(m => {
@@ -405,6 +433,89 @@ function liberarObjeto(obj) {
         m.dispose();
     });
     obj.removeFromParent();
+}
+
+/**
+ * Agrupa las mallas de un modelo por material en BatchedMesh.
+ * Mantiene la geometría compartida (una vez por lote) y apunta cada instancia a su elemento.
+ * Devuelve el grupo nuevo; la escena original del glTF queda solo como árbol de datos.
+ */
+function agruparModelo(modelo, escena) {
+    const elDeMalla = new Map();
+    modelo.elementos.forEach(el => { el.inst = []; el.vis = true; el.obj.traverse(o => { if (o.isMesh) elDeMalla.set(o, el); }); });
+    const porMat = new Map();
+    escena.traverse(o => {
+        if (!o.isMesh || !o.geometry?.attributes?.position) return;
+        const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+        if (!porMat.has(mat)) porMat.set(mat, []);
+        porMat.get(mat).push(o);
+    });
+    const grupo = new T.Group();
+    grupo.name = `modelo-${modelo.id}`;
+    porMat.forEach((mallas, mat) => {
+        const conUv = !!mat.map;
+        if (mat.vertexColors) { mat.vertexColors = false; mat.needsUpdate = true; }
+        const convertidas = new Map();   // geometría original -> convertida
+        let vtx = 0, idx = 0;
+        mallas.forEach(m => {
+            if (convertidas.has(m.geometry)) return;
+            const g = convertirGeometria(m.geometry, conUv);
+            convertidas.set(m.geometry, g);
+            vtx += g.attributes.position.count;
+            idx += g.index.count;
+        });
+        const b = new T.BatchedMesh(mallas.length, vtx, idx, mat);
+        b.sortObjects = !!mat.transparent;
+        b.userData.elems = [];
+        const ids = new Map();
+        convertidas.forEach((g, orig) => ids.set(orig, b.addGeometry(g)));
+        mallas.forEach(m => {
+            const id = b.addInstance(ids.get(m.geometry));
+            b.setMatrixAt(id, m.matrixWorld);
+            const el = elDeMalla.get(m) || null;
+            b.userData.elems[id] = el;
+            if (el) el.inst.push({ b, id });
+        });
+        // color de resaltado: instancia × material = azafrán
+        const base = mat.color || new T.Color(1, 1, 1);
+        b.userData.colorSel = new T.Color(
+            Math.min(v.colorSel.r / Math.max(base.r, 0.05), 20),
+            Math.min(v.colorSel.g / Math.max(base.g, 0.05), 20),
+            Math.min(v.colorSel.b / Math.max(base.b, 0.05), 20));
+        try { b.computeBoundsTree(-1); } catch (e) { console.warn('BVH', e); }
+        b.matrixAutoUpdate = false;
+        grupo.add(b);
+        convertidas.forEach(g => g.dispose());
+    });
+    // liberar las mallas originales (ya copiadas a los lotes)
+    const geosOrig = new Set();
+    escena.traverse(o => { if (o.isMesh) geosOrig.add(o.geometry); });
+    geosOrig.forEach(g => g.dispose());
+    return grupo;
+}
+
+/** Copia una geometría a un formato común (Float32, con índice y normales) para poder agruparla. */
+function convertirGeometria(geo, conUv) {
+    const pos = geo.attributes.position, n = pos.count;
+    const g = new T.BufferGeometry();
+    const P = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); }
+    g.setAttribute('position', new T.BufferAttribute(P, 3));
+    const nor = geo.attributes.normal;
+    if (nor) {
+        const N = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) { N[i * 3] = nor.getX(i); N[i * 3 + 1] = nor.getY(i); N[i * 3 + 2] = nor.getZ(i); }
+        g.setAttribute('normal', new T.BufferAttribute(N, 3));
+    }
+    if (conUv) {
+        const uv = geo.attributes.uv, U = new Float32Array(n * 2);
+        if (uv) for (let i = 0; i < n; i++) { U[i * 2] = uv.getX(i); U[i * 2 + 1] = uv.getY(i); }
+        g.setAttribute('uv', new T.BufferAttribute(U, 2));
+    }
+    if (geo.index) g.setIndex(new T.BufferAttribute(new Uint32Array(geo.index.array), 1));
+    else g.setIndex(new T.BufferAttribute(Uint32Array.from({ length: n }, (_, i) => i), 1));
+    if (!nor) g.computeVertexNormals();
+    return g;
 }
 
 // ---------------------------------------------------------------------
@@ -490,6 +601,13 @@ function registrarModelo(gltf, file, ms) {
     // Cajas por elemento (para encajar y coordenadas)
     modelo.elementos.forEach(el => { el.caja = new T.Box3().setFromObject(el.obj); });
 
+    // Agrupar por material (rendimiento) y sacar la escena original del dibujo
+    const lote = agruparModelo(modelo, group);
+    v.modelos.remove(group);
+    v.modelos.add(lote);
+    modelo.group = lote;
+    modelo.escena = group;
+
     const categorias = new Set();
     modelo.niveles.forEach(cats => cats.forEach((_, c) => categorias.add(c)));
     modelo.stats = { elementos: modelo.elementos.length, niveles: modelo.niveles.size, categorias: categorias.size, mallas, unicas: geosUnicas.size, triangulos: Math.round(triangulos) };
@@ -514,6 +632,7 @@ function quitarModelo(id) {
     if (d.sel.some(el => el.modelo === m)) deseleccionar();
     m.elementos.forEach(el => d.porObjeto.delete(el.obj));
     liberarObjeto(m.group);
+    m.escena = null;
     d.modelos = d.modelos.filter(x => x !== m);
     if (!d.modelos.length) {
         d.offset = null;
@@ -551,8 +670,13 @@ function nivelesGlobales() {
 function pasaFiltro(el) { return !d.filtroNivel || el.nivel === d.filtroNivel; }
 
 function aplicarVisibilidad() {
-    d.modelos.forEach(m => m.elementos.forEach(el => { el.obj.visible = el.userVis && pasaFiltro(el); }));
-    if (d.sel.some(el => !el.obj.visible)) fijarSeleccion(d.sel.filter(el => el.obj.visible));
+    d.modelos.forEach(m => m.elementos.forEach(el => {
+        const vis = el.userVis && pasaFiltro(el);
+        if (vis === el.vis) return;
+        el.vis = vis;
+        el.inst.forEach(({ b, id }) => b.setVisibleAt(id, vis));
+    }));
+    if (d.sel.some(el => !el.vis)) fijarSeleccion(d.sel.filter(el => el.vis));
     pedirRender();
 }
 
@@ -706,16 +830,12 @@ function seleccionar(el, { encajarSel = false, desdeArbol = false, sumar = false
 }
 
 /** Cambia la selección resaltada (pinta en azafrán y restaura los materiales). */
+/** Cambia la selección resaltada (pinta sus instancias en azafrán y restaura las demás). */
 function fijarSeleccion(lista) {
     const nueva = new Set(lista);
-    d.sel.filter(el => !nueva.has(el)).forEach(el => el.obj.traverse(o => {
-        if (o.isMesh && o.userData.__matOrig) { o.material = o.userData.__matOrig; delete o.userData.__matOrig; }
-    }));
-    lista.forEach(el => el.obj.traverse(o => {
-        if (!o.isMesh || o.userData.__matOrig) return;
-        o.userData.__matOrig = o.material;
-        o.material = Array.isArray(o.material) ? o.material.map(() => v.selMat) : v.selMat;
-    }));
+    const blanco = new T.Color(1, 1, 1);
+    d.sel.filter(el => !nueva.has(el)).forEach(el => el.inst.forEach(({ b, id }) => b.setColorAt(id, blanco)));
+    lista.forEach(el => el.inst.forEach(({ b, id }) => b.setColorAt(id, b.userData.colorSel)));
     d.sel = [...nueva];
     pedirRender();
 }
@@ -725,29 +845,19 @@ function deseleccionar(redibujar = true) {
     if (redibujar) { dibujarPanel(); dibujarArbol(); dibujarBarra(); }
 }
 
-function elementoDeObjeto(o) {
-    while (o && o !== v.modelos) {
-        if (o.userData && o.userData.uid != null && d.porObjeto.has(o)) return d.porObjeto.get(o);
-        o = o.parent;
-    }
-    return null;
-}
 
-function esVisible(o) {
-    while (o && o !== v.modelos) { if (!o.visible) return false; o = o.parent; }
-    return true;
-}
 
+/** Primer elemento visible bajo el cursor: { el, punto } o null. */
 /** Primer elemento visible bajo el cursor: { el, punto } o null. */
 function golpeEnPantalla(ev) {
     const r = v.renderer.domElement.getBoundingClientRect();
     const p = new T.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     v.raycaster.setFromCamera(p, v.camera);
-    const hits = v.raycaster.intersectObject(v.modelos, true);
+    const hits = v.raycaster.intersectObjects(v.modelos.children, true);
+    hits.sort((a, b) => a.distance - b.distance);
     for (const h of hits) {
-        if (!esVisible(h.object)) continue;
-        const el = elementoDeObjeto(h.object);
-        if (el) return { el, punto: h.point };
+        const el = h.object.isBatchedMesh ? h.object.userData.elems?.[h.batchId] : null;
+        if (el && el.vis) return { el, punto: h.point };
     }
     return null;
 }
@@ -759,7 +869,7 @@ function elegirEnPantalla(ev) { return golpeEnPantalla(ev)?.el || null; }
 // ---------------------------------------------------------------------
 function cajaVisible(lista) {
     const caja = new T.Box3();
-    (lista || d.modelos.flatMap(m => m.elementos).filter(el => el.obj.visible)).forEach(el => { if (el.caja && !el.caja.isEmpty()) caja.union(el.caja); });
+    (lista || d.modelos.flatMap(m => m.elementos).filter(el => el.vis)).forEach(el => { if (el.caja && !el.caja.isEmpty()) caja.union(el.caja); });
     if (caja.isEmpty()) d.modelos.forEach(m => caja.expandByObject(m.group));
     return caja;
 }
@@ -928,7 +1038,7 @@ function dibujarMeta() {
     cont.innerHTML = `
         <div class="flex items-center justify-between cursor-pointer" data-acc="meta">
             <h3 class="text-sm font-semibold"><i class="fa-solid ${d.metaAbierta ? 'fa-caret-down' : 'fa-caret-right'} w-3"></i> Datos de los modelos</h3>
-            <span class="text-xs text-slate-500">${d.modelos.length} modelo(s) · ${n(tot.el)} elementos · ${n(tot.tri)} triángulos · ${mb(tot.bytes)} · <span title="Llamadas de dibujo por cuadro (rendimiento)">dibujos: <span id="vz-calls">${n(v?.info.calls)}</span></span></span>
+            <span class="text-xs text-slate-500">${d.modelos.length} modelo(s) · ${n(tot.el)} elementos · ${n(tot.tri)} triángulos · ${mb(tot.bytes)} · <span title="Llamadas de dibujo por cuadro: cuantas menos, más fluido">dibujos: <span id="vz-calls">${n(v?.info.calls)}</span></span> · <span title="Cuadros por segundo al girar o desplazarse (60 = fluido)">fps: <span id="vz-fps">${v?.fps || '—'}</span></span></span>
         </div>
         ${d.metaAbierta ? `<div class="overflow-auto mt-2"><table class="w-full text-xs">
             <thead><tr class="text-left text-slate-500 border-b border-slate-200">
@@ -1058,7 +1168,7 @@ function conectarEventos() {
         const filaEl = e.target.closest('[data-el]');
         if (!filaEl || e.target.matches('input')) return;
         const el = buscarElemento(filaEl.dataset.el);
-        if (el) { if (!el.obj.visible) toast('El elemento está oculto'); seleccionar(el, { encajarSel: true, desdeArbol: true }); }
+        if (el) { if (!el.vis) toast('El elemento está oculto'); seleccionar(el, { encajarSel: true, desdeArbol: true }); }
     });
 
     raiz.addEventListener('change', e => {
@@ -1102,7 +1212,7 @@ function aislar(lista) {
     d.modelos.forEach(m => m.elementos.forEach(el => { el.userVis = set.has(el); }));
     aplicarVisibilidad();
     dibujarArbol();
-    encajar(lista.filter(el => el.obj.visible).length ? lista.filter(el => el.obj.visible) : null);
+    encajar(lista.filter(el => el.vis).length ? lista.filter(el => el.vis) : null);
 }
 
 function mostrarTodo() {
