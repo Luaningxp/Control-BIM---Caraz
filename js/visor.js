@@ -13,8 +13,9 @@
 //
 // Reglas del visor:
 //  - Federado: varios .glb a la vez. Árbol Modelo -> Nivel -> Categoría -> elemento.
-//  - Archivo local (V1): no se sube a ningún sitio. Al salir de la pestaña se
-//    libera la memoria (hay que volver a abrir los archivos).
+//  - Archivo local: no se sube a ningún sitio. Al salir de la pestaña se
+//    libera la memoria. Modelos del proyecto (V2): .glb en Cloudflare R2, ver
+//    la sección MODELOS DEL PROYECTO más abajo.
 //  - Coordenadas grandes: se resta UN desplazamiento común (centro del primer
 //    modelo cargado) a todos los modelos, así siguen alineados y la imagen no
 //    tiembla. El panel muestra las coordenadas reales.
@@ -1751,6 +1752,351 @@ function aplicarConfigChoques(x) {
     c.abierta = true;
 }
 
+// =====================================================================
+// MODELOS DEL PROYECTO (V2, 2026-12-10): .glb guardados en Cloudflare R2
+//  - Lista = tabla visor_modelos (sql/028_visor_modelos.sql), SOLO la última
+//    versión de cada modelo. Todos ven y abren (visitante incluido).
+//  - Subir / reemplazar = admin, coordinador y supervisores BIM; eliminar = admin.
+//    La Edge Function "visor-modelos" revisa el rol y entrega enlaces temporales
+//    (1 h) para subir o bajar directo entre el navegador y R2.
+//  - Clave del modelo = nombre del archivo Revit (scene.extras.rutaArchivo /
+//    archivo) o, si no viene, modelo_id o el nombre del .glb. Subir otro .glb
+//    con la misma clave REEMPLAZA al anterior.
+//  - Caché del navegador (Cache Storage): el .glb se descarga una vez; se vuelve
+//    a bajar solo si alguien sube una versión nueva (cambia su ruta en R2).
+// =====================================================================
+const NUBE_CACHE = 'visor-modelos-v1';
+const urlCache = (objeto) => `${location.origin}/__visor-modelos__/${objeto}`;
+const prefijoObjeto = (objeto) => String(objeto || '').split('/').slice(0, 2).join('/') + '/';
+
+function nubeVacia() {
+    return { abierta: true, lista: null, error: '', cargando: false, enCache: new Set(), sel: new Set(), tareas: new Map(), subidas: [], buscar: '' };
+}
+const puedeSubirNube = () => !state.isVisitante && !!(state.isAdmin || state.isCoordinador || state.isSupervisor);
+const puedeEliminarNube = () => !!state.isAdmin;
+
+async function llamarNube(body) {
+    const { data, error } = await supabaseClient.functions.invoke('visor-modelos', { body });
+    if (error) {
+        let msg = error.message;
+        try { const j = await error.context?.json?.(); if (j?.error) msg = j.error; } catch { /* sin cuerpo */ }
+        if (/Failed to send|NetworkError|Failed to fetch/i.test(msg)) msg = 'No se encontró la función "visor-modelos" en Supabase. Revisa que esté desplegada (supabase/functions/visor-modelos/LEEME.md).';
+        throw new Error(msg);
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+}
+
+async function cargarNube() {
+    const n = d.nube;
+    n.cargando = true; dibujarNube();
+    const { data, error } = await supabaseClient.from('visor_modelos').select('*').order('nombre');
+    if (d.nube !== n) return;     // se salió de la pestaña
+    n.cargando = false;
+    if (error) {
+        n.error = faltaTabla(error) || /visor_modelos/.test(error.message || '') ? 'Falta ejecutar sql/028_visor_modelos.sql en Supabase.' : `No se pudo leer la lista de modelos: ${error.message}`;
+        n.lista = [];
+    } else {
+        n.error = '';
+        n.lista = data || [];
+        const vivos = new Set(n.lista.map(m => m.id));
+        n.sel = new Set([...n.sel].filter(id => vivos.has(id)));
+    }
+    await revisarCache(!error);
+    if (d.nube !== n) return;
+    if (!d.modelos.length && !n.lista.length && !n.error && !puedeSubirNube()) n.abierta = false;
+    dibujarNube();
+}
+
+/** Qué modelos ya están en este equipo; borra del caché las versiones que ya no existen. */
+async function revisarCache(limpiar) {
+    const n = d.nube;
+    n.enCache = new Set();
+    if (!('caches' in window)) return;
+    try {
+        const c = await caches.open(NUBE_CACHE);
+        const vivos = new Set((n.lista || []).map(m => urlCache(m.objeto)));
+        for (const k of await c.keys()) {
+            if (vivos.has(k.url)) n.enCache.add(k.url);
+            else if (limpiar) await c.delete(k);
+        }
+    } catch (e) { console.warn('Caché de modelos no disponible', e); }
+}
+async function leerCache(objeto) {
+    if (!('caches' in window)) return null;
+    try {
+        const r = await (await caches.open(NUBE_CACHE)).match(urlCache(objeto));
+        return r ? await r.arrayBuffer() : null;
+    } catch (e) { return null; }
+}
+async function guardarCache(objeto, cuerpo) {
+    if (!('caches' in window)) return;
+    try {
+        const c = await caches.open(NUBE_CACHE);
+        const pre = urlCache(prefijoObjeto(objeto));
+        for (const k of await c.keys()) if (k.url.startsWith(pre) && k.url !== urlCache(objeto)) await c.delete(k);
+        await c.put(urlCache(objeto), new Response(cuerpo, { headers: { 'Content-Type': 'model/gltf-binary' } }));
+        d.nube.enCache.add(urlCache(objeto));
+    } catch (e) { console.warn('No se pudo guardar el modelo en el caché del navegador', e); }
+}
+
+async function descargarConProgreso(url, total, alAvanzar) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`R2 respondió ${r.status} al descargar.`);
+    const largo = Number(r.headers.get('content-length')) || total || 0;
+    if (!r.body || !largo) return await r.arrayBuffer();
+    const salida = new Uint8Array(largo);
+    const lector = r.body.getReader();
+    let pos = 0, extra = [];
+    for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        if (pos + value.length <= largo) salida.set(value, pos); else extra.push(value);
+        pos += value.length;
+        alAvanzar(Math.min(pos / largo, 1));
+    }
+    if (!extra.length && pos === largo) return salida.buffer;
+    const todo = new Uint8Array(pos);           // el servidor mandó otro tamaño
+    todo.set(salida.subarray(0, Math.min(pos, largo)));
+    let p = largo; extra.forEach(x => { todo.set(x, p); p += x.length; });
+    return todo.buffer;
+}
+
+function subirConProgreso(url, file, alAvanzar) {
+    return new Promise((ok, mal) => {
+        const x = new XMLHttpRequest();
+        x.open('PUT', url);
+        x.upload.onprogress = e => { if (e.lengthComputable) alAvanzar(e.loaded / e.total); };
+        x.onload = () => (x.status >= 200 && x.status < 300 ? ok() : mal(new Error(`R2 respondió ${x.status} al subir. ${x.status === 403 ? 'Revisa la clave de acceso de R2.' : ''}`)));
+        x.onerror = () => mal(new Error('No se pudo conectar con R2. Revisa la configuración CORS del bucket (LEEME de visor-modelos).'));
+        x.send(file);
+    });
+}
+
+function tareaNube(id, texto, pct) {
+    d.nube.tareas.set(id, { texto, pct });
+    const el = raiz?.querySelector(`[data-nube-tarea="${id}"]`);
+    if (el) el.textContent = pct == null ? texto : `${texto} ${Math.round(pct * 100)} %`;
+    else dibujarNube();
+}
+
+async function abrirDeNube(ids) {
+    const n = d.nube;
+    let abiertos = 0;
+    for (const id of ids) {
+        if (!v || d.nube !== n) return;
+        const m = (n.lista || []).find(x => x.id === id);
+        if (!m || n.tareas.has(id)) continue;
+        if (d.modelos.some(x => x.nubeId === id)) { toast(`${m.nombre} ya está abierto`); continue; }
+        try {
+            let buf = await leerCache(m.objeto);
+            if (!buf) {
+                tareaNube(id, 'Descargando', 0);
+                const { enlaces } = await llamarNube({ accion: 'descargar', ids: [id] });
+                const e = (enlaces || []).find(x => x.id === id);
+                if (!e) throw new Error('El modelo ya no existe. Actualiza la lista.');
+                buf = await descargarConProgreso(e.url, m.peso, p => tareaNube(id, 'Descargando', p));
+                tareaNube(id, 'Guardando en este equipo', null);
+                await guardarCache(m.objeto, buf);
+            }
+            tareaNube(id, 'Abriendo', null);
+            if (await cargarBuffer(buf, m.archivo_glb, buf.byteLength, { nubeId: id })) abiertos++;
+        } catch (e) {
+            console.error(e);
+            toast(`No se pudo abrir ${m.nombre}: ${e?.message || e}`);
+        } finally {
+            n.tareas.delete(id);
+            n.sel.delete(id);
+            dibujarNube();
+        }
+    }
+    if (abiertos && d.nube === n) { n.abierta = false; dibujarNube(); dibujarBarra(); }
+}
+
+/** Lee solo el bloque JSON del .glb (sin cargar la geometría). */
+async function leerCabeceraGlb(file) {
+    const cab = new DataView(await file.slice(0, 20).arrayBuffer());
+    if (cab.byteLength < 20 || cab.getUint32(0, true) !== 0x46546C67) throw new Error('no es un archivo .glb válido');
+    const largo = cab.getUint32(12, true);
+    if (cab.getUint32(16, true) !== 0x4E4F534A) throw new Error('el .glb no empieza con su bloque JSON');
+    const json = JSON.parse(await file.slice(20, 20 + largo).text());
+    const extras = json.scenes?.[json.scene ?? 0]?.extras || {};
+    const elementos = (json.nodes || []).filter(x => x.extras && x.extras.uid != null && x.extras.uid !== '').length;
+    return { extras, elementos };
+}
+const nombreBase = (s) => String(s || '').split(/[\\/]/).pop().trim();
+
+function datosSubida(file, extras, elementos) {
+    const rvt = nombreBase(extras.rutaArchivo ?? extras.archivo ?? extras.archivoRevit ?? '');
+    const id = String(extras.modelo_id ?? extras.modeloId ?? '').trim();
+    const clave = rvt ? `rvt:${rvt.toLowerCase()}` : id ? `id:${id}` : `glb:${file.name.toLowerCase()}`;
+    const chicos = {};
+    Object.entries(extras).forEach(([k, val]) => { try { if (JSON.stringify(val).length <= 2000) chicos[k] = val; } catch { /* no serializable */ } });
+    return {
+        file, clave,
+        nombre: rvt || file.name,
+        archivo_glb: file.name,
+        fecha_export: extras.fecha_export ?? extras.fechaExportacion ?? null,
+        version_addin: extras.version_addin ?? extras.versionAddin ?? null,
+        elementos, extras: chicos
+    };
+}
+
+async function subirANube(files) {
+    const n = d.nube;
+    if (!puedeSubirNube()) return toast('Solo admin, coordinador o supervisores BIM pueden subir modelos');
+    const lista = [...files].filter(f => /\.glb$/i.test(f.name));
+    if (lista.length < files.length) toast('Solo se suben archivos .glb');
+    const items = [];
+    for (const f of lista) {
+        try { const { extras, elementos } = await leerCabeceraGlb(f); items.push(datosSubida(f, extras, elementos)); }
+        catch (e) { toast(`${f.name}: ${e.message}`); }
+    }
+    if (!items.length) return;
+    const repetidas = items.filter((it, i) => items.findIndex(x => x.clave === it.clave) !== i);
+    if (repetidas.length) return toast(`Elegiste dos archivos del mismo modelo (${repetidas.map(x => x.nombre).join(', ')}). Sube solo uno.`);
+    const det = items.map(it => {
+        const p = (n.lista || []).find(m => m.clave === it.clave);
+        return `• ${it.archivo_glb} (${mb(it.file.size)}) → ${p ? `REEMPLAZA a "${p.nombre}" (subido el ${fechaLegible(p.subido_en)}${p.subido_por_nombre ? ` por ${p.subido_por_nombre}` : ''})` : 'modelo nuevo'}`;
+    }).join('\n');
+    if (!confirm(`¿Subir ${items.length} modelo(s) al proyecto? Todos podrán verlos.\n\n${det}`)) return;
+
+    n.subidas = items.map(it => ({ nombre: it.archivo_glb, pct: 0, estado: 'En cola' }));
+    dibujarNube();
+    let ok = 0;
+    for (let i = 0; i < items.length; i++) {
+        const it = items[i], s = n.subidas[i];
+        const marcar = (estado, pct = s.pct) => {
+            s.estado = estado; s.pct = pct;
+            const el = raiz?.querySelector(`[data-nube-subida="${i}"]`);
+            if (el) { el.querySelector('.vz-ns-t').textContent = estado; el.querySelector('.vz-ns-b').style.width = `${Math.round(pct * 100)}%`; }
+        };
+        try {
+            marcar('Preparando', 0);
+            const { objeto, url } = await llamarNube({ accion: 'subir', clave: it.clave, archivo_glb: it.archivo_glb });
+            await subirConProgreso(url, it.file, p => marcar(`Subiendo ${Math.round(p * 100)} %`, p));
+            marcar('Registrando', 1);
+            const { modelo, reemplazado } = await llamarNube({
+                accion: 'confirmar', clave: it.clave, objeto, nombre: it.nombre, archivo_glb: it.archivo_glb,
+                fecha_export: it.fecha_export, version_addin: it.version_addin, elementos: it.elementos, extras: it.extras
+            });
+            await guardarCache(modelo.objeto, it.file);
+            marcar(reemplazado ? 'Listo (reemplazado)' : 'Listo', 1);
+            ok++;
+        } catch (e) {
+            console.error(e);
+            marcar(`Error: ${e?.message || e}`, 0);
+            s.error = true;
+        }
+    }
+    if (d.nube !== n) return;
+    if (ok) toast(`${ok} modelo(s) subidos al proyecto`);
+    n.subidas = n.subidas.filter(s => s.error);
+    await cargarNube();
+}
+
+async function eliminarDeNube(id) {
+    const m = (d.nube.lista || []).find(x => x.id === id);
+    if (!m || !puedeEliminarNube()) return;
+    if (!confirm(`¿Eliminar "${m.nombre}" del proyecto?\n\nSe borra el archivo para todos. No se puede deshacer.`)) return;
+    try {
+        await llamarNube({ accion: 'eliminar', id });
+        toast('Modelo eliminado del proyecto');
+    } catch (e) { toast(`No se pudo eliminar: ${e.message}`); }
+    await cargarNube();
+}
+
+function abrirNube(si = !d.nube.abierta) {
+    d.nube.abierta = si;
+    if (si && d.nube.lista == null && !d.nube.cargando) cargarNube();
+    dibujarNube();
+    dibujarBarra();
+}
+
+function dibujarNube() {
+    const cont = raiz?.querySelector('#vz-nube');
+    if (!cont) return;
+    const n = d.nube;
+    if (!n.abierta) { cont.innerHTML = ''; return; }
+    const lista = n.lista || [];
+    const q = n.buscar.trim().toLowerCase();
+    const vis = q ? lista.filter(m => `${m.nombre} ${m.archivo_glb}`.toLowerCase().includes(q)) : lista;
+    const total = lista.reduce((a, m) => a + Number(m.peso || 0), 0);
+    const abierto = (id) => d.modelos.some(x => x.nubeId === id);
+    const marcables = vis.filter(m => !abierto(m.id) && !n.tareas.has(m.id));
+    const todos = marcables.length && marcables.every(m => n.sel.has(m.id));
+    const nSel = [...n.sel].filter(id => !abierto(id)).length;
+    const bot = (acc, icono, texto, titulo, extra = '', clase = 'border border-slate-300 hover:bg-slate-50') =>
+        `<button type="button" data-acc="${acc}" ${extra} title="${titulo}" class="text-xs px-2 py-1 rounded ${clase} disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid ${icono}"></i> ${texto}</button>`;
+    const estado = (m) => {
+        const t = n.tareas.get(m.id);
+        if (t) return `<span class="text-sky-700" data-nube-tarea="${m.id}">${escapeHtml(t.pct == null ? t.texto : `${t.texto} ${Math.round(t.pct * 100)} %`)}</span>`;
+        if (abierto(m.id)) return '<span class="text-green-700"><i class="fa-solid fa-eye"></i> Abierto</span>';
+        if (n.enCache.has(urlCache(m.objeto))) return '<span class="text-slate-500" title="Ya está descargado en este equipo: abre sin descargar"><i class="fa-solid fa-hard-drive"></i> En este equipo</span>';
+        return '<span class="text-slate-400" title="Se descargará al abrirlo"><i class="fa-solid fa-cloud"></i> En la nube</span>';
+    };
+    const filas = vis.map(m => `<tr class="border-b border-slate-100 align-top">
+        <td class="py-1 pr-1"><input type="checkbox" class="vz-nube-chk" value="${m.id}" ${n.sel.has(m.id) && !abierto(m.id) ? 'checked' : ''} ${abierto(m.id) || n.tareas.has(m.id) ? 'disabled' : ''}></td>
+        <td class="py-1 pr-2"><div class="font-semibold break-all">${escapeHtml(m.nombre)}</div>${m.archivo_glb !== m.nombre ? `<div class="text-slate-400 break-all">${escapeHtml(m.archivo_glb)}</div>` : ''}</td>
+        <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(m.fecha_export) || '—')}</td>
+        <td class="py-1 pr-2">${escapeHtml(m.version_addin ?? '—')}</td>
+        <td class="py-1 pr-2 text-right">${m.elementos != null ? Number(m.elementos).toLocaleString('es-PE') : '—'}</td>
+        <td class="py-1 pr-2 text-right whitespace-nowrap">${mb(Number(m.peso || 0))}</td>
+        <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(m.subido_en))}${m.subido_por_nombre ? `<div class="text-slate-400">${escapeHtml(m.subido_por_nombre)}</div>` : ''}</td>
+        <td class="py-1 pr-2 whitespace-nowrap">${estado(m)}</td>
+        <td class="py-1 whitespace-nowrap text-right">
+            ${abierto(m.id) ? '' : bot('nube-abrir-uno', 'fa-folder-open', 'Abrir', 'Abrir en el visor', `data-id="${m.id}" ${n.tareas.has(m.id) ? 'disabled' : ''}`)}
+            ${puedeEliminarNube() ? bot('nube-eliminar', 'fa-trash', '', 'Eliminar del proyecto (para todos)', `data-id="${m.id}"`, 'text-red-600 hover:bg-red-50') : ''}
+        </td>
+    </tr>`).join('');
+    const subidas = n.subidas.map((s, i) => `<div class="mb-1" data-nube-subida="${i}">
+        <div class="flex justify-between text-[11px]"><span class="truncate">${escapeHtml(s.nombre)}</span><span class="vz-ns-t ${s.error ? 'text-red-600' : 'text-slate-500'}">${escapeHtml(s.estado)}</span></div>
+        <div class="h-1.5 rounded bg-slate-200 overflow-hidden"><div class="vz-ns-b h-full" style="width:${Math.round(s.pct * 100)}%; background: var(--accent);"></div></div>
+    </div>`).join('');
+    cont.innerHTML = `<div class="card p-3 mb-3">
+        <div class="flex flex-wrap items-center gap-2 mb-2">
+            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-cloud"></i> Modelos del proyecto
+                <span class="text-xs text-slate-500 font-normal">${n.lista ? `${lista.length} modelo(s) · ${mb(total)}` : ''}</span></h3>
+            ${bot('nube-abrir', 'fa-folder-open', `Abrir marcados${nSel ? ` (${nSel})` : ''}`, 'Abrir en el visor los modelos marcados', nSel ? '' : 'disabled', 'bg-sky-600 text-white hover:bg-sky-700')}
+            ${puedeSubirNube() ? bot('nube-subir', 'fa-cloud-arrow-up', 'Subir .glb', 'Subir o reemplazar modelos del proyecto (el que tenga el mismo archivo Revit se reemplaza)', n.subidas.some(s => !s.error && !/^Listo/.test(s.estado)) ? 'disabled' : '') : ''}
+            ${bot('nube-recargar', 'fa-rotate', '', 'Actualizar la lista')}
+            ${bot('nube-cerrar', 'fa-xmark', '', 'Cerrar')}
+        </div>
+        ${n.error ? `<p class="text-xs text-red-600 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(n.error)}</p>` : ''}
+        ${subidas ? `<div class="mb-2">${subidas}</div>` : ''}
+        ${n.cargando && !n.lista ? '<p class="text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin"></i> Cargando la lista…</p>'
+        : !lista.length ? (n.error ? '' : `<p class="text-xs text-slate-500">Todavía no hay modelos en el proyecto. ${puedeSubirNube() ? 'Usa <b>Subir .glb</b> para agregarlos.' : 'Un supervisor o el coordinador BIM puede subirlos.'}</p>`)
+        : `${lista.length > 8 ? `<input id="vz-nube-buscar" type="search" class="inp text-xs mb-2" placeholder="Buscar modelo…" value="${escapeHtml(n.buscar)}">` : ''}
+        <div class="overflow-auto" style="max-height: 40vh;"><table class="w-full text-xs">
+            <thead class="sticky top-0" style="background: var(--card, #fff);"><tr class="text-left text-slate-500 border-b border-slate-200">
+                <th class="py-1 pr-1"><input type="checkbox" class="vz-nube-todos" ${todos ? 'checked' : ''} ${marcables.length ? '' : 'disabled'} title="Marcar todos"></th>
+                <th class="py-1 pr-2">Modelo</th><th class="py-1 pr-2">Exportado</th><th class="py-1 pr-2">Add-in</th><th class="py-1 pr-2 text-right">Elementos</th>
+                <th class="py-1 pr-2 text-right">Peso</th><th class="py-1 pr-2">Subido</th><th class="py-1 pr-2">Estado</th><th></th>
+            </tr></thead><tbody>${filas || '<tr><td colspan="9" class="py-2 text-slate-400">Ningún modelo coincide con la búsqueda.</td></tr>'}</tbody></table></div>
+        <p class="text-[11px] text-slate-400 mt-1">Solo se guarda la última versión de cada modelo. Lo ya descargado queda en este equipo y abre sin volver a descargar.</p>`}
+    </div>`;
+}
+
+function clicNube(acc, b) {
+    const n = d.nube;
+    if (acc === 'nube') return abrirNube();
+    if (acc === 'nube-cerrar') return abrirNube(false);
+    if (acc === 'nube-recargar') return cargarNube();
+    if (acc === 'nube-subir') return raiz.querySelector('#vz-subir').click();
+    if (acc === 'nube-abrir') return abrirDeNube([...n.sel].filter(id => !d.modelos.some(x => x.nubeId === id)));
+    if (acc === 'nube-abrir-uno') return abrirDeNube([Number(b.dataset.id)]);
+    if (acc === 'nube-eliminar') return eliminarDeNube(Number(b.dataset.id));
+}
+function cambioNube(t) {
+    const n = d.nube;
+    if (t.classList.contains('vz-nube-chk')) { t.checked ? n.sel.add(Number(t.value)) : n.sel.delete(Number(t.value)); dibujarNube(); return true; }
+    if (t.classList.contains('vz-nube-todos')) {
+        raiz.querySelectorAll('.vz-nube-chk:not(:disabled)').forEach(c => { t.checked ? n.sel.add(Number(c.value)) : n.sel.delete(Number(c.value)); });
+        dibujarNube(); return true;
+    }
+    return false;
+}
+
 function estadoVacio() {
     return {
         modelos: [],            // [{ id, archivo, bytes, ms, extras, group, niveles: Map, elementos: [], stats }]
@@ -1769,6 +2115,7 @@ function estadoVacio() {
         aud: audVacia(),        // panel de auditoría (colorear y tabla)
         clash: clashVacio(),    // panel de choques
         clashVista: null,       // { modo, els } choque que se está viendo
+        nube: nubeVacia(),      // modelos del proyecto (Cloudflare R2)
         sigId: 1
     };
 }
@@ -1805,6 +2152,7 @@ export async function renderVisor(container) {
     dibujarPanel();
     dibujarMeta();
     dibujarBarra();
+    cargarNube();
 }
 
 /** Libera memoria de GPU y del navegador. Se llama al salir de la pestaña. */
@@ -1860,6 +2208,7 @@ function plantilla() {
         <div class="flex flex-wrap items-center gap-2" id="vz-barra"></div>
     </div>
     <div id="vz-cuerpo">
+        <div id="vz-nube" class="vz-lateral"></div>
         <div id="vz-zona" class="relative flex gap-3 overflow-hidden" style="height: calc(100vh - 190px); min-height: 360px;">
             <div class="vz-dock vz-izq vz-lateral" data-lado="izq">
                 <div class="vz-dock-card card p-3 flex flex-col">
@@ -1876,8 +2225,8 @@ function plantilla() {
             <div id="vz-lienzo" class="card relative overflow-hidden flex-1 min-w-0 h-full" style="padding: 0;">
                 <div id="vz-vacio" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
                     <i class="fa-solid fa-cube text-4xl text-slate-300 mb-3"></i>
-                    <p class="text-sm font-semibold">Arrastra aquí uno o varios archivos .glb</p>
-                    <p class="text-xs text-slate-500 mt-1">o usa <b>Agregar .glb</b> en el panel de la izquierda. Los archivos se abren en tu navegador, no se suben a ningún sitio.</p>
+                    <p class="text-sm font-semibold">Abre los modelos del proyecto con <i class="fa-solid fa-cloud"></i> Modelos del proyecto</p>
+                    <p class="text-xs text-slate-500 mt-1">o arrastra aquí archivos .glb de tu equipo (también con <b>Agregar .glb</b> en el panel de la izquierda): esos se abren solo en tu navegador, no se suben.</p>
                     <p class="text-xs text-slate-400 mt-1">Al salir de esta pestaña se liberan los modelos.</p>
                 </div>
                 <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
@@ -1899,7 +2248,8 @@ function plantilla() {
         <div id="vz-clash" class="vz-lateral"></div>
         <div class="card p-3 mt-3 vz-lateral" id="vz-meta"></div>
     </div>
-    <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">`;
+    <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">
+    <input type="file" id="vz-subir" accept=".glb" multiple class="hidden">`;
 }
 
 // Paneles laterales: ocultos por defecto, se abren al pasar el mouse por su
@@ -1943,6 +2293,8 @@ function dibujarBarra() {
         `<button type="button" data-acc="${acc}" ${dis} ${extra} title="${titulo}" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid ${icono}"></i> ${texto}</button>`;
     el.innerHTML = `
         <span class="text-sm font-semibold mr-1"><i class="fa-solid fa-cube"></i> Visor 3D</span>
+        <button type="button" data-acc="nube" title="Modelos guardados del proyecto: abrir, subir o reemplazar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${d.nube.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : ''}><i class="fa-solid fa-cloud"></i> Modelos del proyecto</button>
+        <span class="w-px h-5 bg-slate-200 mx-1"></span>
         <label class="text-xs flex items-center gap-1">Nivel
             <select id="vz-filtro-nivel" class="inp text-xs" style="width:auto" ${dis}>
                 <option value="">Todos los niveles</option>
@@ -2253,25 +2605,36 @@ async function cargarArchivos(files) {
 }
 
 async function cargarUno(file) {
+    try {
+        await cargarBuffer(await file.arrayBuffer(), file.name, file.size);
+    } catch (e) {
+        console.error(e);
+        toast(`No se pudo leer ${file.name}: ${e?.message || e}`);
+    }
+}
+
+/** Abre un .glb ya leído (archivo local o modelo del proyecto). Devuelve true si se abrió. */
+async function cargarBuffer(buf, nombre, peso, extra = {}) {
     const aviso = raiz.querySelector('#vz-cargando');
-    aviso.textContent = `Cargando ${file.name} (${mb(file.size)})…`;
+    aviso.textContent = `Cargando ${nombre} (${mb(peso)})…`;
     aviso.classList.remove('hidden');
     const t0 = performance.now();
     try {
-        const buf = await file.arrayBuffer();
         const gltf = await v.loader.parseAsync(buf, '');
-        if (!v) return;
+        if (!v) return false;
         const ms = performance.now() - t0;
-        registrarModelo(gltf, file, ms);
+        registrarModelo(gltf, { name: nombre, size: peso }, ms, extra);
+        return true;
     } catch (e) {
         console.error(e);
-        toast(`No se pudo abrir ${file.name}: ${e?.message || e}`);
+        toast(`No se pudo abrir ${nombre}: ${e?.message || e}`);
+        return false;
     } finally {
         aviso?.classList.add('hidden');
     }
 }
 
-function registrarModelo(gltf, file, ms) {
+function registrarModelo(gltf, file, ms, extra = {}) {
     const group = gltf.scene;
     const id = d.sigId++;
     const extras = { ...(group.userData || {}) };
@@ -2288,7 +2651,7 @@ function registrarModelo(gltf, file, ms) {
     group.updateMatrixWorld(true);
     group.traverse(o => { o.matrixAutoUpdate = false; });
 
-    const modelo = { id, archivo: file.name, bytes: file.size, ms, extras, group, niveles: new Map(), elementos: [], stats: {} };
+    const modelo = { id, nubeId: extra.nubeId ?? null, archivo: file.name, bytes: file.size, ms, extras, group, niveles: new Map(), elementos: [], stats: {} };
 
     // Elementos = nodos con userData.uid
     const geosUnicas = new Set();
@@ -2346,6 +2709,7 @@ function registrarModelo(gltf, file, ms) {
     dibujarMeta();
     dibujarAuditoria();
     dibujarClash();
+    dibujarNube();
 }
 
 function quitarModelo(id) {
@@ -2370,7 +2734,7 @@ function quitarModelo(id) {
         aplicarVisibilidad();
     }
     aplicarAuditoria();
-    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta(); dibujarAuditoria(); dibujarClash();
+    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta(); dibujarAuditoria(); dibujarClash(); dibujarNube();
 }
 
 function nombreNodo(o) {
@@ -2742,7 +3106,7 @@ function dibujarPanel() {
 // ---------------------------------------------------------------------
 // Metadatos (scene.extras + datos calculados)
 // ---------------------------------------------------------------------
-const CLAVES_CONOCIDAS = ['archivo', 'fecha_export', 'version_addin', 'parametros'];
+const CLAVES_CONOCIDAS = ['archivo', 'fecha_export', 'version_addin', 'parametros', 'rutaArchivo', 'fechaExportacion', 'versionAddin'];
 
 function fechaLegible(s) {
     if (!s) return '';
@@ -2764,9 +3128,9 @@ function dibujarMeta() {
         const otros = Object.entries(x).filter(([k]) => !CLAVES_CONOCIDAS.includes(k));
         return `<tr class="border-b border-slate-100 align-top">
             <td class="py-1 pr-2 font-semibold break-all">${escapeHtml(m.archivo)}</td>
-            <td class="py-1 pr-2 break-all">${escapeHtml(x.archivo ?? '—')}</td>
-            <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(x.fecha_export) || '—')}</td>
-            <td class="py-1 pr-2">${escapeHtml(x.version_addin ?? '—')}</td>
+            <td class="py-1 pr-2 break-all" ${x.rutaArchivo ? `title="${escapeHtml(x.rutaArchivo)}"` : ''}>${escapeHtml(x.archivo ?? (nombreBase(x.rutaArchivo) || '—'))}</td>
+            <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(x.fecha_export ?? x.fechaExportacion) || '—')}</td>
+            <td class="py-1 pr-2">${escapeHtml(x.version_addin ?? x.versionAddin ?? '—')}</td>
             <td class="py-1 pr-2 text-right" ${params ? `title="${escapeHtml(params.join(', '))}"` : ''}>${params ? n(params.length) : '—'}</td>
             <td class="py-1 pr-2 text-right">${n(m.stats.elementos)}</td>
             <td class="py-1 pr-2 text-right">${n(m.stats.niveles)}</td>
@@ -2801,6 +3165,8 @@ function conectarEventos() {
     const canvas = v.renderer.domElement;
 
     archivo.addEventListener('change', () => { cargarArchivos(archivo.files); archivo.value = ''; });
+    const subir = raiz.querySelector('#vz-subir');
+    subir.addEventListener('change', () => { const f = [...subir.files]; subir.value = ''; subirANube(f); });
 
     // Arrastrar y soltar
     const soltar = raiz.querySelector('#vz-soltar');
@@ -2899,6 +3265,7 @@ function conectarEventos() {
             if (acc === 'meta') { d.metaAbierta = !d.metaAbierta; return dibujarMeta(); }
             if (acc === 'auditoria' || acc.startsWith('aud-')) return clicAuditoria(acc, b, e);
             if (acc === 'choques' || acc.startsWith('cl-')) return clicChoques(acc, b);
+            if (acc === 'nube' || acc.startsWith('nube-')) return clicNube(acc, b);
             return;
         }
         // Clic en un resultado de choques
@@ -2936,6 +3303,7 @@ function conectarEventos() {
         const t = e.target;
         if (cambioAuditoria(t)) return;
         if (cambioChoques(t)) return;
+        if (cambioNube(t)) return;
         if (t.classList.contains('vz-chk')) {
             const els = elementosDe(t.dataset.k);
             const mostrar = t.dataset.estado !== 'si';
@@ -2957,6 +3325,14 @@ function conectarEventos() {
     raiz.addEventListener('input', e => {
         const t = e.target;
         if (entradaAuditoria(t)) return;
+        if (t.id === 'vz-nube-buscar') {
+            d.nube.buscar = t.value;
+            const pos = t.selectionStart;
+            dibujarNube();
+            const nuevo = raiz.querySelector('#vz-nube-buscar');
+            nuevo?.focus(); nuevo?.setSelectionRange(pos, pos);
+            return;
+        }
         if (t.id === 'vz-buscar') {
             clearTimeout(tBusq);
             tBusq = setTimeout(() => { d.busqueda = t.value; dibujarArbol(); }, 200);
