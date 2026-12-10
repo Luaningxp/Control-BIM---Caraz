@@ -36,7 +36,8 @@ export const MIGRACIONES = [
     { numero: 24, nombre: '024_auditoria_modelos',             titulo: 'Auditoría de modelos (CSV LinkParamExtract, resultados, plantillas, borradores)' },
     { numero: 25, nombre: '025_auditoria_nc_categorias',       titulo: 'Auditoría de modelos: tabla de parámetros no definidos (N/C) por categoría' },
     { numero: 26, nombre: '026_eliminar_reprogramaciones',     titulo: 'Eliminar reprogramaciones (solo admin): recalcula línea base y PPC, copia en auditoría' },
-    { numero: 27, nombre: '027_visor_plantillas',              titulo: 'Visor 3D: plantillas de auditoría (colorear y tabla)' }
+    { numero: 27, nombre: '027_visor_plantillas',              titulo: 'Visor 3D: plantillas de auditoría (colorear y tabla)' },
+    { numero: 28, nombre: '028_visor_modelos',                 titulo: 'Visor 3D: modelos del proyecto (Cloudflare R2)' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno
