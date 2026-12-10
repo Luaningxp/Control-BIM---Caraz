@@ -105,7 +105,8 @@ function audVacia() {
         grupos: ['', ''],          // agrupar tablas por (hasta 2 niveles)
         ordenGrupos: 'nombre',     // nombre | n | area | longitud | volumen
         ordenCols: [],             // [{ k, dir }] criterios de orden del Detalle (Shift+clic suma)
-        plegados: new Set()        // rutas de grupos plegados (por defecto desplegados)
+        plegados: new Set(),       // rutas de grupos plegados (por defecto desplegados)
+        decimales: leerDecimales() // decimales que se MUESTRAN (el cálculo usa el valor real)
     };
 }
 
@@ -134,18 +135,30 @@ function aNumero(x) {
     return isFinite(n) ? n : null;
 }
 
+/**
+ * Metrados del elemento con su origen: { area, longitud, volumen, origen: { area: 'metrados' | 'parámetro X' } }.
+ * Primero extras.metrados del add-in (claves sin importar mayúsculas ni tildes); si falta, el
+ * parámetro de Revit (Área/Area…), que suele venir como texto ya redondeado.
+ */
 function metradosDe(el) {
     if (el.met) return el.met;
     const u = el.obj.userData || {};
-    const m = u.metrados && typeof u.metrados === 'object' ? u.metrados : {};
-    const res = { area: aNumero(m.area), longitud: aNumero(m.longitud), volumen: aNumero(m.volumen) };
-    if ((res.area == null || res.longitud == null || res.volumen == null) && u.params && typeof u.params === 'object') {
-        const porClave = new Map(Object.entries(u.params).map(([k, val]) => [normClave(k), val]));
+    const res = { area: null, longitud: null, volumen: null, origen: {} };
+    const buscar = (obj, fuente) => {
+        if (!obj || typeof obj !== 'object') return;
+        const porClave = new Map(Object.entries(obj).map(([k, val]) => [normClave(k), [k, val]]));
         Object.keys(AUD_ALIAS).forEach(k => {
             if (res[k] != null) return;
-            for (const a of AUD_ALIAS[k]) if (porClave.has(a)) { res[k] = aNumero(porClave.get(a)); if (res[k] != null) break; }
+            for (const a of AUD_ALIAS[k]) {
+                if (!porClave.has(a)) continue;
+                const [nombre, val] = porClave.get(a);
+                const n = aNumero(val);
+                if (n != null) { res[k] = n; res.origen[k] = fuente === 'metrados' ? 'metrados del add-in' : `parámetro "${nombre}" de Revit`; break; }
+            }
         });
-    }
+    };
+    buscar(u.metrados, 'metrados');
+    buscar(u.params, 'params');
     el.met = res;
     return res;
 }
@@ -529,7 +542,12 @@ function resumenAud(filas) {
     return { grupos: [...grupos.values()].sort((x, y) => orden(x) - orden(y)), tot };
 }
 
-const fmtMet = (n) => n == null ? '—' : n.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function leerDecimales() {
+    try { const n = Number(localStorage.getItem('visor_decimales')); return Number.isInteger(n) && n >= 0 && n <= 6 && localStorage.getItem('visor_decimales') !== null ? n : 2; } catch (e) { return 2; }
+}
+const fmtMet = (n) => n == null ? '—' : n.toLocaleString('es-PE', { minimumFractionDigits: d.aud.decimales, maximumFractionDigits: d.aud.decimales });
+/** Valor completo (sin redondear) para el texto de ayuda. */
+const numCompleto = (n) => n == null ? '' : String(parseFloat(n.toPrecision(12)));
 
 function htmlAgrupar(claves) {
     const a = d.aud;
@@ -538,6 +556,9 @@ function htmlAgrupar(claves) {
         <optgroup label="Parámetros">${claves.filter(k => k !== excluir).map(k => `<option value="${escapeHtml(k)}" ${sel === k ? 'selected' : ''}>${escapeHtml(k)}</option>`).join('')}</optgroup>`;
     const og = (k, t) => `<option value="${k}" ${a.ordenGrupos === k ? 'selected' : ''}>${t}</option>`;
     return `<div class="flex flex-wrap items-center gap-1.5 mb-2">
+        <span class="text-slate-500" title="Decimales que se muestran. Sumas y CSV usan el valor completo.">Decimales</span>
+        <select id="vz-aud-dec" class="inp text-xs" style="width: auto;">${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${a.decimales === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <span class="w-px h-4 bg-slate-200 mx-1"></span>
         <span class="text-slate-500"><i class="fa-solid fa-layer-group"></i> Agrupar por</span>
         <select id="vz-aud-g1" class="inp text-xs" style="width: 11rem;">${opciones(a.grupos[0], '')}</select>
         ${a.grupos[0] ? `<span class="text-slate-500">y luego</span><select id="vz-aud-g2" class="inp text-xs" style="width: 11rem;">${opciones(a.grupos[1], a.grupos[0])}</select>
@@ -563,8 +584,14 @@ function htmlTablaAud() {
     if (!tot.n) return cab + '<p class="text-slate-400 p-2">No hay elementos coloreados visibles.</p>';
     const thFijo = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
     const sinMet = !filas.some(el => { const m = metradosDe(el); return m.area != null || m.longitud != null || m.volumen != null; });
-    const avisoMet = sinMet ? '<p class="text-[11px] text-slate-400 mt-1">Estos modelos no traen metrados (extras.metrados ni parámetros Área/Longitud/Volumen).</p>' : '';
-    const celdasMet = (t) => `<td class="px-1.5 text-right tabular-nums">${fmtMet(t.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(t.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(t.volumen)}</td>`;
+    const respaldo = filas.filter(el => Object.values(metradosDe(el).origen).some(o => o !== 'metrados del add-in')).length;
+    const avisoMet = sinMet ? '<p class="text-[11px] text-slate-400 mt-1">Estos modelos no traen metrados (extras.metrados ni parámetros Área/Longitud/Volumen).</p>'
+        : respaldo ? `<p class="text-[11px] mt-1" style="color: var(--warn, #c2410c);"><i class="fa-solid fa-triangle-exclamation"></i> ${respaldo.toLocaleString('es-PE')} elemento(s) usan el parámetro Área/Longitud/Volumen de Revit porque no traen extras.metrados: ese valor puede venir redondeado. Pasa el mouse por la celda para ver el origen.</p>` : '';
+    const celdasMet = (t) => ['area', 'longitud', 'volumen'].map(k => {
+        const val = t[k];
+        const ayuda = val == null ? '' : `${numCompleto(val)}${t.origen ? ` · ${t.origen[k]}` : ''}`;
+        return `<td class="px-1.5 text-right tabular-nums" ${ayuda ? `title="${escapeHtml(ayuda)}"` : ''}>${fmtMet(val)}</td>`;
+    }).join('');
     const filaGrupo = (g, ancho, extraTd = '') => {
         const plegado = a.plegados.has(g.ruta);
         return `<tr class="cursor-pointer font-semibold" style="background: var(--bg-soft, #f6f3ec);" data-acc="aud-plegar" data-g="${escapeHtml(g.ruta)}" title="Clic para ${plegado ? 'desplegar' : 'plegar'}">
@@ -676,7 +703,13 @@ function marcarFilasAud() {
 // ---------------------------------------------------------------------
 function celdaCsv(x) {
     if (x == null) return '';
-    if (typeof x === 'number') return isFinite(x) ? String(Math.round(x * 10000) / 10000) : '';
+    if (typeof x === 'number') {
+        // número completo (sin redondear); toPrecision(12) solo quita el ruido de coma flotante de las sumas
+        if (!isFinite(x)) return '';
+        const t = parseFloat(x.toPrecision(12));
+        const s = String(t);
+        return /e/i.test(s) ? t.toFixed(20).replace(/\.?0+$/, '') : s;
+    }
     const s = String(x);
     return /[",\r\n]|^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
@@ -801,7 +834,8 @@ function configActual() {
         columnas: [...a.columnas],
         grupos: a.grupos.filter(Boolean),
         orden_grupos: a.ordenGrupos,
-        orden: a.ordenCols.map(c => ({ k: c.k, dir: c.dir }))
+        orden: a.ordenCols.map(c => ({ k: c.k, dir: c.dir })),
+        decimales: a.decimales
     };
 }
 
@@ -831,6 +865,7 @@ function aplicarPlantilla(p) {
     a.ordenGrupos = ['nombre', 'n', 'area', 'longitud', 'volumen'].includes(c.orden_grupos) ? c.orden_grupos : 'nombre';
     a.ordenCols = Array.isArray(c.orden) ? c.orden.filter(x => x && typeof x.k === 'string').map(x => ({ k: x.k, dir: x.dir < 0 ? -1 : 1 })) : [];
     a.plegados = new Set();
+    if (Number.isInteger(c.decimales) && c.decimales >= 0 && c.decimales <= 6) a.decimales = c.decimales;
     a.filas = AUD_MAX_FILAS;
     a.filtroValores = '';
     aplicarAuditoria();
@@ -995,6 +1030,11 @@ function cambioAuditoria(t) {
         a.grupos[t.id === 'vz-aud-g1' ? 0 : 1] = t.value;
         if (!a.grupos[0] || a.grupos[1] === a.grupos[0]) a.grupos[1] = '';
         a.plegados = new Set(); a.filas = AUD_MAX_FILAS;
+        dibujarAudTabla(); return true;
+    }
+    if (t.id === 'vz-aud-dec') {
+        a.decimales = Number(t.value);
+        try { localStorage.setItem('visor_decimales', String(a.decimales)); } catch (e) { /* sin almacenamiento */ }
         dibujarAudTabla(); return true;
     }
     if (t.id === 'vz-aud-og') { a.ordenGrupos = t.value; dibujarAudTabla(); return true; }
