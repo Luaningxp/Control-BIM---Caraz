@@ -721,3 +721,26 @@ html #app-screen header #btn-menu-movil:hover { background-color: rgba(255, 255,
 /* Visor 3D: elemento seleccionado en el árbol */
 .vz-sel { background: var(--accent-soft); }
 html.dark .vz-sel { background: rgba(251, 191, 36, 0.18); }
+
+/* Visor 3D: paneles laterales (árbol y propiedades) que se abren al pasar el mouse */
+.vz-dock { display: flex; height: 100%; flex-shrink: 0; }
+.vz-dock-card { width: 20rem; height: 100%; min-height: 0; }
+.vz-asa { display: none; width: 22px; align-items: center; justify-content: center; cursor: pointer; }
+.vz-asa > span {
+    display: flex; align-items: center; justify-content: center;
+    width: 22px; height: 72px; font-size: 11px;
+    background: var(--struct); color: var(--on-struct); box-shadow: 0 2px 6px rgba(0,0,0,.2);
+}
+.vz-izq .vz-asa > span { border-radius: 0 6px 6px 0; }
+.vz-der .vz-asa > span { border-radius: 6px 0 0 6px; }
+.vz-dock:not(.fijo) { position: absolute; top: 0; bottom: 0; z-index: 25; transition: transform .18s ease; }
+.vz-dock:not(.fijo) .vz-asa { display: flex; }
+.vz-dock:not(.fijo) .vz-dock-card { box-shadow: 0 8px 24px rgba(15, 29, 48, .22); }
+.vz-izq:not(.fijo) { left: 0; transform: translateX(calc(-100% + 22px)); }
+.vz-der:not(.fijo) { right: 0; transform: translateX(calc(100% - 22px)); }
+.vz-dock.abierto { transform: none !important; }
+.vz-dock.abierto .vz-asa > span { opacity: .35; }
+.vz-pin-on { color: var(--accent) !important; }
+.vz-pin i { transform: rotate(45deg); transition: transform .15s; }
+.vz-pin.vz-pin-on i { transform: rotate(0deg); }
+@media (max-width: 640px) { .vz-dock-card { width: min(20rem, 85vw); } }

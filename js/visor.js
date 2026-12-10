@@ -91,6 +91,7 @@ export async function renderVisor(container) {
     container.appendChild(raiz);
     iniciarMotor();
     conectarEventos();
+    conectarDocks();
     dibujarArbol();
     dibujarPanel();
     dibujarMeta();
@@ -135,36 +136,81 @@ async function cargarLibrerias() {
 // Maquetación
 // ---------------------------------------------------------------------
 function plantilla() {
+    const pin = (lado) => `<button type="button" data-acc="fijar" data-lado="${lado}" class="vz-pin text-slate-400 hover:text-sky-700 px-1" title="Fijar panel (no se oculta)"><i class="fa-solid fa-thumbtack"></i></button>`;
     return `
     <div class="card p-3 mb-3 vz-lateral">
         <div class="flex flex-wrap items-center gap-2" id="vz-barra"></div>
     </div>
-    <div class="flex flex-col lg:flex-row gap-3" id="vz-cuerpo">
-        <div class="card p-3 lg:w-80 shrink-0 flex flex-col vz-lateral" style="max-height: calc(100vh - 190px); min-height: 320px;">
-            <div class="flex items-center justify-between mb-2">
-                <h3 class="text-sm font-semibold">Modelos</h3>
-                <button type="button" data-acc="abrir" class="text-xs px-2 py-1 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-plus"></i> Agregar .glb</button>
+    <div id="vz-cuerpo">
+        <div id="vz-zona" class="relative flex gap-3 overflow-hidden" style="height: calc(100vh - 190px); min-height: 360px;">
+            <div class="vz-dock vz-izq vz-lateral" data-lado="izq">
+                <div class="vz-dock-card card p-3 flex flex-col">
+                    <div class="flex items-center justify-between mb-2 gap-1">
+                        <h3 class="text-sm font-semibold flex-1">Modelos</h3>
+                        <button type="button" data-acc="abrir" class="text-xs px-2 py-1 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-plus"></i> Agregar .glb</button>
+                        ${pin('izq')}
+                    </div>
+                    <input id="vz-buscar" type="search" class="inp text-xs mb-2" placeholder="Buscar elemento (id, familia, tipo)…">
+                    <div id="vz-arbol" class="text-xs overflow-auto flex-1 min-h-0 select-none"></div>
+                </div>
+                <div class="vz-asa" data-acc="asa" data-lado="izq" title="Árbol de modelos (pasa el mouse para abrir)"><span><i class="fa-solid fa-sitemap"></i></span></div>
             </div>
-            <input id="vz-buscar" type="search" class="inp text-xs mb-2" placeholder="Buscar elemento (id, familia, tipo)…">
-            <div id="vz-arbol" class="text-xs overflow-auto flex-1 min-h-0 select-none"></div>
-        </div>
-        <div class="flex-1 min-w-0 flex flex-col gap-3">
-            <div id="vz-lienzo" class="card relative overflow-hidden" style="height: calc(100vh - 190px); min-height: 360px; padding: 0;">
+            <div id="vz-lienzo" class="card relative overflow-hidden flex-1 min-w-0 h-full" style="padding: 0;">
                 <div id="vz-vacio" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
                     <i class="fa-solid fa-cube text-4xl text-slate-300 mb-3"></i>
                     <p class="text-sm font-semibold">Arrastra aquí uno o varios archivos .glb</p>
-                    <p class="text-xs text-slate-500 mt-1">o usa <b>Agregar .glb</b>. Los archivos se abren en tu navegador, no se suben a ningún sitio.</p>
+                    <p class="text-xs text-slate-500 mt-1">o usa <b>Agregar .glb</b> en el panel de la izquierda. Los archivos se abren en tu navegador, no se suben a ningún sitio.</p>
                     <p class="text-xs text-slate-400 mt-1">Al salir de esta pestaña se liberan los modelos.</p>
                 </div>
                 <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
                 <div id="vz-cargando" class="absolute top-2 left-1/2 -translate-x-1/2 hidden text-xs px-3 py-1.5 rounded shadow" style="background: var(--struct); color: var(--on-struct);"></div>
-                <div class="absolute bottom-2 left-2 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda" title="">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · Tab paneles</div>
+                <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · Tab paneles</div>
             </div>
-            <div class="card p-3 vz-lateral" id="vz-meta"></div>
+            <div class="vz-dock vz-der vz-lateral" data-lado="der">
+                <div class="vz-asa" data-acc="asa" data-lado="der" title="Propiedades (pasa el mouse para abrir)"><span><i class="fa-solid fa-list-ul"></i></span></div>
+                <div class="vz-dock-card card p-3 flex flex-col">
+                    <div class="flex items-center justify-between mb-2 gap-1">
+                        <h3 class="text-sm font-semibold flex-1">Propiedades</h3>
+                        ${pin('der')}
+                    </div>
+                    <div id="vz-panel" class="overflow-auto flex-1 min-h-0"></div>
+                </div>
+            </div>
         </div>
-        <div class="card p-3 lg:w-80 shrink-0 overflow-auto vz-lateral" id="vz-panel" style="max-height: calc(100vh - 190px); min-height: 320px;"></div>
+        <div class="card p-3 mt-3 vz-lateral" id="vz-meta"></div>
     </div>
     <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">`;
+}
+
+// Paneles laterales: ocultos por defecto, se abren al pasar el mouse por su
+// pestaña y se cierran al salir; la chincheta los fija (se recuerda en este navegador).
+function leerFijo(lado) { try { return localStorage.getItem(`visor_fijar_${lado}`) === '1'; } catch (e) { return false; } }
+function aplicarDocks() {
+    raiz.querySelectorAll('.vz-dock').forEach(dock => {
+        const lado = dock.dataset.lado;
+        const fijo = leerFijo(lado);
+        dock.classList.toggle('fijo', fijo);
+        if (fijo) dock.classList.remove('abierto');
+        const b = dock.querySelector('.vz-pin');
+        b.classList.toggle('vz-pin-on', fijo);
+        b.title = fijo ? 'Soltar panel (se oculta solo)' : 'Fijar panel (no se oculta)';
+    });
+    ajustarTamano();
+}
+function conectarDocks() {
+    raiz.querySelectorAll('.vz-dock').forEach(dock => {
+        let t = null;
+        const cerrar = () => {
+            if (dock.classList.contains('fijo') || dock.matches(':hover')) return;
+            const act = document.activeElement;
+            if (act && dock.contains(act) && act.tagName === 'INPUT' && act.type !== 'checkbox') return;
+            dock.classList.remove('abierto');
+        };
+        dock.addEventListener('mouseenter', () => { clearTimeout(t); if (!dock.classList.contains('fijo')) dock.classList.add('abierto'); });
+        dock.addEventListener('mouseleave', () => { clearTimeout(t); t = setTimeout(cerrar, 350); });
+        dock.addEventListener('focusout', () => { clearTimeout(t); t = setTimeout(cerrar, 350); });
+    });
+    aplicarDocks();
 }
 
 function dibujarBarra() {
@@ -796,8 +842,7 @@ function dibujarPanel() {
     }
     const el = d.sel[0];
     if (!el) {
-        cont.innerHTML = `<h3 class="text-sm font-semibold mb-2">Propiedades</h3>
-            <p class="text-xs text-slate-400">${d.modelos.length ? 'Haz clic en un elemento del modelo o del árbol para ver sus propiedades.' : 'Abre un modelo para empezar.'}</p>`;
+        cont.innerHTML = `<p class="text-xs text-slate-400">${d.modelos.length ? 'Haz clic en un elemento del modelo o del árbol para ver sus propiedades.' : 'Abre un modelo para empezar.'}</p>`;
         return;
     }
     const u = el.obj.userData;
@@ -976,6 +1021,12 @@ function conectarEventos() {
         if (b && raiz.contains(b)) {
             const acc = b.dataset.acc;
             if (acc === 'abrir') return archivo.click();
+            if (acc === 'fijar') {
+                const lado = b.dataset.lado;
+                try { localStorage.setItem(`visor_fijar_${lado}`, leerFijo(lado) ? '0' : '1'); } catch (er) { /* sin almacenamiento */ }
+                return aplicarDocks();
+            }
+            if (acc === 'asa') { b.closest('.vz-dock')?.classList.toggle('abierto'); return; }   // toque en celular
             if (acc === 'encajar') return encajar(null);
             if (acc === 'encajar-sel') return d.sel.length && encajar(d.sel);
             if (acc.startsWith('vista-')) return vistaPredefinida(Number(acc.slice(6)));
@@ -1081,7 +1132,6 @@ function ocultarSeleccion() {
 function alternarPaneles() {
     d.panelesOcultos = !d.panelesOcultos;
     raiz.querySelectorAll('.vz-lateral').forEach(p => p.classList.toggle('hidden', d.panelesOcultos));
-    const lienzo = raiz.querySelector('#vz-lienzo');
-    lienzo.style.height = d.panelesOcultos ? 'calc(100vh - 110px)' : 'calc(100vh - 190px)';
+    raiz.querySelector('#vz-zona').style.height = d.panelesOcultos ? 'calc(100vh - 110px)' : 'calc(100vh - 190px)';
     ajustarTamano();
 }
