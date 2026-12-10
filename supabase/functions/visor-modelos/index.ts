@@ -99,7 +99,7 @@ async function hashCorto(s: string): Promise<string> {
     return [...new Uint8Array(b)].slice(0, 10).map(x => x.toString(16).padStart(2, '0')).join('');
 }
 const nombreSeguro = (s: string) =>
-    String(s || 'modelo.glb').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    String(s || 'modelo.glb').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').slice(0, 80) || 'modelo.glb';
 const OBJETO_OK = /^modelos\/[0-9a-f]{20}\/\d+-[A-Za-z0-9._-]+$/;
 
