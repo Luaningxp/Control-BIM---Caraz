@@ -717,3 +717,7 @@ html #app-screen header #btn-menu-movil:hover { background-color: rgba(255, 255,
 #gantt-filter-drawer .gf-ayuda { position: static; }
 #gantt-filter-drawer summary, #gantt-filter-drawer h3, #gantt-filter-drawer .gf-fila { position: relative; }
 #gantt-filter-drawer .gf-ayuda-txt { left: 0; right: 0; width: auto; max-width: none; }
+
+/* Visor 3D: elemento seleccionado en el árbol */
+.vz-sel { background: var(--accent-soft); }
+html.dark .vz-sel { background: rgba(251, 191, 36, 0.18); }
