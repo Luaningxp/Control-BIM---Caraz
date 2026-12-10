@@ -137,7 +137,8 @@ function aNumero(x) {
 
 /**
  * Metrados del elemento con su origen: { area, longitud, volumen, origen: { area: 'metrados' | 'parámetro X' } }.
- * Primero extras.metrados del add-in (claves sin importar mayúsculas ni tildes); si falta, el
+ * Primero extras.metrados del add-in (claves sin importar mayúsculas ni tildes), luego los campos
+ * area_m2 / longitud_m / volumen_m3 del elemento; si falta, el
  * parámetro de Revit (Área/Area…), que suele venir como texto ya redondeado.
  */
 function metradosDe(el) {
@@ -158,6 +159,12 @@ function metradosDe(el) {
         });
     };
     buscar(u.metrados, 'metrados');
+    // Campos sueltos del elemento que escribe WebModelExport 1.4 (camposBasicos): area_m2, longitud_m, volumen_m3
+    [['area', 'area_m2'], ['longitud', 'longitud_m'], ['volumen', 'volumen_m3']].forEach(([k, campo]) => {
+        if (res[k] != null || u[campo] == null) return;
+        const n = aNumero(u[campo]);
+        if (n != null) { res[k] = n; res.origen[k] = `${campo} del add-in`; }
+    });
     buscar(u.params, 'params');
     el.met = res;
     return res;
@@ -584,9 +591,9 @@ function htmlTablaAud() {
     if (!tot.n) return cab + '<p class="text-slate-400 p-2">No hay elementos coloreados visibles.</p>';
     const thFijo = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
     const sinMet = !filas.some(el => { const m = metradosDe(el); return m.area != null || m.longitud != null || m.volumen != null; });
-    const respaldo = filas.filter(el => Object.values(metradosDe(el).origen).some(o => o !== 'metrados del add-in')).length;
-    const avisoMet = sinMet ? '<p class="text-[11px] text-slate-400 mt-1">Estos modelos no traen metrados (extras.metrados ni parámetros Área/Longitud/Volumen).</p>'
-        : respaldo ? `<p class="text-[11px] mt-1" style="color: var(--warn, #c2410c);"><i class="fa-solid fa-triangle-exclamation"></i> ${respaldo.toLocaleString('es-PE')} elemento(s) usan el parámetro Área/Longitud/Volumen de Revit porque no traen extras.metrados: ese valor puede venir redondeado. Pasa el mouse por la celda para ver el origen.</p>` : '';
+    const respaldo = filas.filter(el => Object.values(metradosDe(el).origen).some(o => !o.endsWith('del add-in'))).length;
+    const avisoMet = sinMet ? '<p class="text-[11px] text-slate-400 mt-1">Estos modelos no traen metrados (metrados, area_m2 / longitud_m / volumen_m3 ni parámetros Área/Longitud/Volumen).</p>'
+        : respaldo ? `<p class="text-[11px] mt-1" style="color: var(--warn, #c2410c);"><i class="fa-solid fa-triangle-exclamation"></i> ${respaldo.toLocaleString('es-PE')} elemento(s) usan el parámetro Área/Longitud/Volumen de Revit porque no traen metrados del add-in (metrados ni area_m2 / longitud_m / volumen_m3): ese valor puede venir redondeado. Pasa el mouse por la celda para ver el origen.</p>` : '';
     const celdasMet = (t) => ['area', 'longitud', 'volumen'].map(k => {
         const val = t[k];
         const ayuda = val == null ? '' : `${numCompleto(val)}${t.origen ? ` · ${t.origen[k]}` : ''}`;
