@@ -104,7 +104,7 @@ function audVacia() {
         plantillaSel: '',
         guardandoComo: false,
         orden: new Map(),          // clave de grupo -> posición
-        grupos: ['', ''],          // agrupar tablas por (hasta 2 niveles)
+        grupos: Array(AUD_MAX_GRUPOS).fill(''),   // agrupar tablas por (hasta 5 niveles, en cascada)
         ordenGrupos: 'nombre',     // nombre | n | area | longitud | volumen
         ordenCols: [],             // [{ k, dir }] criterios de orden del Detalle (Shift+clic suma)
         plegados: new Set(),       // rutas de grupos plegados (por defecto desplegados)
@@ -218,6 +218,7 @@ function clavesParametros(lista) {
 // ---------------------------------------------------------------------
 // Filtros de la auditoría (hasta 6 condiciones, todas (Y) o cualquiera (O))
 // ---------------------------------------------------------------------
+const AUD_MAX_GRUPOS = 5;          // niveles de agrupación de las tablas
 const AUD_MAX_FILTROS = 6;
 const AUD_OPS = {
     en: 'es uno de', no_en: 'no es ninguno de', contiene: 'contiene', no_contiene: 'no contiene',
@@ -688,7 +689,7 @@ function sumar(tot, el) {
 }
 
 /**
- * Agrupa las filas (ya ordenadas) en hasta 2 niveles: [{ clave, etiqueta, ruta, filas, hijos, tot }].
+ * Agrupa las filas (ya ordenadas) en hasta 5 niveles: [{ clave, etiqueta, ruta, filas, hijos, tot }].
  * Los grupos se ordenan por nombre (vacío al final) o por cantidad / metrado de mayor a menor.
  */
 function agruparFilas(filas, niveles) {
@@ -743,17 +744,22 @@ const numCompleto = (n) => n == null ? '' : String(parseFloat(n.toPrecision(12))
 function htmlAgrupar(claves) {
     const a = d.aud;
     const opciones = (sel, excluir) => `<option value="">— Sin agrupar —</option>
-        <optgroup label="Datos del elemento">${['_modelo', '_color', '_cat', '_fam', '_tipo', '_nivel'].filter(k => k !== excluir).map(k => `<option value="${k}" ${sel === k ? 'selected' : ''}>${escapeHtml(nombreGrupo(k))}</option>`).join('')}</optgroup>
-        <optgroup label="Parámetros">${claves.filter(k => k !== excluir).map(k => `<option value="${escapeHtml(k)}" ${sel === k ? 'selected' : ''}>${escapeHtml(k)}</option>`).join('')}</optgroup>`;
+        <optgroup label="Datos del elemento">${['_modelo', '_color', '_cat', '_fam', '_tipo', '_nivel'].filter(k => !excluir.includes(k)).map(k => `<option value="${k}" ${sel === k ? 'selected' : ''}>${escapeHtml(nombreGrupo(k))}</option>`).join('')}</optgroup>
+        <optgroup label="Parámetros">${claves.filter(k => !excluir.includes(k)).map(k => `<option value="${escapeHtml(k)}" ${sel === k ? 'selected' : ''}>${escapeHtml(k)}</option>`).join('')}</optgroup>`;
+    // Cascada: se ve el nivel i solo si los anteriores están definidos
+    let selects = '';
+    for (let i = 0; i < AUD_MAX_GRUPOS; i++) {
+        if (i > 0 && !a.grupos[i - 1]) break;
+        selects += `${i ? `<span class="text-slate-500">${i + 1}.º</span>` : ''}<select class="vz-aud-g inp text-xs" data-i="${i}" style="width: 10rem;">${opciones(a.grupos[i], a.grupos.slice(0, i))}</select>`;
+    }
     const og = (k, t) => `<option value="${k}" ${a.ordenGrupos === k ? 'selected' : ''}>${t}</option>`;
     return `<div class="flex flex-wrap items-center gap-1.5 mb-2">
         <span class="text-slate-500" title="Decimales que se muestran. Sumas y CSV usan el valor completo.">Decimales</span>
         <select id="vz-aud-dec" class="inp text-xs" style="width: auto;">${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${a.decimales === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span class="w-px h-4 bg-slate-200 mx-1"></span>
         <span class="text-slate-500"><i class="fa-solid fa-layer-group"></i> Agrupar por</span>
-        <select id="vz-aud-g1" class="inp text-xs" style="width: 11rem;">${opciones(a.grupos[0], '')}</select>
-        ${a.grupos[0] ? `<span class="text-slate-500">y luego</span><select id="vz-aud-g2" class="inp text-xs" style="width: 11rem;">${opciones(a.grupos[1], a.grupos[0])}</select>
-        <span class="text-slate-500 ml-1">Grupos por</span><select id="vz-aud-og" class="inp text-xs" style="width: auto;">${og('nombre', 'Nombre')}${og('n', 'Cantidad (mayor primero)')}${og('area', 'Área (mayor primero)')}${og('longitud', 'Longitud (mayor primero)')}${og('volumen', 'Volumen (mayor primero)')}</select>` : ''}
+        ${selects}
+        ${a.grupos[0] ? `<span class="text-slate-500 ml-1">Grupos por</span><select id="vz-aud-og" class="inp text-xs" style="width: auto;">${og('nombre', 'Nombre')}${og('n', 'Cantidad (mayor primero)')}${og('area', 'Área (mayor primero)')}${og('longitud', 'Longitud (mayor primero)')}${og('volumen', 'Volumen (mayor primero)')}</select>` : ''}
         ${a.ordenCols.length ? `<span class="text-slate-500 ml-1">Orden: ${a.ordenCols.map(c => `${escapeHtml(nombreCol(c.k))} ${c.dir > 0 ? '↑' : '↓'}`).join(', ')}</span> <button type="button" data-acc="aud-orden-quitar" class="text-sky-700 hover:underline">quitar orden</button>` : '<span class="text-slate-400 ml-1">Clic en un encabezado para ordenar; Shift+clic agrega otro criterio.</span>'}
     </div>`;
 }
@@ -1061,7 +1067,7 @@ function aplicarPlantilla(p) {
     a.resto = ['normal', 'transparente', 'oculto'].includes(c.resto) ? c.resto : 'transparente';
     a.columnas = Array.isArray(c.columnas) ? c.columnas.filter(x => typeof x === 'string') : [];
     const gr = Array.isArray(c.grupos) ? c.grupos.filter(x => typeof x === 'string' && x) : [];
-    a.grupos = [gr[0] || '', gr[1] || ''];
+    a.grupos = Array.from({ length: AUD_MAX_GRUPOS }, (_, i) => gr[i] || '');
     a.ordenGrupos = ['nombre', 'n', 'area', 'longitud', 'volumen'].includes(c.orden_grupos) ? c.orden_grupos : 'nombre';
     a.ordenCols = Array.isArray(c.orden) ? c.orden.filter(x => x && typeof x.k === 'string').map(x => ({ k: x.k, dir: x.dir < 0 ? -1 : 1 })) : [];
     a.plegados = new Set();
@@ -1264,9 +1270,11 @@ function cambioAuditoria(t) {
         if (r) r[t.dataset.k] = t.value;
         aplicarAuditoria(); dibujarAudValores(); return true;
     }
-    if (t.id === 'vz-aud-g1' || t.id === 'vz-aud-g2') {
-        a.grupos[t.id === 'vz-aud-g1' ? 0 : 1] = t.value;
-        if (!a.grupos[0] || a.grupos[1] === a.grupos[0]) a.grupos[1] = '';
+    if (t.classList.contains('vz-aud-g')) {
+        const i = Number(t.dataset.i);
+        a.grupos[i] = t.value;
+        // vaciar un nivel quita los de abajo; un parámetro no se repite en niveles posteriores
+        for (let j = i + 1; j < AUD_MAX_GRUPOS; j++) if (!a.grupos[j - 1] || a.grupos.slice(0, j).includes(a.grupos[j])) a.grupos[j] = '';
         a.plegados = new Set(); a.filas = AUD_MAX_FILAS;
         dibujarAudTabla(); return true;
     }
