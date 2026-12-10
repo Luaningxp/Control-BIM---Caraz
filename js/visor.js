@@ -40,6 +40,7 @@
 import { state, supabaseClient } from './db.js';
 import { escapeHtml, toast, nombreFormateado } from './utils.js';
 import { colorTema } from './tema.js';
+import { normCodigo, normNombre, tipoEspecial } from './auditoria-reglas.js';
 
 const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/';
 const MAX_ELEMENTOS_LISTA = 300;     // elementos por categoría antes de "ver más"
@@ -110,7 +111,11 @@ function audVacia() {
         decimales: leerDecimales(), // decimales que se MUESTRAN (el cálculo usa el valor real)
         filtros: [],               // condiciones [{ p, op, valores:Set, texto, desde, hasta, buscar }]
         logica: 'y',               // y = cumplir todas · o = cualquiera
-        colorUnico: '#2563eb'      // color de lo filtrado cuando no se colorea por parámetro
+        colorUnico: '#2563eb',     // color de lo filtrado cuando no se colorea por parámetro
+        cons: { cod: false, prot: false },   // revisiones de consistencia marcadas
+        consAlcance: 'modelo',     // modelo | conjunta
+        consRes: null,             // resultado (null = recalcular)
+        consEstado: new Map()      // elemento -> ok | mayoria | otro
     };
 }
 
@@ -473,6 +478,11 @@ function fantasma(b) {
 /** Recalcula el color de cada elemento según la auditoría y vuelve a aplicar visibilidad. */
 function aplicarAuditoria() {
     const a = d.aud;
+    if (a.consRes || d.clashVista?.origen === 'cons') {   // modelos o filtros cambiaron: la consistencia se recalcula
+        a.consRes = null;
+        if (d.clashVista?.origen === 'cons') limpiarVistaChoque();
+        if (raiz && ui.abajo === 'cons' && !ui.plegado) setTimeout(dibujarConsistencia, 0);
+    }
     const activa = audActiva();
     const enAlcance = new Set(modelosAud().map(m => m.id));
     a.orden = new Map();
@@ -548,6 +558,16 @@ function dibujarAuditoria() {
                     <div class="font-semibold mb-1">6 · Columnas extra de la tabla</div>
                     <div class="flex flex-wrap gap-1 mb-1">${a.columnas.map((c, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100">${escapeHtml(c)} <button type="button" data-acc="aud-col-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600" title="Quitar columna"><i class="fa-solid fa-xmark"></i></button></span>`).join('') || '<span class="text-slate-400">Ninguna</span>'}</div>
                     <select id="vz-aud-col" class="inp text-xs"><option value="">+ Agregar parámetro…</option>${claves.filter(k => !a.columnas.includes(k)).map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')}</select>
+                </div>
+                <div>
+                    <div class="font-semibold mb-1">7 · Consistencia <span class="font-normal text-slate-400">(solo alerta, resultado en la pestaña de abajo)</span></div>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-cod" ${a.cons.cod ? 'checked' : ''}> Código ↔ nombre de partida</label>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-prot" ${a.cons.prot ? 'checked' : ''}> Protocolo → link de calidad</label>
+                    <label class="flex items-center gap-1 py-0.5">Alcance
+                        <select id="vz-cons-alcance" class="inp text-xs" style="width:auto">
+                            <option value="modelo" ${a.consAlcance === 'modelo' ? 'selected' : ''}>Por modelo</option>
+                            <option value="conjunta" ${a.consAlcance === 'conjunta' ? 'selected' : ''}>Conjunta (todos los modelos)</option>
+                        </select></label>
                 </div>
                 <button type="button" data-acc="aud-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.parametro ? '' : 'disabled'}><i class="fa-solid fa-eraser"></i> Quitar colores</button>
                 <button type="button" data-acc="aud-f-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.filtros.length ? '' : 'disabled'}><i class="fa-solid fa-filter-circle-xmark"></i> Quitar filtros</button>
@@ -985,10 +1005,12 @@ function htmlPlantillas() {
             ${a.plantillas.map(x => `<option value="${x.id}" ${String(x.id) === a.plantillaSel ? 'selected' : ''}>${escapeHtml(x.nombre + autor(x))}</option>`).join('')}
         </select>
         ${b('aud-aplicar', 'fa-check', 'Aplicar', 'Usar la configuración de la plantilla', !!p)}
-        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && (audActiva() || d.clash.abierta))}
+        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && hayConfigPlantilla())}
         ${state.isVisitante ? '' : b('aud-eliminar', 'fa-trash', 'Eliminar', editable ? 'Eliminar la plantilla' : 'Solo su autor o un admin puede eliminarla', editable)}
-        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', audActiva() || d.clash.abierta)}`;
+        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', hayConfigPlantilla())}`;
 }
+
+const hayConfigPlantilla = () => audActiva() || d.clash.abierta || d.aud.cons.cod || d.aud.cons.prot;
 
 function configActual() {
     const a = d.aud;
@@ -1012,6 +1034,7 @@ function configActual() {
         filtros: a.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta })),
         logica: a.logica,
         color_unico: a.colorUnico,
+        consistencia: { cod: a.cons.cod, prot: a.cons.prot, alcance: a.consAlcance },
         ...(d.clash.abierta ? { choques: configChoques() } : {})
     };
 }
@@ -1048,6 +1071,11 @@ function aplicarPlantilla(p) {
     a.logica = c.logica === 'o' ? 'o' : 'y';
     if (/^#[0-9a-f]{6}$/i.test(c.color_unico || '')) a.colorUnico = c.color_unico;
     if (c.choques) { aplicarConfigChoques(c.choques); dibujarClash(); dibujarBarra(); }
+    if (c.consistencia && typeof c.consistencia === 'object') {
+        a.cons = { cod: !!c.consistencia.cod, prot: !!c.consistencia.prot };
+        a.consAlcance = c.consistencia.alcance === 'conjunta' ? 'conjunta' : 'modelo';
+        a.consRes = null;
+    }
     a.filas = AUD_MAX_FILAS;
     a.filtroValores = '';
     aplicarAuditoria();
@@ -1188,6 +1216,15 @@ function clicAuditoria(acc, b, ev) {
 /** change en el panel de auditoría. Devuelve true si lo atendió. */
 function cambioAuditoria(t) {
     const a = d.aud;
+    if (t.id === 'vz-cons-cod' || t.id === 'vz-cons-prot' || t.id === 'vz-cons-alcance') {
+        if (t.id === 'vz-cons-alcance') a.consAlcance = t.value === 'conjunta' ? 'conjunta' : 'modelo';
+        else a.cons[t.id === 'vz-cons-cod' ? 'cod' : 'prot'] = t.checked;
+        a.consRes = null;
+        if (d.clashVista?.origen === 'cons') limpiarVistaChoque();
+        if (t.checked !== false || t.id === 'vz-cons-alcance') mostrarAbajo('cons'); else dibujarConsistencia();
+        dibujarAuditoria();
+        return true;
+    }
     if (t.classList.contains('vz-aud-modelo')) {
         const id = Number(t.value);
         t.checked ? a.modelos.add(id) : a.modelos.delete(id);
@@ -1514,6 +1551,201 @@ function limpiarVistaChoque(redibujar = false) {
     if (v?.marcaChoque) v.marcaChoque.visible = false;
     aplicarVisibilidad();
     if (redibujar) { d.clash.sel = -1; dibujarClashResultados(); dibujarBarra(); }
+}
+
+// =====================================================================
+// CONSISTENCIA (2026-12-10): mismas reglas que Auditoría de modelos
+// (js/auditoria-reglas.js, solo alerta):
+//  - Código ↔ nombre de partida, por sufijo: un código (normalizado 1.2 =
+//    01.02) con más de un nombre (sin tildes ni mayúsculas) es inconsistente.
+//  - Protocolo → link de calidad, por sufijo: un protocolo con más de un link
+//    es inconsistente (comparación exacta, solo se quitan espacios extremos).
+//  - Columnas con o sin prefijo CSII_ (CSII_COD_PARTIDA_1 o COD_PARTIDA_1).
+//  - Se revisan los modelos y filtros de Auditoría (pasos 1 y 2). Alcance: por
+//    modelo (defecto, como Auditoría de modelos) o conjunta (todos los modelos).
+//  - 3D: verde = concordante · naranja = inconsistente con el nombre/link de
+//    la mayoría · rojo = inconsistente con otro nombre/link · resto transparente.
+// =====================================================================
+const CONS_TIPOS = {
+    cod: { a: 'COD_PARTIDA', b: 'NOMBRE_PARTIDA', clave: normCodigo, valor: normNombre, titulo: 'Código ↔ nombre de partida', ta: 'Código', tb: 'Nombre' },
+    prot: { a: 'PROTOCOLO', b: 'LINK_CALIDAD', clave: (s) => s, valor: (s) => s, titulo: 'Protocolo → link de calidad', ta: 'Protocolo', tb: 'Link' }
+};
+const CONS_COLOR = { ok: '#16a34a', mayoria: '#f59e0b', otro: '#dc2626' };
+
+/** Columnas por sufijo de una base (con o sin CSII_). */
+function columnasCons(claves, base) {
+    const re = new RegExp(`^(?:CSII_)?${base}(?:[_ ](\\d{1,2}))?$`, 'i');
+    const m = new Map();
+    claves.forEach(k => { const x = k.match(re); if (x) { const s = x[1] ? parseInt(x[1], 10) : 0; if (!m.has(s)) m.set(s, k); } });
+    return m;
+}
+
+function calcularConsistencia() {
+    const a = d.aud;
+    const lista = modelosAud();
+    const grupos = a.consAlcance === 'conjunta' ? [{ nombre: 'Todos los modelos', modelos: lista }] : lista.map(m => ({ nombre: m.archivo, modelos: [m] }));
+    const res = {};
+    const estado = new Map();   // el -> 'ok' | 'mayoria' | 'otro'
+    const peor = { ok: 0, mayoria: 1, otro: 2 };
+    const marcar = (el, e) => { const p = estado.get(el); if (!p || peor[e] > peor[p]) estado.set(el, e); };
+    Object.entries(CONS_TIPOS).forEach(([tipo, T0]) => {
+        if (!a.cons[tipo]) return;
+        res[tipo] = grupos.map(g => {
+            const claves = clavesParametros(g.modelos);
+            const colsA = columnasCons(claves, T0.a), colsB = columnasCons(claves, T0.b);
+            const els = g.modelos.flatMap(m => m.elementos).filter(el => pasaFiltrosAud(el));
+            const pares = [...colsA.keys()].sort((x, y) => x - y).filter(s => colsB.has(s)).map(s => {
+                const ka = colsA.get(s), kb = colsB.get(s);
+                const mapa = new Map();   // clave -> Map(valor -> { n, texto, els, modelos })
+                els.forEach(el => {
+                    const p = el.obj.userData?.params || {};
+                    const va = textoValor(p[ka]).trim(), vb = textoValor(p[kb]).trim();
+                    if (!va || !vb || tipoEspecial(va) || tipoEspecial(vb)) return;
+                    const kc = T0.clave(va), kv = T0.valor(vb);
+                    if (!mapa.has(kc)) mapa.set(kc, new Map());
+                    const gv = mapa.get(kc);
+                    if (!gv.has(kv)) gv.set(kv, { n: 0, texto: vb, els: [], modelos: new Set() });
+                    const x = gv.get(kv); x.n++; x.els.push(el); x.modelos.add(el.modelo.archivo);
+                });
+                const r = { sufijo: s, colA: ka, colB: kb, total: 0, concordantes: 0, inconsistentes: 0, alertas: [] };
+                mapa.forEach((gv, kc) => {
+                    const vals = [...gv.values()].sort((x, y) => y.n - x.n);
+                    const n = vals.reduce((t, x) => t + x.n, 0);
+                    r.total += n;
+                    if (vals.length < 2) { r.concordantes += n; vals[0].els.forEach(el => marcar(el, 'ok')); return; }
+                    r.inconsistentes += n;
+                    vals.forEach((x, i) => { x.mayoria = i === 0; x.els.forEach(el => marcar(el, i === 0 ? 'mayoria' : 'otro')); });
+                    r.alertas.push({ clave: kc, n, valores: vals });
+                });
+                r.alertas.sort((x, y) => y.n - x.n || String(x.clave).localeCompare(String(y.clave), 'es', { numeric: true }));
+                return r;
+            });
+            return { nombre: g.nombre, pares, sinPar: [...colsA.keys()].filter(s => !colsB.has(s)).map(s => colsA.get(s)) };
+        });
+    });
+    a.consRes = res;
+    a.consEstado = estado;
+}
+
+function htmlConsistencia() {
+    const a = d.aud;
+    if (!a.abierta) return '<p class="text-slate-400 p-2">Activa la <b>Auditoría</b> (panel derecho) y marca en "7 · Consistencia" qué revisar.</p>';
+    if (!a.cons.cod && !a.cons.prot) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida o protocolo → link de calidad.</p>';
+    if (!a.consRes) calcularConsistencia();
+    const pct = (x, t) => t ? `${(x * 100 / t).toLocaleString('es-PE', { maximumFractionDigits: 1 })} %` : '—';
+    const viendo = d.clashVista?.origen === 'cons';
+    const cab = `<div class="flex flex-wrap items-center gap-2 mb-2">
+        <span class="text-slate-500 flex-1">Alcance: <b>${a.consAlcance === 'conjunta' ? 'conjunta (todos los modelos juntos)' : 'por modelo'}</b> · modelos y filtros de Auditoría · solo alerta</span>
+        <button type="button" data-acc="cons-ver" class="px-2.5 py-1 rounded ${viendo && d.clashVista.todo ? 'text-white' : 'border border-slate-300 hover:bg-slate-50'}" ${viendo && d.clashVista.todo ? 'style="background: var(--struct);"' : ''} title="Verde = concordante · naranja = inconsistente con la mayoría · rojo = inconsistente con otro valor"><i class="fa-solid fa-cube"></i> Ver en 3D</button>
+        ${viendo ? '<button type="button" data-acc="cons-salir" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-eye"></i> Quitar vista</button>' : ''}
+        <button type="button" data-acc="cons-csv" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-file-csv"></i> CSV</button>
+        <span class="flex items-center gap-2 text-slate-500">${Object.entries({ ok: 'Concordante', mayoria: 'Mayoría', otro: 'Otro valor' }).map(([k, t]) => `<span><span class="inline-block w-2.5 h-2.5 rounded-sm align-middle" style="background:${CONS_COLOR[k]}"></span> ${t}</span>`).join('')}</span>
+    </div>`;
+    const bloques = Object.entries(CONS_TIPOS).filter(([t]) => a.cons[t]).map(([tipo, T0]) => {
+        const gs = a.consRes[tipo] || [];
+        return `<div class="mb-3"><div class="font-semibold text-sm mb-1">${T0.titulo}</div>${gs.map((g, gi) => {
+            const tot = g.pares.reduce((s, r) => ({ t: s.t + r.total, c: s.c + r.concordantes, i: s.i + r.inconsistentes }), { t: 0, c: 0, i: 0 });
+            const ok = !tot.i;
+            const filas = g.pares.flatMap((r, pi) => r.alertas.map((al, ai) => {
+                const k = `${tipo}|${gi}|${pi}|${ai}`;
+                return `<tr class="border-b border-slate-100 align-top hover:bg-slate-50 cursor-pointer" data-acc="cons-clave" data-k="${k}" title="Clic: ver solo estos elementos en 3D">
+                    <td class="px-1.5 py-1 whitespace-nowrap">${escapeHtml(r.colA)}</td>
+                    <td class="px-1.5 py-1 font-semibold break-all">${escapeHtml(al.clave)}</td>
+                    <td class="px-1.5 py-1">${al.valores.map((x, vi) => `<div class="flex gap-2 items-start"><span class="inline-block w-2.5 h-2.5 rounded-sm mt-0.5 shrink-0" style="background:${x.mayoria ? CONS_COLOR.mayoria : CONS_COLOR.otro}"></span>
+                        <button type="button" data-acc="cons-valor" data-k="${k}|${vi}" class="text-left hover:underline break-all" title="Seleccionar estos elementos">${escapeHtml(x.texto)}</button>
+                        <span class="text-slate-400 whitespace-nowrap">${x.n.toLocaleString('es-PE')} elem.${x.mayoria ? ' · mayoría' : ''}${a.consAlcance === 'conjunta' ? ` · ${escapeHtml([...x.modelos].join(', '))}` : ''}</span></div>`).join('')}</td>
+                    <td class="px-1.5 py-1 text-right">${al.n.toLocaleString('es-PE')}</td></tr>`;
+            })).join('');
+            return `<div class="border rounded p-2 mb-2" style="border-color:${ok ? '#86efac' : '#fdba74'}">
+                <div class="flex flex-wrap items-center gap-2 mb-1"><b>${escapeHtml(g.nombre)}</b>
+                    <span class="${ok ? 'text-green-700' : 'text-orange-700'}">${!tot.t ? 'Sin datos para comparar' : ok ? `${pct(tot.c, tot.t)} concordante` : `${pct(tot.i, tot.t)} inconsistente (${tot.i.toLocaleString('es-PE')} de ${tot.t.toLocaleString('es-PE')} elementos)`}</span></div>
+                ${tot.t ? `<div class="h-2 rounded overflow-hidden flex mb-1" style="background:#e2e8f0"><div style="width:${tot.c * 100 / tot.t}%; background:${CONS_COLOR.ok}"></div><div style="width:${tot.i * 100 / tot.t}%; background:${CONS_COLOR.mayoria}"></div></div>` : ''}
+                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)} ↔ ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) con varios valores</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
+                ${filas ? `<div class="overflow-auto vz-scroll"><table class="w-full"><thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="text-left text-slate-500 border-b border-slate-200">
+                    <th class="px-1.5 py-1">Columna</th><th class="px-1.5 py-1">${T0.ta}</th><th class="px-1.5 py-1">${T0.tb}s distintos</th><th class="px-1.5 py-1 text-right">Elem.</th></tr></thead><tbody>${filas}</tbody></table></div>` : ''}
+            </div>`;
+        }).join('') || '<p class="text-slate-400">No hay modelos.</p>'}</div>`;
+    }).join('');
+    return cab + bloques;
+}
+
+function dibujarConsistencia() {
+    const c = raiz?.querySelector('#vz-cons');
+    if (!c) return;
+    const caja = c.querySelector('.vz-scroll');
+    const sc = caja ? caja.scrollTop : 0;
+    c.innerHTML = htmlConsistencia();
+    const nueva = c.querySelector('.vz-scroll');
+    if (nueva) nueva.scrollTop = sc;
+}
+/** Se llama cuando cambian modelos o filtros: recalcula si está a la vista. */
+function invalidarConsistencia() {
+    d.aud.consRes = null;
+    if (d.clashVista?.origen === 'cons') limpiarVistaChoque();
+    if (raiz && ui.abajo === 'cons' && !ui.plegado) dibujarConsistencia();
+}
+
+function alertaCons(k) {
+    const [tipo, gi, pi, ai] = k.split('|');
+    return d.aud.consRes?.[tipo]?.[+gi]?.pares?.[+pi]?.alertas?.[+ai] || null;
+}
+
+/** Vista 3D de consistencia (usa la misma vista que los choques: resto transparente). */
+function verConsistencia(lista, todo = false) {
+    limpiarVistaChoque();
+    const els = [];
+    lista.forEach(([el, hex]) => { el.clashHex = hex; els.push(el); });
+    if (!els.length) { toast('No hay elementos para mostrar'); dibujarConsistencia(); return; }
+    d.clashVista = { modo: 'transparente', els, origen: 'cons', todo };
+    const sel = new Set(d.sel);
+    els.forEach(el => pintar(el, sel.has(el)));
+    aplicarVisibilidad();
+    encajar(els);
+    dibujarConsistencia();
+    dibujarBarra();
+}
+
+function clicConsistencia(acc, b) {
+    const a = d.aud;
+    if (acc === 'cons-ver') {
+        if (!a.consRes) calcularConsistencia();
+        if (d.clashVista?.origen === 'cons' && d.clashVista.todo) { limpiarVistaChoque(); return dibujarConsistencia(); }
+        return verConsistencia([...a.consEstado].map(([el, e]) => [el, CONS_COLOR[e]]), true);
+    }
+    if (acc === 'cons-salir') { limpiarVistaChoque(); return dibujarConsistencia(); }
+    if (acc === 'cons-clave') {
+        const al = alertaCons(b.dataset.k);
+        if (al) verConsistencia(al.valores.flatMap(x => x.els.map(el => [el, x.mayoria ? CONS_COLOR.mayoria : CONS_COLOR.otro])));
+        return;
+    }
+    if (acc === 'cons-valor') {
+        const ks = b.dataset.k.split('|');
+        const al = alertaCons(ks.slice(0, 4).join('|'));
+        const x = al?.valores[+ks[4]];
+        if (!x) return;
+        fijarSeleccion(x.els);
+        dibujarPanel(); dibujarArbol(); dibujarBarra(); marcarFilasAud();
+        toast(`${x.els.length} elemento(s) seleccionado(s)`);
+        return;
+    }
+    if (acc === 'cons-csv') return csvConsistencia();
+}
+
+function csvConsistencia() {
+    const a = d.aud;
+    if (!a.consRes) calcularConsistencia();
+    const tabla = [['Revisión', 'Modelo', 'Columna', 'Columna par', 'Código / protocolo', 'Nombre / link', 'Elementos', 'Mayoría', 'Modelos', 'IDs']];
+    Object.entries(CONS_TIPOS).forEach(([tipo, T0]) => (a.consRes[tipo] || []).forEach(g => g.pares.forEach(r => r.alertas.forEach(al => al.valores.forEach(x => {
+        tabla.push([T0.titulo, g.nombre, r.colA, r.colB, al.clave, x.texto, x.n, x.mayoria ? 'Sí' : 'No', [...x.modelos].join(' | '), x.els.slice(0, 500).map(el => el.obj.userData?.id ?? '').join(' ')]);
+    })))));
+    if (tabla.length === 1) return toast('No hay inconsistencias que exportar');
+    const texto = '﻿' + tabla.map(f => f.map(celdaCsv).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = `consistencia_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(enlace); enlace.click(); enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---------------------------------------------------------------------
@@ -2256,12 +2488,13 @@ function plantilla() {
                 <div id="vz-divisor" class="vz-lateral" title="Arrastra para cambiar el alto de la tabla"></div>
                 <div id="vz-abajo" class="card flex flex-col vz-lateral" style="padding: 0;">
                     <div class="flex items-center gap-1 px-2 pt-1 vz-pests">
-                        ${bpest('detalle', 'fa-table-list', 'Detalle')}${bpest('resumen', 'fa-table', 'Resumen')}${bpest('choques', 'fa-burst', 'Choques')}${bpest('datos', 'fa-circle-info', 'Datos de los modelos')}
+                        ${bpest('detalle', 'fa-table-list', 'Detalle')}${bpest('resumen', 'fa-table', 'Resumen')}${bpest('cons', 'fa-link', 'Consistencia')}${bpest('choques', 'fa-burst', 'Choques')}${bpest('datos', 'fa-circle-info', 'Datos de los modelos')}
                         <span class="flex-1"></span>
                         <button type="button" data-acc="plegar-abajo" class="text-slate-400 hover:text-slate-700 px-1" id="vz-plegar-abajo"></button>
                     </div>
                     <div id="vz-abajo-cuerpo" class="flex-1 min-h-0 overflow-auto p-2 text-xs">
                         <div class="vz-btab" data-k="aud"><div id="vz-aud-tabla"></div></div>
+                        <div class="vz-btab" data-k="cons"><div id="vz-cons"></div></div>
                         <div class="vz-btab" data-k="choques"><div id="vz-cl-resultados"></div></div>
                         <div class="vz-btab" data-k="datos"><div id="vz-meta"></div></div>
                     </div>
@@ -2299,7 +2532,7 @@ function uiInicial() {
     return {
         izq: g.izq === 'nube' ? 'nube' : 'arbol',
         der: 'prop',
-        abajo: ['detalle', 'resumen', 'choques', 'datos'].includes(g.abajo) ? g.abajo : 'datos',
+        abajo: ['detalle', 'resumen', 'cons', 'choques', 'datos'].includes(g.abajo) ? g.abajo : 'datos',
         alto: Number(g.alto) >= 0.15 && Number(g.alto) <= 0.8 ? Number(g.alto) : 0.35,
         anchoIzq: Number(g.anchoIzq) >= 240 ? Number(g.anchoIzq) : 320,
         anchoDer: Number(g.anchoDer) >= 240 ? Number(g.anchoDer) : 360,
@@ -2353,6 +2586,7 @@ function mostrarAbajo(k) {
     if (!raiz) return;
     ui.abajo = k; ui.plegado = false;
     if (k === 'detalle' || k === 'resumen') { d.aud.tabla = k; dibujarAudTabla(); }
+    if (k === 'cons') dibujarConsistencia();
     guardarUi();
     aplicarPestanas();
 }
@@ -3439,6 +3673,7 @@ function conectarEventos() {
             if (acc === 'copiar') { navigator.clipboard?.writeText(b.dataset.v).then(() => toast('Copiado'), () => toast('No se pudo copiar')); return; }
             if (acc === 'meta') { d.metaAbierta = !d.metaAbierta; return dibujarMeta(); }
             if (acc === 'auditoria' || acc.startsWith('aud-')) return clicAuditoria(acc, b, e);
+            if (acc.startsWith('cons-')) return clicConsistencia(acc, b);
             if (acc === 'choques' || acc.startsWith('cl-')) return clicChoques(acc, b);
             if (acc === 'nube' || acc.startsWith('nube-')) return clicNube(acc, b);
             return;
