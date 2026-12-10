@@ -503,20 +503,21 @@ function dibujarAuditoria() {
     const cont = raiz?.querySelector('#vz-aud');
     if (!cont) return;
     const a = d.aud;
-    if (!a.abierta || !d.modelos.length) { cont.innerHTML = ''; return; }
+    if (!d.modelos.length) { cont.innerHTML = '<p class="text-xs text-slate-400">Abre un modelo para usar la auditoría.</p>'; dibujarAudTabla(); return; }
+    if (!a.abierta) { cont.innerHTML = '<div class="text-xs text-slate-500"><p class="mb-2">Colorea por parámetro, filtra y saca tablas con metrados.</p><button type="button" data-acc="auditoria" class="text-xs px-3 py-1.5 rounded text-white" style="background: var(--struct);"><i class="fa-solid fa-palette"></i> Activar auditoría</button></div>'; dibujarAudTabla(); return; }
     const lista = modelosAud();
     const claves = clavesParametros(lista);
     const opt = (val, txt) => `<option value="${escapeHtml(val)}" ${a.parametro === val ? 'selected' : ''}>${escapeHtml(txt)}</option>`;
     const radio = (val, txt) => `<label class="flex items-center gap-1"><input type="radio" name="vz-aud-modo" value="${val}" ${a.modo === val ? 'checked' : ''}> ${txt}</label>`;
     const parametroFuera = a.parametro && !AUD_ESPECIALES[a.parametro] && !claves.includes(a.parametro);
-    cont.innerHTML = `<div class="card p-3 mt-3">
-        <div class="flex flex-wrap items-center gap-2 mb-3">
-            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-palette"></i> Auditoría · colorear y tabla</h3>
-            <div id="vz-aud-plantillas" class="flex flex-wrap items-center gap-1">${htmlPlantillas()}</div>
-            <button type="button" data-acc="aud-cerrar" class="text-slate-400 hover:text-slate-700 px-1" title="Cerrar el panel (los colores se mantienen)"><i class="fa-solid fa-xmark"></i></button>
+    cont.innerHTML = `<div>
+        <div class="flex items-center gap-2 mb-2">
+            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-palette"></i> Auditoría</h3>
+            <button type="button" data-acc="aud-cerrar" class="text-slate-400 hover:text-slate-700 px-1" title="Desactivar la auditoría (los colores se mantienen)"><i class="fa-solid fa-xmark"></i></button>
         </div>
-        <div class="flex flex-wrap gap-4 items-start">
-            <div class="text-xs space-y-3" style="width: 22rem; max-width: 100%;">
+        <div id="vz-aud-plantillas" class="flex flex-wrap items-center gap-1 mb-3 text-xs">${htmlPlantillas()}</div>
+        <div>
+            <div class="text-xs space-y-3">
                 <div>
                     <div class="font-semibold mb-1">1 · Modelos <span class="font-normal text-slate-400">(ninguno marcado = todos)</span></div>
                     ${d.modelos.map(m => `<label class="flex items-center gap-1 py-0.5"><input type="checkbox" class="vz-aud-modelo" value="${m.id}" ${a.modelos.has(m.id) ? 'checked' : ''}> <span class="truncate" title="${escapeHtml(m.archivo)}">${escapeHtml(m.archivo)}</span></label>`).join('')}
@@ -551,10 +552,10 @@ function dibujarAuditoria() {
                 <button type="button" data-acc="aud-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.parametro ? '' : 'disabled'}><i class="fa-solid fa-eraser"></i> Quitar colores</button>
                 <button type="button" data-acc="aud-f-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.filtros.length ? '' : 'disabled'}><i class="fa-solid fa-filter-circle-xmark"></i> Quitar filtros</button>
             </div>
-            <div class="flex-1 min-w-0 text-xs" id="vz-aud-tabla" style="min-width: 20rem;">${htmlTablaAud()}</div>
         </div>
     </div>`;
     cont.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+    dibujarAudTabla();
 }
 
 function htmlValoresAud() {
@@ -743,10 +744,8 @@ function htmlTablaAud() {
     const filas = filasAud();
     const { grupos: valores, tot } = resumenAud(filas);
     const niveles = nivelesGrupo();
-    const pestaña = (k, t) => `<button type="button" data-acc="aud-tabla" data-k="${k}" class="px-2.5 py-1 rounded ${a.tabla === k ? 'text-white' : 'border border-slate-300 hover:bg-slate-50'}" ${a.tabla === k ? 'style="background: var(--struct);"' : ''}>${t}</button>`;
     const sw = (hex) => `<span class="inline-block w-3 h-3 rounded-sm align-middle" style="background:${hex}"></span>`;
     const cab = `<div class="flex flex-wrap items-center gap-2 mb-2">
-        ${pestaña('detalle', 'Detalle')}${pestaña('resumen', 'Resumen')}
         <span class="text-slate-500 flex-1">${tot.n.toLocaleString('es-PE')} elemento(s) coloreado(s) y visible(s) · ${valores.length} ${a.modo === 'rangos' ? 'rango(s)' : 'valor(es)'}</span>
         <button type="button" data-acc="aud-csv" data-k="detalle" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV detalle</button>
         <button type="button" data-acc="aud-csv" data-k="resumen" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV resumen</button>
@@ -784,7 +783,7 @@ function htmlTablaAud() {
             });
             pintarGrupos(agruparFilas(filas, niveles));
         } else cuerpo = filasValor(filas, 0);
-        return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
+        return cab + `<div class="overflow-auto vz-scroll"><table class="w-full">
             <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${thFijo(!a.parametro ? 'Filtro' : a.modo === 'rangos' ? 'Rango' : etiquetaParam(a.parametro))}${thFijo('Elementos', 1)}${thFijo('Área (m²)', 1)}${thFijo('Longitud (m)', 1)}${thFijo('Volumen (m³)', 1)}</tr></thead>
             <tbody>${cuerpo}<tr class="font-semibold border-t border-slate-300"><td class="px-1.5 py-1">Total</td><td class="px-1.5 text-right tabular-nums">${tot.n.toLocaleString('es-PE')}</td>${celdasMet(tot)}</tr></tbody></table></div>${avisoMet}`;
     }
@@ -833,7 +832,7 @@ function htmlTablaAud() {
         mostradas = Math.min(filas.length, a.filas);
         quedan = filas.length - mostradas;
     }
-    return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
+    return cab + `<div class="overflow-auto vz-scroll"><table class="w-full">
         <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${claves.map(th).join('')}${th('area')}${th('longitud')}${th('volumen')}</tr></thead>
         <tbody>${cuerpo}${quedan ? '' : filaTotal(ancho)}</tbody></table>
         ${quedan ? `<button type="button" data-acc="aud-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(AUD_MAX_FILAS, quedan)} más (de ${quedan} restantes; el CSV lleva todo)</button>
@@ -847,7 +846,8 @@ function dibujarAudValores() {
 }
 function dibujarAudTabla() {
     const c = raiz?.querySelector('#vz-aud-tabla');
-    if (!c || !d.aud.abierta) return;
+    if (!c) return;
+    if (!d.aud.abierta) { c.innerHTML = '<p class="text-slate-400 p-2">Activa la <b>Auditoría</b> (panel derecho) para ver aquí el detalle y el resumen con metrados.</p>'; return; }
     const caja = c.querySelector('.overflow-auto');
     const sc = caja ? caja.scrollTop : 0;
     c.innerHTML = htmlTablaAud();
@@ -861,11 +861,14 @@ function marcarFilasAud() {
     const c = raiz?.querySelector('#vz-aud-tabla');
     if (!c || !d.aud.abierta) return;
     const set = new Set(d.sel.map(el => el.key));
+    let primera = null;
     c.querySelectorAll('tr[data-el]').forEach(tr => {
         const si = set.has(tr.dataset.el);
         tr.classList.toggle('vz-sel', si);
         tr.classList.toggle('hover:bg-slate-50', !si);
+        if (si && !primera) primera = tr;
     });
+    if (primera && !ui.plegado && (ui.abajo === 'detalle' || ui.abajo === 'resumen')) primera.scrollIntoView({ block: 'nearest' });
 }
 
 // ---------------------------------------------------------------------
@@ -1093,12 +1096,13 @@ async function eliminarPlantilla() {
 // ---------------------------------------------------------------------
 function abrirAuditoria(si = !d.aud.abierta) {
     d.aud.abierta = si;
-    dibujarAuditoria();
-    dibujarBarra();
     if (si) {
         if (d.aud.plantillas === null) cargarPlantillas();
-        raiz.querySelector('#vz-aud')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+        mostrarPestana('der', 'aud', { fijar: true });
+        mostrarAbajo(d.aud.tabla === 'resumen' ? 'resumen' : 'detalle');
+    } else if (ui.der === 'aud') mostrarPestana('der', 'prop');
+    dibujarAuditoria();
+    dibujarBarra();
 }
 
 /** Conjunto al que pertenece un control de filtro (data-cj): auditoría o conjunto A/B de choques. */
@@ -1165,8 +1169,7 @@ function clicAuditoria(acc, b, ev) {
         aplicarAuditoria(); return dibujarAudValores();
     }
     if (acc === 'aud-col-quitar') { a.columnas.splice(Number(b.dataset.i), 1); return dibujarAuditoria(); }
-    if (acc === 'aud-tabla') { a.tabla = b.dataset.k; return dibujarAudTabla(); }
-    if (acc === 'aud-mas') { a.filas += AUD_MAX_FILAS; return dibujarAudTabla(); }
+        if (acc === 'aud-mas') { a.filas += AUD_MAX_FILAS; return dibujarAudTabla(); }
     if (acc === 'aud-csv') return descargarCsv(b.dataset.k);
     if (acc === 'aud-aplicar') { const p = a.plantillas?.find(x => String(x.id) === a.plantillaSel); if (p) aplicarPlantilla(p); return; }
     if (acc === 'aud-actualizar') return actualizarPlantilla();
@@ -1465,6 +1468,7 @@ async function buscarChoques() {
         c.resumen = { pares: pares.length, revisados: c.progreso.hechos, ms: performance.now() - t0, cancelado: c.cancelar, nA: listaA.length, nB: listaB.length };
         c.corriendo = false; c.progreso = null;
         dibujarClash();
+        if (!c.cancelar) mostrarAbajo('choques');
     }
 }
 
@@ -1528,17 +1532,18 @@ function dibujarClash() {
     const cont = raiz?.querySelector('#vz-clash');
     if (!cont) return;
     const c = d.clash;
-    if (!c.abierta || !d.modelos.length) { cont.innerHTML = ''; return; }
+    if (!d.modelos.length) { cont.innerHTML = '<p class="text-xs text-slate-400">Abre un modelo para buscar choques.</p>'; dibujarClashResultados(); return; }
+    if (!c.abierta) { cont.innerHTML = '<div class="text-xs text-slate-500"><p class="mb-2">Interferencias por geometría entre dos conjuntos de elementos.</p><button type="button" data-acc="choques" class="text-xs px-3 py-1.5 rounded text-white" style="background: var(--struct);"><i class="fa-solid fa-burst"></i> Activar choques</button></div>'; dibujarClashResultados(); return; }
     const act = document.activeElement;
     const foco = act && act.classList?.contains('vz-aud-f-buscar') && cont.contains(act) ? { i: act.dataset.i, cj: act.dataset.cj, pos: act.selectionStart } : null;
     const dis = c.corriendo ? 'disabled' : '';
-    cont.innerHTML = `<div class="card p-3 mt-3">
-        <div class="flex flex-wrap items-center gap-2 mb-3">
-            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-burst"></i> Choques · interferencias por geometría</h3>
-            <button type="button" data-acc="cl-cerrar" class="text-slate-400 hover:text-slate-700 px-1" title="Cerrar el panel"><i class="fa-solid fa-xmark"></i></button>
+    cont.innerHTML = `<div>
+        <div class="flex items-center gap-2 mb-2">
+            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-burst"></i> Choques</h3>
+            <button type="button" data-acc="cl-cerrar" class="text-slate-400 hover:text-slate-700 px-1" title="Desactivar choques"><i class="fa-solid fa-xmark"></i></button>
         </div>
-        <div class="flex flex-wrap gap-4 items-start">
-            <div class="text-xs space-y-3" style="width: 22rem; max-width: 100%;">
+        <div>
+            <div class="text-xs space-y-3">
                 <div class="border border-slate-200 rounded p-2">${htmlConjunto(c.A, 'A')}</div>
                 <div class="border border-slate-200 rounded p-2">
                     <label class="flex items-center gap-1 mb-1"><input type="checkbox" id="vz-cl-igual" ${c.bIgualA ? 'checked' : ''}> <b>B igual que A</b> <span class="text-slate-400">(revisar A contra sí mismo)</span></label>
@@ -1564,10 +1569,10 @@ function dibujarClash() {
                     </div>`
                     : `<button type="button" data-acc="cl-buscar" class="text-xs px-3 py-1.5 rounded text-white" style="background: var(--struct);"><i class="fa-solid fa-magnifying-glass"></i> Buscar choques</button>`}
             </div>
-            <div class="flex-1 min-w-0 text-xs" id="vz-cl-resultados" style="min-width: 20rem;">${htmlClashResultados()}</div>
         </div>
     </div>`;
     if (dis) cont.querySelectorAll('input, select').forEach(x => { x.disabled = true; });
+    dibujarClashResultados();
     if (c.corriendo) actualizarProgresoClash();
     if (foco) {
         const n = cont.querySelector(`.vz-aud-f-buscar[data-i="${foco.i}"][data-cj="${foco.cj}"]`);
@@ -1637,7 +1642,7 @@ function htmlClashResultados() {
         mostradas = Math.min(res.length, c.filas);
     }
     const th = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
-    return cab + `<div class="overflow-auto" style="max-height: 30rem;"><table class="w-full">
+    return cab + `<div class="overflow-auto vz-scroll"><table class="w-full">
         <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${th('N.º')}${th('Tipo')}${th('Prof./dist. (m)', 1)}${th('Elemento A')}${th('Elemento B')}${th('Nivel A')}${c.columnas.map(k => th(`${k} (A / B)`)).join('')}</tr></thead>
         <tbody>${cuerpo}</tbody></table>
         ${res.length > mostradas ? `<button type="button" data-acc="cl-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(CL_MAX_FILAS, res.length - mostradas)} más (de ${res.length - mostradas} restantes; el CSV lleva todo)</button>` : ''}
@@ -1647,6 +1652,7 @@ function htmlClashResultados() {
 function dibujarClashResultados() {
     const c = raiz?.querySelector('#vz-cl-resultados');
     if (!c) return;
+    if (!d.clash.abierta) { c.innerHTML = '<p class="text-slate-400 p-2">Activa <b>Choques</b> (panel derecho) y pulsa Buscar: los resultados aparecen aquí.</p>'; return; }
     const caja = c.querySelector('.overflow-auto');
     const sc = caja ? caja.scrollTop : 0;
     c.innerHTML = htmlClashResultados();
@@ -1676,10 +1682,10 @@ function csvChoques() {
 
 function abrirChoques(si = !d.clash.abierta) {
     d.clash.abierta = si;
-    if (!si) { d.clash.cancelar = true; limpiarVistaChoque(); }
+    if (!si) { d.clash.cancelar = true; limpiarVistaChoque(); if (ui.der === 'clash') mostrarPestana('der', 'prop'); }
+    else { mostrarPestana('der', 'clash', { fijar: true }); if (d.clash.resultados.length) mostrarAbajo('choques'); }
     dibujarClash();
     dibujarBarra();
-    if (si) raiz.querySelector('#vz-clash')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function clicChoques(acc, b) {
@@ -1804,7 +1810,6 @@ async function cargarNube() {
     }
     await revisarCache(!error);
     if (d.nube !== n) return;
-    if (!d.modelos.length && !n.lista.length && !n.error && !puedeSubirNube()) n.abierta = false;
     dibujarNube();
 }
 
@@ -1910,7 +1915,11 @@ async function abrirDeNube(ids) {
             dibujarNube();
         }
     }
-    if (abiertos && d.nube === n) { n.abierta = false; dibujarNube(); dibujarBarra(); }
+    if (abiertos && d.nube === n) {
+        const dock = raiz?.querySelector('.vz-izq');
+        mostrarPestana('izq', 'arbol');
+        if (dock && !dock.classList.contains('fijo')) dock.classList.remove('abierto');
+    }
 }
 
 /** Lee solo el bloque JSON del .glb (sin cargar la geometría). */
@@ -2006,18 +2015,15 @@ async function eliminarDeNube(id) {
     await cargarNube();
 }
 
-function abrirNube(si = !d.nube.abierta) {
-    d.nube.abierta = si;
-    if (si && d.nube.lista == null && !d.nube.cargando) cargarNube();
-    dibujarNube();
-    dibujarBarra();
+function abrirNube() {
+    if (d.nube.lista == null && !d.nube.cargando) cargarNube();
+    mostrarPestana('izq', 'nube', { abrir: true });
 }
 
 function dibujarNube() {
     const cont = raiz?.querySelector('#vz-nube');
     if (!cont) return;
     const n = d.nube;
-    if (!n.abierta) { cont.innerHTML = ''; return; }
     const lista = n.lista || [];
     const q = n.buscar.trim().toLowerCase();
     const vis = q ? lista.filter(m => `${m.nombre} ${m.archivo_glb}`.toLowerCase().includes(q)) : lista;
@@ -2035,52 +2041,46 @@ function dibujarNube() {
         if (n.enCache.has(urlCache(m.objeto))) return '<span class="text-slate-500" title="Ya está descargado en este equipo: abre sin descargar"><i class="fa-solid fa-hard-drive"></i> En este equipo</span>';
         return '<span class="text-slate-400" title="Se descargará al abrirlo"><i class="fa-solid fa-cloud"></i> En la nube</span>';
     };
-    const filas = vis.map(m => `<tr class="border-b border-slate-100 align-top">
-        <td class="py-1 pr-1"><input type="checkbox" class="vz-nube-chk" value="${m.id}" ${n.sel.has(m.id) && !abierto(m.id) ? 'checked' : ''} ${abierto(m.id) || n.tareas.has(m.id) ? 'disabled' : ''}></td>
-        <td class="py-1 pr-2"><div class="font-semibold break-all">${escapeHtml(m.nombre)}</div>${m.archivo_glb !== m.nombre ? `<div class="text-slate-400 break-all">${escapeHtml(m.archivo_glb)}</div>` : ''}</td>
-        <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(m.fecha_export) || '—')}</td>
-        <td class="py-1 pr-2">${escapeHtml(m.version_addin ?? '—')}</td>
-        <td class="py-1 pr-2 text-right">${m.elementos != null ? Number(m.elementos).toLocaleString('es-PE') : '—'}</td>
-        <td class="py-1 pr-2 text-right whitespace-nowrap">${mb(Number(m.peso || 0))}</td>
-        <td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(fechaLegible(m.subido_en))}${m.subido_por_nombre ? `<div class="text-slate-400">${escapeHtml(m.subido_por_nombre)}</div>` : ''}</td>
-        <td class="py-1 pr-2 whitespace-nowrap">${estado(m)}</td>
-        <td class="py-1 whitespace-nowrap text-right">
+    const filas = vis.map(m => `<div class="py-1.5 border-b border-slate-100 flex gap-2 items-start">
+        <input type="checkbox" class="vz-nube-chk mt-0.5" value="${m.id}" ${n.sel.has(m.id) && !abierto(m.id) ? 'checked' : ''} ${abierto(m.id) || n.tareas.has(m.id) ? 'disabled' : ''}>
+        <div class="flex-1 min-w-0">
+            <div class="font-semibold break-all">${escapeHtml(m.nombre)}</div>
+            <div class="text-slate-500">${mb(Number(m.peso || 0))}${m.elementos != null ? ` · ${Number(m.elementos).toLocaleString('es-PE')} elem.` : ''}${m.version_addin ? ` · add-in ${escapeHtml(m.version_addin)}` : ''}</div>
+            <div class="text-slate-400" title="${escapeHtml(m.archivo_glb)}">Exportado ${escapeHtml(fechaLegible(m.fecha_export) || '—')} · subido ${escapeHtml(fechaLegible(m.subido_en))}${m.subido_por_nombre ? ` por ${escapeHtml(m.subido_por_nombre)}` : ''}</div>
+            <div class="mt-0.5">${estado(m)}</div>
+        </div>
+        <div class="flex flex-col gap-1 items-end">
             ${abierto(m.id) ? '' : bot('nube-abrir-uno', 'fa-folder-open', 'Abrir', 'Abrir en el visor', `data-id="${m.id}" ${n.tareas.has(m.id) ? 'disabled' : ''}`)}
             ${puedeEliminarNube() ? bot('nube-eliminar', 'fa-trash', '', 'Eliminar del proyecto (para todos)', `data-id="${m.id}"`, 'text-red-600 hover:bg-red-50') : ''}
-        </td>
-    </tr>`).join('');
+        </div>
+    </div>`).join('');
     const subidas = n.subidas.map((s, i) => `<div class="mb-1" data-nube-subida="${i}">
         <div class="flex justify-between text-[11px]"><span class="truncate">${escapeHtml(s.nombre)}</span><span class="vz-ns-t ${s.error ? 'text-red-600' : 'text-slate-500'}">${escapeHtml(s.estado)}</span></div>
         <div class="h-1.5 rounded bg-slate-200 overflow-hidden"><div class="vz-ns-b h-full" style="width:${Math.round(s.pct * 100)}%; background: var(--accent);"></div></div>
     </div>`).join('');
-    cont.innerHTML = `<div class="card p-3 mb-3">
-        <div class="flex flex-wrap items-center gap-2 mb-2">
-            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-cloud"></i> Modelos del proyecto
-                <span class="text-xs text-slate-500 font-normal">${n.lista ? `${lista.length} modelo(s) · ${mb(total)}` : ''}</span></h3>
+    cont.innerHTML = `<div class="text-xs">
+        <div class="flex flex-wrap items-center gap-1 mb-2">
+            <span class="text-slate-500 flex-1">${n.lista ? `${lista.length} modelo(s) · ${mb(total)}` : ''}</span>
+            ${bot('nube-recargar', 'fa-rotate', '', 'Actualizar la lista')}
+        </div>
+        <div class="flex flex-wrap gap-1 mb-2">
             ${bot('nube-abrir', 'fa-folder-open', `Abrir marcados${nSel ? ` (${nSel})` : ''}`, 'Abrir en el visor los modelos marcados', nSel ? '' : 'disabled', 'bg-sky-600 text-white hover:bg-sky-700')}
             ${puedeSubirNube() ? bot('nube-subir', 'fa-cloud-arrow-up', 'Subir .glb', 'Subir o reemplazar modelos del proyecto (el que tenga el mismo archivo Revit se reemplaza)', n.subidas.some(s => !s.error && !/^Listo/.test(s.estado)) ? 'disabled' : '') : ''}
-            ${bot('nube-recargar', 'fa-rotate', '', 'Actualizar la lista')}
-            ${bot('nube-cerrar', 'fa-xmark', '', 'Cerrar')}
         </div>
-        ${n.error ? `<p class="text-xs text-red-600 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(n.error)}</p>` : ''}
+        ${n.error ? `<p class="text-red-600 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(n.error)}</p>` : ''}
         ${subidas ? `<div class="mb-2">${subidas}</div>` : ''}
-        ${n.cargando && !n.lista ? '<p class="text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin"></i> Cargando la lista…</p>'
-        : !lista.length ? (n.error ? '' : `<p class="text-xs text-slate-500">Todavía no hay modelos en el proyecto. ${puedeSubirNube() ? 'Usa <b>Subir .glb</b> para agregarlos.' : 'Un supervisor o el coordinador BIM puede subirlos.'}</p>`)
-        : `${lista.length > 8 ? `<input id="vz-nube-buscar" type="search" class="inp text-xs mb-2" placeholder="Buscar modelo…" value="${escapeHtml(n.buscar)}">` : ''}
-        <div class="overflow-auto" style="max-height: 40vh;"><table class="w-full text-xs">
-            <thead class="sticky top-0" style="background: var(--card, #fff);"><tr class="text-left text-slate-500 border-b border-slate-200">
-                <th class="py-1 pr-1"><input type="checkbox" class="vz-nube-todos" ${todos ? 'checked' : ''} ${marcables.length ? '' : 'disabled'} title="Marcar todos"></th>
-                <th class="py-1 pr-2">Modelo</th><th class="py-1 pr-2">Exportado</th><th class="py-1 pr-2">Add-in</th><th class="py-1 pr-2 text-right">Elementos</th>
-                <th class="py-1 pr-2 text-right">Peso</th><th class="py-1 pr-2">Subido</th><th class="py-1 pr-2">Estado</th><th></th>
-            </tr></thead><tbody>${filas || '<tr><td colspan="9" class="py-2 text-slate-400">Ningún modelo coincide con la búsqueda.</td></tr>'}</tbody></table></div>
-        <p class="text-[11px] text-slate-400 mt-1">Solo se guarda la última versión de cada modelo. Lo ya descargado queda en este equipo y abre sin volver a descargar.</p>`}
+        ${n.cargando && !n.lista ? '<p class="text-slate-400"><i class="fa-solid fa-spinner fa-spin"></i> Cargando la lista…</p>'
+        : !lista.length ? (n.error ? '' : `<p class="text-slate-500">Todavía no hay modelos en el proyecto. ${puedeSubirNube() ? 'Usa <b>Subir .glb</b> para agregarlos.' : 'Un supervisor o el coordinador BIM puede subirlos.'}</p>`)
+        : `${lista.length > 6 ? `<input id="vz-nube-buscar" type="search" class="inp text-xs mb-1" placeholder="Buscar modelo…" value="${escapeHtml(n.buscar)}">` : ''}
+        <label class="flex items-center gap-1 py-1 text-slate-500 border-b border-slate-200"><input type="checkbox" class="vz-nube-todos" ${todos ? 'checked' : ''} ${marcables.length ? '' : 'disabled'}> Marcar todos</label>
+        <div>${filas || '<p class="py-2 text-slate-400">Ningún modelo coincide con la búsqueda.</p>'}</div>
+        <p class="text-[11px] text-slate-400 mt-2">Solo se guarda la última versión de cada modelo. Lo descargado queda en este equipo y abre sin volver a descargar.</p>`}
     </div>`;
 }
 
 function clicNube(acc, b) {
     const n = d.nube;
     if (acc === 'nube') return abrirNube();
-    if (acc === 'nube-cerrar') return abrirNube(false);
     if (acc === 'nube-recargar') return cargarNube();
     if (acc === 'nube-subir') return raiz.querySelector('#vz-subir').click();
     if (acc === 'nube-abrir') return abrirDeNube([...n.sel].filter(id => !d.modelos.some(x => x.nubeId === id)));
@@ -2127,6 +2127,7 @@ let d = estadoVacio();
 export async function renderVisor(container) {
     if (raiz && v) {               // misma sesión del visor: se re-engancha el DOM
         container.appendChild(raiz);
+        ajustarAlto();
         ajustarTamano();
         aplicarFondo();
         pedirRender();
@@ -2143,16 +2144,23 @@ export async function renderVisor(container) {
     if (state.currentTab !== 'visor') return;
     container.innerHTML = '';
     raiz = document.createElement('div');
+    raiz.className = 'vz-raiz';
     raiz.innerHTML = plantilla();
     container.appendChild(raiz);
     iniciarMotor();
     conectarEventos();
     conectarDocks();
+    conectarTamanos();
+    aplicarPestanas();
     dibujarArbol();
     dibujarPanel();
     dibujarMeta();
+    dibujarAuditoria();
+    dibujarClash();
     dibujarBarra();
+    ajustarAlto();
     cargarNube();
+    if (!d.modelos.length) mostrarPestana('izq', 'nube', { abrir: true });
 }
 
 /** Libera memoria de GPU y del navegador. Se llama al salir de la pestaña. */
@@ -2162,6 +2170,9 @@ export function liberarVisor() {
     window.removeEventListener('keydown', v.onKeyDown);
     window.removeEventListener('keyup', v.onKeyUp);
     window.removeEventListener('blur', v.onBlur);
+    window.removeEventListener('resize', v.onResize);
+    document.removeEventListener('fullscreenchange', v.onPantalla);
+    if (document.fullscreenElement === raiz) document.exitFullscreen?.();
     d.modelos.forEach(m => liberarObjeto(m.group));
     d.clash.cancelar = true;
     v.selMat?.dispose();
@@ -2176,6 +2187,7 @@ export function liberarVisor() {
     v = null;
     raiz = null;
     d = estadoVacio();
+    ui = uiInicial();
 }
 
 async function cargarLibrerias() {
@@ -2203,53 +2215,200 @@ async function cargarLibrerias() {
 // ---------------------------------------------------------------------
 function plantilla() {
     const pin = (lado) => `<button type="button" data-acc="fijar" data-lado="${lado}" class="vz-pin text-slate-400 hover:text-sky-700 px-1" title="Fijar panel (no se oculta)"><i class="fa-solid fa-thumbtack"></i></button>`;
+    const pest = (lado, k, icono, t) => `<button type="button" data-acc="pestana" data-lado="${lado}" data-k="${k}" class="vz-pest"><i class="fa-solid ${icono}"></i> ${t}</button>`;
+    const bpest = (k, icono, t) => `<button type="button" data-acc="pestana-abajo" data-k="${k}" class="vz-pest"><i class="fa-solid ${icono}"></i> ${t}</button>`;
     return `
-    <div class="card p-3 mb-3 vz-lateral">
+    <div class="card p-2 mb-2 vz-lateral" id="vz-barra-card">
         <div class="flex flex-wrap items-center gap-2" id="vz-barra"></div>
     </div>
     <div id="vz-cuerpo">
-        <div id="vz-nube" class="vz-lateral"></div>
-        <div id="vz-zona" class="relative flex gap-3 overflow-hidden" style="height: calc(100vh - 190px); min-height: 360px;">
+        <div id="vz-zona" class="relative flex gap-2 overflow-hidden" style="height: calc(100vh - 170px); min-height: 420px;">
             <div class="vz-dock vz-izq vz-lateral" data-lado="izq">
-                <div class="vz-dock-card card p-3 flex flex-col">
-                    <div class="flex items-center justify-between mb-2 gap-1">
-                        <h3 class="text-sm font-semibold flex-1">Modelos</h3>
-                        <button type="button" data-acc="abrir" class="text-xs px-2 py-1 bg-sky-600 text-white rounded hover:bg-sky-700"><i class="fa-solid fa-plus"></i> Agregar .glb</button>
-                        ${pin('izq')}
+                <div class="vz-dock-card card p-2 flex flex-col relative">
+                    <div class="flex items-center gap-1 mb-2 vz-pests">
+                        ${pest('izq', 'arbol', 'fa-sitemap', 'Árbol')}${pest('izq', 'nube', 'fa-cloud', 'Modelos del proyecto')}
+                        <span class="flex-1"></span>${pin('izq')}
                     </div>
-                    <input id="vz-buscar" type="search" class="inp text-xs mb-2" placeholder="Buscar elemento (id, familia, tipo)…">
-                    <div id="vz-arbol" class="text-xs overflow-auto flex-1 min-h-0 select-none"></div>
+                    <div class="vz-tab flex-1 min-h-0 flex flex-col" data-lado="izq" data-k="arbol">
+                        <div class="flex gap-1 mb-2">
+                            <input id="vz-buscar" type="search" class="inp text-xs flex-1" placeholder="Buscar elemento (id, familia, tipo)…">
+                            <button type="button" data-acc="abrir" class="text-xs px-2 py-1 border border-slate-300 rounded hover:bg-slate-50 whitespace-nowrap" title="Abrir un .glb de tu equipo solo en este navegador (no se sube ni se comparte)"><i class="fa-solid fa-file-import"></i> Archivo local</button>
+                        </div>
+                        <div id="vz-arbol" class="text-xs overflow-auto flex-1 min-h-0 select-none"></div>
+                    </div>
+                    <div class="vz-tab flex-1 min-h-0 overflow-auto" data-lado="izq" data-k="nube"><div id="vz-nube"></div></div>
+                    <div class="vz-ancho" data-lado="izq" title="Arrastra para cambiar el ancho"></div>
                 </div>
-                <div class="vz-asa" data-acc="asa" data-lado="izq" title="Árbol de modelos (pasa el mouse para abrir)"><span><i class="fa-solid fa-sitemap"></i></span></div>
+                <div class="vz-asa" data-acc="asa" data-lado="izq" title="Árbol y modelos (pasa el mouse para abrir)"><span><i class="fa-solid fa-sitemap"></i></span></div>
             </div>
-            <div id="vz-lienzo" class="card relative overflow-hidden flex-1 min-w-0 h-full" style="padding: 0;">
-                <div id="vz-vacio" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
-                    <i class="fa-solid fa-cube text-4xl text-slate-300 mb-3"></i>
-                    <p class="text-sm font-semibold">Abre los modelos del proyecto con <i class="fa-solid fa-cloud"></i> Modelos del proyecto</p>
-                    <p class="text-xs text-slate-500 mt-1">o arrastra aquí archivos .glb de tu equipo (también con <b>Agregar .glb</b> en el panel de la izquierda): esos se abren solo en tu navegador, no se suben.</p>
-                    <p class="text-xs text-slate-400 mt-1">Al salir de esta pestaña se liberan los modelos.</p>
+            <div id="vz-centro" class="flex flex-col flex-1 min-w-0 h-full">
+                <div id="vz-lienzo" class="card relative overflow-hidden flex-1 min-h-0" style="padding: 0;">
+                    <div id="vz-vacio" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
+                        <i class="fa-solid fa-cube text-4xl text-slate-300 mb-3"></i>
+                        <p class="text-sm font-semibold">Abre los modelos del proyecto</p>
+                        <button type="button" data-acc="nube" class="pointer-events-auto mt-2 text-xs px-3 py-1.5 rounded text-white" style="background: var(--struct);"><i class="fa-solid fa-cloud"></i> Modelos del proyecto</button>
+                        <p class="text-xs text-slate-500 mt-3">o arrastra aquí archivos .glb de tu equipo: esos se abren solo en tu navegador, no se suben.</p>
+                    </div>
+                    <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
+                    <div id="vz-cargando" class="absolute top-2 left-1/2 -translate-x-1/2 hidden text-xs px-3 py-1.5 rounded shadow" style="background: var(--struct); color: var(--on-struct);"></div>
+                    <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · Tab paneles</div>
                 </div>
-                <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
-                <div id="vz-cargando" class="absolute top-2 left-1/2 -translate-x-1/2 hidden text-xs px-3 py-1.5 rounded shadow" style="background: var(--struct); color: var(--on-struct);"></div>
-                <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · Tab paneles</div>
+                <div id="vz-divisor" class="vz-lateral" title="Arrastra para cambiar el alto de la tabla"></div>
+                <div id="vz-abajo" class="card flex flex-col vz-lateral" style="padding: 0;">
+                    <div class="flex items-center gap-1 px-2 pt-1 vz-pests">
+                        ${bpest('detalle', 'fa-table-list', 'Detalle')}${bpest('resumen', 'fa-table', 'Resumen')}${bpest('choques', 'fa-burst', 'Choques')}${bpest('datos', 'fa-circle-info', 'Datos de los modelos')}
+                        <span class="flex-1"></span>
+                        <button type="button" data-acc="plegar-abajo" class="text-slate-400 hover:text-slate-700 px-1" id="vz-plegar-abajo"></button>
+                    </div>
+                    <div id="vz-abajo-cuerpo" class="flex-1 min-h-0 overflow-auto p-2 text-xs">
+                        <div class="vz-btab" data-k="aud"><div id="vz-aud-tabla"></div></div>
+                        <div class="vz-btab" data-k="choques"><div id="vz-cl-resultados"></div></div>
+                        <div class="vz-btab" data-k="datos"><div id="vz-meta"></div></div>
+                    </div>
+                </div>
             </div>
             <div class="vz-dock vz-der vz-lateral" data-lado="der">
-                <div class="vz-asa" data-acc="asa" data-lado="der" title="Propiedades (pasa el mouse para abrir)"><span><i class="fa-solid fa-list-ul"></i></span></div>
-                <div class="vz-dock-card card p-3 flex flex-col">
-                    <div class="flex items-center justify-between mb-2 gap-1">
-                        <h3 class="text-sm font-semibold flex-1">Propiedades</h3>
-                        ${pin('der')}
+                <div class="vz-asa" data-acc="asa" data-lado="der" title="Propiedades, auditoría y choques (pasa el mouse para abrir)"><span><i class="fa-solid fa-list-ul"></i></span></div>
+                <div class="vz-dock-card card p-2 flex flex-col relative">
+                    <div class="flex items-center gap-1 mb-2 vz-pests">
+                        ${pest('der', 'prop', 'fa-list-ul', 'Propiedades')}${pest('der', 'aud', 'fa-palette', 'Auditoría')}${pest('der', 'clash', 'fa-burst', 'Choques')}
+                        <span class="flex-1"></span>${pin('der')}
                     </div>
-                    <div id="vz-panel" class="overflow-auto flex-1 min-h-0"></div>
+                    <div class="vz-tab flex-1 min-h-0 flex flex-col" data-lado="der" data-k="prop"><div id="vz-panel" class="overflow-auto flex-1 min-h-0"></div></div>
+                    <div class="vz-tab flex-1 min-h-0 overflow-auto" data-lado="der" data-k="aud"><div id="vz-aud"></div></div>
+                    <div class="vz-tab flex-1 min-h-0 overflow-auto" data-lado="der" data-k="clash"><div id="vz-clash"></div></div>
+                    <div class="vz-ancho" data-lado="der" title="Arrastra para cambiar el ancho"></div>
                 </div>
             </div>
         </div>
-        <div id="vz-aud" class="vz-lateral"></div>
-        <div id="vz-clash" class="vz-lateral"></div>
-        <div class="card p-3 mt-3 vz-lateral" id="vz-meta"></div>
     </div>
     <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">
     <input type="file" id="vz-subir" accept=".glb" multiple class="hidden">`;
+}
+
+// ---------------------------------------------------------------------
+// Distribución en una sola pantalla (2026-12-10): pestañas en los paneles
+// laterales, panel inferior con divisor arrastrable y pantalla completa.
+// Se recuerda en este navegador: pestañas, anchos y alto del panel inferior.
+// El panel inferior empieza plegado en pantallas bajas (< 800 px).
+// ---------------------------------------------------------------------
+const UI_LS = 'visor_ui_v1';
+function uiInicial() {
+    let g = {};
+    try { g = JSON.parse(localStorage.getItem(UI_LS) || '{}') || {}; } catch (e) { g = {}; }
+    return {
+        izq: g.izq === 'nube' ? 'nube' : 'arbol',
+        der: 'prop',
+        abajo: ['detalle', 'resumen', 'choques', 'datos'].includes(g.abajo) ? g.abajo : 'datos',
+        alto: Number(g.alto) >= 0.15 && Number(g.alto) <= 0.8 ? Number(g.alto) : 0.35,
+        anchoIzq: Number(g.anchoIzq) >= 240 ? Number(g.anchoIzq) : 320,
+        anchoDer: Number(g.anchoDer) >= 240 ? Number(g.anchoDer) : 360,
+        plegado: window.innerHeight < 800
+    };
+}
+let ui = uiInicial();
+function guardarUi() {
+    try { localStorage.setItem(UI_LS, JSON.stringify({ izq: ui.izq, abajo: ui.abajo, alto: ui.alto, anchoIzq: ui.anchoIzq, anchoDer: ui.anchoDer })); } catch (e) { /* sin almacenamiento */ }
+}
+
+function aplicarPestanas() {
+    if (!raiz) return;
+    raiz.querySelectorAll('.vz-tab').forEach(t => t.classList.toggle('hidden', t.dataset.k !== ui[t.dataset.lado]));
+    raiz.querySelectorAll('[data-acc="pestana"]').forEach(b => b.classList.toggle('vz-pest-on', b.dataset.k === ui[b.dataset.lado]));
+    raiz.querySelectorAll('[data-acc="pestana-abajo"]').forEach(b => b.classList.toggle('vz-pest-on', !ui.plegado && b.dataset.k === ui.abajo));
+    const bt = ui.abajo === 'detalle' || ui.abajo === 'resumen' ? 'aud' : ui.abajo;
+    raiz.querySelectorAll('.vz-btab').forEach(t => t.classList.toggle('hidden', t.dataset.k !== bt));
+    raiz.querySelector('.vz-izq .vz-dock-card').style.width = `${ui.anchoIzq}px`;
+    raiz.querySelector('.vz-der .vz-dock-card').style.width = `${ui.anchoDer}px`;
+    const abajo = raiz.querySelector('#vz-abajo');
+    abajo.style.height = ui.plegado ? 'auto' : `${Math.round(ui.alto * 100)}%`;
+    raiz.querySelector('#vz-abajo-cuerpo').classList.toggle('hidden', ui.plegado);
+    raiz.querySelector('#vz-divisor').classList.toggle('vz-oculto', ui.plegado);
+    const bp = raiz.querySelector('#vz-plegar-abajo');
+    bp.innerHTML = `<i class="fa-solid ${ui.plegado ? 'fa-chevron-up' : 'fa-chevron-down'}"></i>`;
+    bp.title = ui.plegado ? 'Mostrar la tabla' : 'Plegar la tabla';
+    medirAbajo();
+}
+/** Alto útil del panel inferior (para que la tabla tenga su propio scroll con encabezado fijo). */
+function medirAbajo() {
+    const c = raiz?.querySelector('#vz-abajo-cuerpo');
+    if (c && !ui.plegado) c.style.setProperty('--vz-alto', `${c.clientHeight}px`);
+}
+
+function mostrarPestana(lado, k, { fijar = false, abrir = false } = {}) {
+    if (!raiz) return;
+    ui[lado] = k;
+    if (lado === 'izq') guardarUi();
+    if (lado === 'der' && k === 'aud' && !d.aud.abierta) { d.aud.abierta = true; if (d.aud.plantillas === null) cargarPlantillas(); dibujarAuditoria(); dibujarBarra(); }
+    if (lado === 'der' && k === 'clash' && !d.clash.abierta) { d.clash.abierta = true; dibujarClash(); dibujarBarra(); }
+    if (lado === 'izq' && k === 'nube' && d.nube.lista == null && !d.nube.cargando) cargarNube();
+    const dock = raiz.querySelector(`.vz-${lado}`);
+    if (fijar && dock && !dock.classList.contains('fijo')) {
+        try { localStorage.setItem(`visor_fijar_${lado}`, '1'); } catch (e) { /* sin almacenamiento */ }
+        aplicarDocks();
+    } else if (abrir && dock && !dock.classList.contains('fijo')) dock.classList.add('abierto');
+    aplicarPestanas();
+}
+function mostrarAbajo(k) {
+    if (!raiz) return;
+    ui.abajo = k; ui.plegado = false;
+    if (k === 'detalle' || k === 'resumen') { d.aud.tabla = k; dibujarAudTabla(); }
+    guardarUi();
+    aplicarPestanas();
+}
+
+/** Alto del visor = lo que queda de la ventana (una sola pantalla, sin scroll de página). */
+function ajustarAlto() {
+    const zona = raiz?.querySelector('#vz-zona');
+    if (!zona) return;
+    const r = zona.getBoundingClientRect();
+    const top = document.fullscreenElement === raiz ? r.top : r.top + window.scrollY;
+    const h = Math.max(420, Math.floor(window.innerHeight - top - (document.fullscreenElement === raiz ? 10 : 20)));
+    if (zona.style.height !== `${h}px`) zona.style.height = `${h}px`;
+    medirAbajo();
+}
+
+function alternarPantallaCompleta() {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else raiz?.requestFullscreen?.().catch(() => toast('El navegador no permitió la pantalla completa'));
+}
+
+/** Divisor del panel inferior y bordes de los paneles laterales: arrastrar para cambiar tamaño. */
+function conectarTamanos() {
+    const div = raiz.querySelector('#vz-divisor');
+    div.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        div.setPointerCapture(e.pointerId);
+        const centro = raiz.querySelector('#vz-centro').getBoundingClientRect();
+        const mover = (ev) => {
+            ui.alto = Math.min(0.8, Math.max(0.15, (centro.bottom - ev.clientY) / centro.height));
+            raiz.querySelector('#vz-abajo').style.height = `${Math.round(ui.alto * 100)}%`;
+            medirAbajo();
+        };
+        const fin = () => { div.removeEventListener('pointermove', mover); div.removeEventListener('pointerup', fin); guardarUi(); ajustarTamano(); };
+        div.addEventListener('pointermove', mover);
+        div.addEventListener('pointerup', fin);
+    });
+    raiz.querySelectorAll('.vz-ancho').forEach(h => {
+        h.addEventListener('pointerdown', e => {
+            e.preventDefault(); e.stopPropagation();
+            h.setPointerCapture(e.pointerId);
+            const lado = h.dataset.lado;
+            const card = h.closest('.vz-dock-card');
+            const dock = h.closest('.vz-dock');
+            dock.classList.add('vz-redim');
+            const r = card.getBoundingClientRect();
+            const max = Math.max(300, Math.round(window.innerWidth * 0.6));
+            const mover = (ev) => {
+                const w = Math.round(Math.min(max, Math.max(240, lado === 'izq' ? ev.clientX - r.left : r.right - ev.clientX)));
+                card.style.width = `${w}px`;
+                ui[lado === 'izq' ? 'anchoIzq' : 'anchoDer'] = w;
+            };
+            const fin = () => { h.removeEventListener('pointermove', mover); h.removeEventListener('pointerup', fin); dock.classList.remove('vz-redim'); guardarUi(); ajustarTamano(); };
+            h.addEventListener('pointermove', mover);
+            h.addEventListener('pointerup', fin);
+        });
+    });
 }
 
 // Paneles laterales: ocultos por defecto, se abren al pasar el mouse por su
@@ -2271,7 +2430,7 @@ function conectarDocks() {
     raiz.querySelectorAll('.vz-dock').forEach(dock => {
         let t = null;
         const cerrar = () => {
-            if (dock.classList.contains('fijo') || dock.matches(':hover')) return;
+            if (dock.classList.contains('fijo') || dock.classList.contains('vz-redim') || dock.matches(':hover')) return;
             const act = document.activeElement;
             if (act && dock.contains(act) && act.tagName === 'INPUT' && act.type !== 'checkbox') return;
             dock.classList.remove('abierto');
@@ -2293,7 +2452,7 @@ function dibujarBarra() {
         `<button type="button" data-acc="${acc}" ${dis} ${extra} title="${titulo}" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid ${icono}"></i> ${texto}</button>`;
     el.innerHTML = `
         <span class="text-sm font-semibold mr-1"><i class="fa-solid fa-cube"></i> Visor 3D</span>
-        <button type="button" data-acc="nube" title="Modelos guardados del proyecto: abrir, subir o reemplazar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${d.nube.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : ''}><i class="fa-solid fa-cloud"></i> Modelos del proyecto</button>
+        <button type="button" data-acc="nube" title="Modelos guardados del proyecto: abrir, subir o reemplazar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-cloud"></i> Modelos del proyecto</button>
         <span class="w-px h-5 bg-slate-200 mx-1"></span>
         <label class="text-xs flex items-center gap-1">Nivel
             <select id="vz-filtro-nivel" class="inp text-xs" style="width:auto" ${dis}>
@@ -2315,8 +2474,11 @@ function dibujarBarra() {
         ${btn('mostrar-todo', 'fa-eye', 'Mostrar todo', 'Mostrar todos los elementos y quitar el filtro de nivel')}
         <span class="w-px h-5 bg-slate-200 mx-1"></span>
         ${btn('auditoria', 'fa-palette', 'Auditoría', 'Colorear por parámetro, tabla con metrados y CSV', d.aud.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}
-        ${btn('choques', 'fa-burst', 'Choques', 'Detección de interferencias por geometría', d.clash.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}`;
+        ${btn('choques', 'fa-burst', 'Choques', 'Detección de interferencias por geometría', d.clash.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}
+        <span class="flex-1"></span>
+        <button type="button" data-acc="pantalla" title="${document.fullscreenElement ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa: solo el visor'}" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid ${document.fullscreenElement ? 'fa-compress' : 'fa-expand'}"></i> ${document.fullscreenElement ? 'Salir' : 'Pantalla completa'}</button>`;
     el.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+    requestAnimationFrame(ajustarAlto);   // la barra puede ocupar una o dos filas
 }
 
 // ---------------------------------------------------------------------
@@ -2699,6 +2861,11 @@ function registrarModelo(gltf, file, ms, extra = {}) {
 
     d.modelos.push(modelo);
     d.abiertos.add(`m${id}`);
+    if (d.modelos.length === 1) {            // primer modelo: se recoge el panel de modelos (si no está fijo)
+        const dock = raiz.querySelector('.vz-izq');
+        if (dock && !dock.classList.contains('fijo') && !dock.matches(':hover')) dock.classList.remove('abierto');
+        if (ui.izq === 'nube') mostrarPestana('izq', 'arbol');
+    }
     aplicarAuditoria();   // colorea también el modelo nuevo si hay auditoría activa (y aplica visibilidad)
     raiz.querySelector('#vz-vacio')?.classList.add('hidden');
     v.radio = Math.max(cajaVisible().getSize(new T.Vector3()).length() / 2, 1);
@@ -3232,6 +3399,10 @@ function conectarEventos() {
     window.addEventListener('keydown', v.onKeyDown);
     window.addEventListener('keyup', v.onKeyUp);
     window.addEventListener('blur', v.onBlur);
+    v.onResize = () => ajustarAlto();
+    v.onPantalla = () => { raiz?.classList.toggle('vz-fs', document.fullscreenElement === raiz); dibujarBarra(); ajustarAlto(); ajustarTamano(); };
+    window.addEventListener('resize', v.onResize);
+    document.addEventListener('fullscreenchange', v.onPantalla);
 
     // Botones (delegación)
     raiz.addEventListener('click', e => {
@@ -3239,6 +3410,10 @@ function conectarEventos() {
         if (b && raiz.contains(b)) {
             const acc = b.dataset.acc;
             if (acc === 'abrir') return archivo.click();
+            if (acc === 'pestana') return mostrarPestana(b.dataset.lado, b.dataset.k);
+            if (acc === 'pestana-abajo') return ui.abajo === b.dataset.k && !ui.plegado ? (ui.plegado = true, aplicarPestanas()) : mostrarAbajo(b.dataset.k);
+            if (acc === 'plegar-abajo') { ui.plegado = !ui.plegado; return aplicarPestanas(); }
+            if (acc === 'pantalla') return alternarPantallaCompleta();
             if (acc === 'fijar') {
                 const lado = b.dataset.lado;
                 try { localStorage.setItem(`visor_fijar_${lado}`, leerFijo(lado) ? '0' : '1'); } catch (er) { /* sin almacenamiento */ }
@@ -3278,12 +3453,12 @@ function conectarEventos() {
             if (el) seleccionar(el, { desdeArbol: true, sumar: e.ctrlKey || e.metaKey });
         }
     });
-    raiz.querySelector('#vz-clash').addEventListener('dblclick', e => {
+    raiz.querySelector('#vz-cl-resultados').addEventListener('dblclick', e => {
         const fila = e.target.closest('[data-cl]');
         if (fila) verChoque(Number(fila.dataset.cl), true);
     });
     // Tabla de auditoría: doble clic encuadra; Enter guarda el nombre de plantilla
-    raiz.querySelector('#vz-aud').addEventListener('dblclick', e => {
+    raiz.querySelector('#vz-aud-tabla').addEventListener('dblclick', e => {
         const fila = e.target.closest('[data-el]');
         const el = fila && buscarElemento(fila.dataset.el);
         if (el) seleccionar(el, { encajarSel: true, desdeArbol: true });
@@ -3382,6 +3557,6 @@ function ocultarSeleccion() {
 function alternarPaneles() {
     d.panelesOcultos = !d.panelesOcultos;
     raiz.querySelectorAll('.vz-lateral').forEach(p => p.classList.toggle('hidden', d.panelesOcultos));
-    raiz.querySelector('#vz-zona').style.height = d.panelesOcultos ? 'calc(100vh - 110px)' : 'calc(100vh - 190px)';
+    ajustarAlto();
     ajustarTamano();
 }

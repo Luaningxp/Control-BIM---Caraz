@@ -725,7 +725,7 @@ html.dark .vz-sel { background: rgba(251, 191, 36, 0.18); }
 /* Visor 3D: paneles laterales (árbol y propiedades) que se abren al pasar el mouse */
 .vz-dock { display: flex; height: 100%; flex-shrink: 0; }
 .vz-dock-card { width: 20rem; height: 100%; min-height: 0; }
-.vz-asa { display: none; width: 22px; align-items: center; justify-content: center; cursor: pointer; }
+.vz-asa { display: none; width: 22px; align-items: flex-start; padding-top: 3rem; justify-content: center; cursor: pointer; }
 .vz-asa > span {
     display: flex; align-items: center; justify-content: center;
     width: 22px; height: 72px; font-size: 11px;
@@ -744,3 +744,22 @@ html.dark .vz-sel { background: rgba(251, 191, 36, 0.18); }
 .vz-pin i { transform: rotate(45deg); transition: transform .15s; }
 .vz-pin.vz-pin-on i { transform: rotate(0deg); }
 @media (max-width: 640px) { .vz-dock-card { width: min(20rem, 85vw); } }
+
+/* Visor 3D en una sola pantalla (2026-12-10): pestañas, panel inferior y pantalla completa */
+.vz-pests { border-bottom: 1px solid var(--border-card, #e2e8f0); }
+.vz-pest { font-size: 11px; padding: 4px 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted, #64748b); white-space: nowrap; }
+.vz-pest:hover { color: var(--text-strong, #0f172a); }
+.vz-pest.vz-pest-on { border-bottom-color: var(--accent); color: var(--text-strong, #0f172a); font-weight: 600; }
+.vz-ancho { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
+.vz-izq .vz-ancho { right: -3px; }
+.vz-der .vz-ancho { left: -3px; }
+.vz-ancho:hover, .vz-redim .vz-ancho { background: var(--accent-ring, rgba(251, 191, 36, .35)); }
+#vz-divisor { height: 8px; flex-shrink: 0; cursor: row-resize; position: relative; }
+#vz-divisor::after { content: ''; position: absolute; left: 50%; top: 3px; width: 40px; height: 2px; margin-left: -20px; border-radius: 2px; background: var(--border-input, #cbd5e1); }
+#vz-divisor:hover::after { background: var(--accent); }
+#vz-divisor.vz-oculto { height: 6px; cursor: default; }
+#vz-divisor.vz-oculto::after { display: none; }
+#vz-abajo { flex-shrink: 0; min-height: 0; }
+#vz-abajo-cuerpo .vz-scroll { max-height: max(8rem, calc(var(--vz-alto, 320px) - 90px)); }
+.vz-raiz.vz-fs { background: var(--bg-body); padding: .5rem; overflow: hidden; }
+.vz-raiz.vz-fs #vz-barra-card { margin-bottom: .5rem; }
