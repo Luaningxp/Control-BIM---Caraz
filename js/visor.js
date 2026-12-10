@@ -7,9 +7,9 @@
 //  - Nodos: raíz -> Nivel -> Categoría -> elemento (con nombre en cada nodo).
 //    Cada elemento puede tener varias mallas hijas (una por material) y los
 //    repetidos comparten malla.
-//  - node.extras del elemento (= object.userData):
-//      { id, uid, cat, fam, tipo, nivel, params: { ... } }
-//  - scene.extras: { archivo, fecha_export, version_addin, parametros: [...] }
+//  - node.extras del elemento (= object.userData), metrados opcionales en m², m, m³:
+//      { id, uid, cat, fam, tipo, nivel, params: { ... }, metrados: { area, longitud, volumen } }
+//  - scene.extras: { archivo, modelo_id, fecha_export, version_addin, parametros: [...] }
 //
 // Reglas del visor:
 //  - Federado: varios .glb a la vez. Árbol Modelo -> Nivel -> Categoría -> elemento.
@@ -33,9 +33,11 @@
 //    { b, id } para ocultar (setVisibleAt) y resaltar (setColorAt). El clic usa
 //    three-mesh-bvh. Mientras la cámara se mueve se dibuja a resolución ×1.
 //  - three.js se descarga solo al abrir esta pestaña (import map en index.html).
+//  - Auditoría (2026-12-10): colorear por parámetro, tablas con metrados, CSV y
+//    plantillas (ver la sección AUDITORÍA EN EL VISOR más abajo).
 // =====================================================================
-import { state } from './db.js';
-import { escapeHtml, toast } from './utils.js';
+import { state, supabaseClient } from './db.js';
+import { escapeHtml, toast, nombreFormateado } from './utils.js';
 import { colorTema } from './tema.js';
 
 const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/';
@@ -46,6 +48,791 @@ let T = null;            // módulo three
 let libs = null;         // { CameraControls, GLTFLoader, DRACOLoader, MeshoptDecoder }
 let v = null;            // motor del visor (renderer, escena, cámara...); null = liberado
 let raiz = null;         // nodo DOM del visor (se conserva entre re-render de la misma pestaña)
+
+// =====================================================================
+// AUDITORÍA EN EL VISOR (2026-12-10)
+//  - Colorear por un parámetro (o categoría, familia, tipo, nivel) en los
+//    modelos elegidos (ninguno marcado = todos). Tres modos:
+//      automático (todos los valores, color de paleta editable),
+//      por selección (se marcan los valores que se quieren y su color),
+//      por rangos numéricos (desde / hasta / color).
+//  - El resto (lo que no tiene color) se ve normal, transparente u oculto.
+//    Transparente = copia "fantasma" de cada lote con un material gris
+//    translúcido; comparte la geometría del lote (no ocupa memoria extra).
+//  - Tablas: Detalle (un elemento por fila) y Resumen (por valor o rango) con
+//    metrados. Metrados: extras.metrados { area, longitud, volumen } que escribe
+//    el add-in (BuiltInParameter, no depende del idioma de Revit) y, si no
+//    vienen, los parámetros Área/Area, Longitud/Length, Volumen/Volume.
+//    Las tablas cuentan solo lo coloreado y visible (casillas + filtro de nivel).
+//  - CSV: UTF-8 con BOM, separador coma, punto decimal.
+//  - Plantillas en Supabase (sql/027_visor_plantillas.sql): crear = todos menos
+//    visitante; editar y eliminar = su autor o un admin. Recuerdan los modelos
+//    por scene.extras.modelo_id (UniqueId de ProjectInformation) o por el
+//    nombre del archivo Revit.
+// =====================================================================
+const AUD_ESPECIALES = { _cat: 'Categoría', _fam: 'Familia', _tipo: 'Tipo', _nivel: 'Nivel' };
+const AUD_VACIO = '(vacío)';
+const AUD_COLOR_VACIO = '#dc2626';
+const AUD_PALETA = ['#2563eb', '#16a34a', '#f59e0b', '#9333ea', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#4f46e5', '#0d9488', '#c026d3', '#ca8a04'];
+const AUD_MAX_VALORES = 300;      // valores listados en el panel (el coloreo usa todos)
+const AUD_MAX_FILAS = 200;        // filas del Detalle antes de "ver más" (el CSV lleva todas)
+const AUD_ALIAS = {
+    area: ['area', 'areadesuperficie', 'surfacearea'],
+    longitud: ['longitud', 'length', 'largo'],
+    volumen: ['volumen', 'volume']
+};
+
+function audVacia() {
+    return {
+        abierta: false,
+        modelos: new Set(),        // ids de modelos marcados (vacío = todos)
+        parametro: '',             // '' = sin colorear
+        modo: 'auto',              // auto | seleccion | rangos
+        colores: new Map(),        // valor -> #hex
+        marcados: new Set(),       // modo selección
+        excluidos: new Set(),      // modo automático (desmarcados)
+        rangos: [],                // [{ desde, hasta, color }]
+        resto: 'transparente',     // normal | transparente | oculto
+        columnas: [],              // parámetros extra en la tabla
+        tabla: 'detalle',
+        filas: AUD_MAX_FILAS,
+        filtroValores: '',
+        plantillas: null,          // null = sin cargar
+        errorPlantillas: '',
+        plantillaSel: '',
+        guardandoComo: false,
+        orden: new Map()           // clave de grupo -> posición
+    };
+}
+
+function audActiva() { return !!d.aud?.parametro; }
+
+function hexAleatorio(i) {
+    if (i < AUD_PALETA.length) return AUD_PALETA[i];
+    const c = new T.Color().setHSL(((i * 137.508) % 360) / 360, 0.62, 0.48, T.SRGBColorSpace);
+    return '#' + c.getHexString(T.SRGBColorSpace);
+}
+
+function normClave(k) { return String(k).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+/** Número desde un valor de Revit: 12.5 · "12,5" · "1.234,5 m²" · "1,234.5". null si no hay número. */
+function aNumero(x) {
+    if (typeof x === 'number') return isFinite(x) ? x : null;
+    if (x == null) return null;
+    const m = String(x).replace(/\s/g, '').match(/-?\d[\d.,]*/);
+    if (!m) return null;
+    let t = m[0].replace(/[.,]$/, '');
+    const p = t.lastIndexOf('.'), c = t.lastIndexOf(',');
+    if (p >= 0 && c >= 0) t = p > c ? t.replace(/,/g, '') : t.replace(/\./g, '').replace(',', '.');
+    else if (c >= 0) t = (t.match(/,/g).length > 1) ? t.replace(/,/g, '') : t.replace(',', '.');
+    else if ((t.match(/\./g) || []).length > 1) t = t.replace(/\./g, '');
+    const n = parseFloat(t);
+    return isFinite(n) ? n : null;
+}
+
+function metradosDe(el) {
+    if (el.met) return el.met;
+    const u = el.obj.userData || {};
+    const m = u.metrados && typeof u.metrados === 'object' ? u.metrados : {};
+    const res = { area: aNumero(m.area), longitud: aNumero(m.longitud), volumen: aNumero(m.volumen) };
+    if ((res.area == null || res.longitud == null || res.volumen == null) && u.params && typeof u.params === 'object') {
+        const porClave = new Map(Object.entries(u.params).map(([k, val]) => [normClave(k), val]));
+        Object.keys(AUD_ALIAS).forEach(k => {
+            if (res[k] != null) return;
+            for (const a of AUD_ALIAS[k]) if (porClave.has(a)) { res[k] = aNumero(porClave.get(a)); if (res[k] != null) break; }
+        });
+    }
+    el.met = res;
+    return res;
+}
+
+function textoValor(x) {
+    if (x == null) return '';
+    if (typeof x === 'object') return JSON.stringify(x);
+    return String(x).trim();
+}
+
+function valorDe(el, p) {
+    const u = el.obj.userData || {};
+    let x;
+    if (p === '_cat') x = u.cat ?? el.cat;
+    else if (p === '_fam') x = u.fam;
+    else if (p === '_tipo') x = u.tipo;
+    else if (p === '_nivel') x = el.nivel;
+    else x = u.params?.[p];
+    const s = textoValor(x);
+    return s === '' ? AUD_VACIO : s;
+}
+
+function etiquetaParam(p) { return AUD_ESPECIALES[p] || p; }
+
+function modelosAud() {
+    const a = d.aud;
+    return a.modelos.size ? d.modelos.filter(m => a.modelos.has(m.id)) : d.modelos;
+}
+
+function clavesParametros(lista) {
+    const s = new Set();
+    lista.forEach(m => {
+        if (!m.paramKeys) {
+            m.paramKeys = new Set();
+            m.elementos.forEach(el => { const p = el.obj.userData?.params; if (p && typeof p === 'object') Object.keys(p).forEach(k => m.paramKeys.add(k)); });
+        }
+        m.paramKeys.forEach(k => s.add(k));
+    });
+    return [...s].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+}
+
+/** Valores del parámetro en los modelos elegidos: [{ valor, n, num }] ordenados. */
+function valoresAud() {
+    const a = d.aud;
+    if (!a.parametro) return [];
+    const cuenta = new Map();
+    modelosAud().forEach(m => m.elementos.forEach(el => {
+        const val = valorDe(el, a.parametro);
+        cuenta.set(val, (cuenta.get(val) || 0) + 1);
+    }));
+    return [...cuenta.entries()].map(([valor, n]) => ({ valor, n }))
+        .sort((x, y) => (x.valor === AUD_VACIO) - (y.valor === AUD_VACIO) || x.valor.localeCompare(y.valor, 'es', { numeric: true }));
+}
+
+/** Da color fijo (de paleta) a los valores que aún no tienen. */
+function asegurarColores(valores) {
+    const a = d.aud;
+    let i = a.colores.size;
+    valores.forEach(({ valor }) => {
+        if (a.colores.has(valor)) return;
+        a.colores.set(valor, valor === AUD_VACIO ? AUD_COLOR_VACIO : hexAleatorio(i++));
+    });
+}
+
+function grupoDe(el, enAlcance) {
+    const a = d.aud;
+    if (!enAlcance.has(el.modelo.id)) return null;
+    const val = valorDe(el, a.parametro);
+    if (a.modo === 'auto') return a.excluidos.has(val) ? null : { clave: val, etiqueta: val, hex: a.colores.get(val) };
+    if (a.modo === 'seleccion') return a.marcados.has(val) ? { clave: val, etiqueta: val, hex: a.colores.get(val) } : null;
+    const n = aNumero(val === AUD_VACIO ? null : val);
+    if (n == null) return null;
+    for (let i = 0; i < a.rangos.length; i++) {
+        const r = a.rangos[i];
+        const desde = aNumero(r.desde), hasta = aNumero(r.hasta);
+        if ((desde == null || n >= desde) && (hasta == null || n <= hasta) && (desde != null || hasta != null)) {
+            return { clave: `r${i}`, etiqueta: etiquetaRango(r), hex: r.color };
+        }
+    }
+    return null;
+}
+
+function etiquetaRango(r) {
+    const f = (x) => { const n = aNumero(x); return n == null ? '' : n.toLocaleString('es-PE', { maximumFractionDigits: 4 }); };
+    const de = f(r.desde), a = f(r.hasta);
+    if (de && a) return `${de} – ${a}`;
+    if (de) return `≥ ${de}`;
+    if (a) return `≤ ${a}`;
+    return '(rango vacío)';
+}
+
+// ---------------------------------------------------------------------
+// Pintar: selección (azafrán) > color de auditoría > color del material
+// ---------------------------------------------------------------------
+function colorEnLote(b, hex) {
+    const cache = b.userData.coloresAud || (b.userData.coloresAud = new Map());
+    if (cache.has(hex)) return cache.get(hex);
+    const t = new T.Color(hex).multiplyScalar(1.4);   // compensa la sombra de la luz: se parece más a la muestra
+    const base = b.material.color || new T.Color(1, 1, 1);
+    const c = new T.Color(Math.min(t.r / Math.max(base.r, 0.05), 20), Math.min(t.g / Math.max(base.g, 0.05), 20), Math.min(t.b / Math.max(base.b, 0.05), 20));
+    cache.set(hex, c);
+    return c;
+}
+
+let BLANCO = null;
+function pintar(el, sel) {
+    if (!BLANCO) BLANCO = new T.Color(1, 1, 1);
+    el.inst.forEach(({ b, id }) => b.setColorAt(id, sel ? b.userData.colorSel : el.audHex ? colorEnLote(b, el.audHex) : BLANCO));
+}
+
+/** Copia translúcida de un lote (comparte geometría). Se crea la primera vez que hace falta. */
+function fantasma(b) {
+    if (b.fantasma) return b.fantasma;
+    if (!v.matFantasma) {
+        v.matFantasma = new T.MeshStandardMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.12, depthWrite: false, roughness: 1, metalness: 0, side: T.DoubleSide });
+    }
+    const g = new T.BatchedMesh(1, 1, 1, v.matFantasma);
+    const ud = b.userData, geo = b.geometry;
+    b.userData = {};                       // userData del lote tiene referencias circulares (no se copia)
+    b.geometry = new T.BufferGeometry();   // evita clonar la geometría grande
+    try { g.copy(b); } finally { b.userData = ud; b.geometry.dispose(); b.geometry = geo; }
+    g.geometry.dispose();
+    g.geometry = geo;
+    // copy() deja las texturas del fantasma compartiendo imagen con el lote: se separan
+    ['_indirectTexture', '_matricesTexture', '_colorsTexture'].forEach(k => {
+        const tx = g[k];
+        if (!tx) return;
+        const t = tx.clone();
+        t.source = new (T.TextureSource || T.Source)({ data: tx.image.data.slice(), width: tx.image.width, height: tx.image.height });
+        t.needsUpdate = true;
+        g[k] = t;
+    });
+    g.material = v.matFantasma;
+    g.userData = { fantasma: true };
+    g.raycast = () => {};                  // no se puede elegir lo transparente
+    g.sortObjects = false;
+    g.matrixAutoUpdate = false;
+    g.renderOrder = 1;
+    if (!BLANCO) BLANCO = new T.Color(1, 1, 1);
+    const n = ud.elems.length;
+    for (let id = 0; id < n; id++) {
+        try { g.setVisibleAt(id, false); if (g._colorsTexture) g.setColorAt(id, BLANCO); } catch (e) { /* instancia libre */ }
+    }
+    b.parent.add(g);
+    b.fantasma = g;
+    return g;
+}
+
+/** Recalcula el color de cada elemento según la auditoría y vuelve a aplicar visibilidad. */
+function aplicarAuditoria() {
+    const a = d.aud;
+    const activa = audActiva();
+    const enAlcance = new Set(modelosAud().map(m => m.id));
+    a.orden = new Map();
+    if (activa) {
+        if (a.modo === 'rangos') a.rangos.forEach((r, i) => a.orden.set(`r${i}`, i));
+        else { const vals = valoresAud(); asegurarColores(vals); vals.forEach((x, i) => a.orden.set(x.valor, i)); }
+    }
+    const selSet = new Set(d.sel);
+    d.modelos.forEach(m => m.elementos.forEach(el => {
+        const g = activa ? grupoDe(el, enAlcance) : null;
+        el.audGrupo = g;
+        el.audResto = activa && !g;
+        const hex = g ? g.hex : null;
+        if (hex !== (el.audHex || null)) { el.audHex = hex; pintar(el, selSet.has(el)); }
+    }));
+    aplicarVisibilidad();
+}
+
+// ---------------------------------------------------------------------
+// Panel de auditoría
+// ---------------------------------------------------------------------
+function puedeEditarPlantilla(p) {
+    return !!p && !state.isVisitante && (state.isAdmin || (p.creado_por && p.creado_por === state.currentUser?.id));
+}
+
+function dibujarAuditoria() {
+    const cont = raiz?.querySelector('#vz-aud');
+    if (!cont) return;
+    const a = d.aud;
+    if (!a.abierta || !d.modelos.length) { cont.innerHTML = ''; return; }
+    const lista = modelosAud();
+    const claves = clavesParametros(lista);
+    const opt = (val, txt) => `<option value="${escapeHtml(val)}" ${a.parametro === val ? 'selected' : ''}>${escapeHtml(txt)}</option>`;
+    const radio = (val, txt) => `<label class="flex items-center gap-1"><input type="radio" name="vz-aud-modo" value="${val}" ${a.modo === val ? 'checked' : ''}> ${txt}</label>`;
+    const parametroFuera = a.parametro && !AUD_ESPECIALES[a.parametro] && !claves.includes(a.parametro);
+    cont.innerHTML = `<div class="card p-3 mt-3">
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-palette"></i> Auditoría · colorear y tabla</h3>
+            <div id="vz-aud-plantillas" class="flex flex-wrap items-center gap-1">${htmlPlantillas()}</div>
+            <button type="button" data-acc="aud-cerrar" class="text-slate-400 hover:text-slate-700 px-1" title="Cerrar el panel (los colores se mantienen)"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="flex flex-wrap gap-4 items-start">
+            <div class="text-xs space-y-3" style="width: 22rem; max-width: 100%;">
+                <div>
+                    <div class="font-semibold mb-1">1 · Modelos <span class="font-normal text-slate-400">(ninguno marcado = todos)</span></div>
+                    ${d.modelos.map(m => `<label class="flex items-center gap-1 py-0.5"><input type="checkbox" class="vz-aud-modelo" value="${m.id}" ${a.modelos.has(m.id) ? 'checked' : ''}> <span class="truncate" title="${escapeHtml(m.archivo)}">${escapeHtml(m.archivo)}</span></label>`).join('')}
+                </div>
+                <div>
+                    <div class="font-semibold mb-1">2 · Colorear por</div>
+                    <select id="vz-aud-param" class="inp text-xs">
+                        <option value="">— Sin colorear —</option>
+                        <optgroup label="Datos del elemento">${Object.entries(AUD_ESPECIALES).map(([k, t]) => opt(k, t)).join('')}</optgroup>
+                        <optgroup label="Parámetros">${claves.map(k => opt(k, k)).join('')}${parametroFuera ? opt(a.parametro, `${a.parametro} (no está en estos modelos)`) : ''}</optgroup>
+                    </select>
+                </div>
+                <div>
+                    <div class="font-semibold mb-1">3 · Modo</div>
+                    <div class="flex flex-wrap gap-3">${radio('auto', 'Automático')}${radio('seleccion', 'Por selección')}${radio('rangos', 'Por rangos')}</div>
+                </div>
+                <div id="vz-aud-valores">${htmlValoresAud()}</div>
+                <div>
+                    <div class="font-semibold mb-1">4 · El resto</div>
+                    <select id="vz-aud-resto" class="inp text-xs">
+                        <option value="normal" ${a.resto === 'normal' ? 'selected' : ''}>Normal (color del modelo)</option>
+                        <option value="transparente" ${a.resto === 'transparente' ? 'selected' : ''}>Transparente</option>
+                        <option value="oculto" ${a.resto === 'oculto' ? 'selected' : ''}>Oculto</option>
+                    </select>
+                </div>
+                <div>
+                    <div class="font-semibold mb-1">5 · Columnas extra de la tabla</div>
+                    <div class="flex flex-wrap gap-1 mb-1">${a.columnas.map((c, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100">${escapeHtml(c)} <button type="button" data-acc="aud-col-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600" title="Quitar columna"><i class="fa-solid fa-xmark"></i></button></span>`).join('') || '<span class="text-slate-400">Ninguna</span>'}</div>
+                    <select id="vz-aud-col" class="inp text-xs"><option value="">+ Agregar parámetro…</option>${claves.filter(k => !a.columnas.includes(k)).map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')}</select>
+                </div>
+                <button type="button" data-acc="aud-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.parametro ? '' : 'disabled'}><i class="fa-solid fa-eraser"></i> Quitar colores</button>
+            </div>
+            <div class="flex-1 min-w-0 text-xs" id="vz-aud-tabla" style="min-width: 20rem;">${htmlTablaAud()}</div>
+        </div>
+    </div>`;
+    cont.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+}
+
+function htmlValoresAud() {
+    const a = d.aud;
+    if (!a.parametro) return '<p class="text-slate-400">Elige qué colorear.</p>';
+    if (a.modo === 'rangos') return htmlRangosAud();
+    const vals = valoresAud();
+    asegurarColores(vals);
+    const q = a.filtroValores.trim().toLowerCase();
+    const filtrados = q ? vals.filter(x => x.valor.toLowerCase().includes(q)) : vals;
+    const marcado = (val) => a.modo === 'auto' ? !a.excluidos.has(val) : a.marcados.has(val);
+    const nMarc = vals.filter(x => marcado(x.valor)).length;
+    return `<div class="flex items-center justify-between mb-1">
+            <span class="font-semibold">Valores <span class="font-normal text-slate-400">(${nMarc} de ${vals.length} con color)</span></span>
+            <span class="flex gap-2"><button type="button" data-acc="aud-todos" class="text-sky-700 hover:underline">Todos</button><button type="button" data-acc="aud-ninguno" class="text-sky-700 hover:underline">Ninguno</button></span>
+        </div>
+        ${vals.length > 12 ? `<input id="vz-aud-filtro-val" type="search" class="inp text-xs mb-1" placeholder="Filtrar valores…" value="${escapeHtml(a.filtroValores)}">` : ''}
+        <div class="overflow-auto border border-slate-100 rounded" style="max-height: 14rem;">
+            ${filtrados.slice(0, AUD_MAX_VALORES).map(x => `<label class="flex items-center gap-1.5 px-1 py-0.5 hover:bg-slate-50">
+                <input type="checkbox" class="vz-aud-val" data-v="${escapeHtml(x.valor)}" ${marcado(x.valor) ? 'checked' : ''}>
+                <input type="color" class="vz-aud-color" data-v="${escapeHtml(x.valor)}" value="${a.colores.get(x.valor)}" style="width:1.6rem;height:1.1rem;padding:0;border:0;background:none;cursor:pointer;">
+                <span class="flex-1 truncate ${x.valor === AUD_VACIO ? 'italic text-slate-500' : ''}" title="${escapeHtml(x.valor)}">${escapeHtml(x.valor)}</span>
+                <span class="text-slate-400 tabular-nums">${x.n.toLocaleString('es-PE')}</span>
+            </label>`).join('') || '<p class="text-slate-400 p-1">Sin valores.</p>'}
+            ${filtrados.length > AUD_MAX_VALORES ? `<p class="text-slate-400 p-1">Se listan ${AUD_MAX_VALORES} de ${filtrados.length}. Filtra para ver los demás (el coloreo usa todos).</p>` : ''}
+        </div>`;
+}
+
+function htmlRangosAud() {
+    const a = d.aud;
+    const vals = valoresAud();
+    let numericos = 0, min = Infinity, max = -Infinity;
+    vals.forEach(x => { const n = aNumero(x.valor === AUD_VACIO ? null : x.valor); if (n != null) { numericos += x.n; min = Math.min(min, n); max = Math.max(max, n); } });
+    const total = vals.reduce((s, x) => s + x.n, 0);
+    const cuenta = a.rangos.map(() => 0);
+    const enAlcance = new Set(modelosAud().map(m => m.id));
+    modelosAud().forEach(m => m.elementos.forEach(el => { const g = grupoDe(el, enAlcance); if (g) cuenta[Number(g.clave.slice(1))]++; }));
+    const f = (n) => n.toLocaleString('es-PE', { maximumFractionDigits: 4 });
+    return `<div class="font-semibold mb-1">Rangos <span class="font-normal text-slate-400">(${numericos.toLocaleString('es-PE')} de ${total.toLocaleString('es-PE')} con número${numericos ? `; de ${f(min)} a ${f(max)}` : ''})</span></div>
+        <p class="text-slate-400 mb-1">Desde y hasta incluidos; vacío = sin límite. Si un valor cae en dos rangos, gana el primero.</p>
+        <table class="w-full mb-1"><tbody>
+            ${a.rangos.map((r, i) => `<tr>
+                <td class="pr-1"><input type="text" inputmode="decimal" class="inp text-xs vz-aud-rango" data-i="${i}" data-k="desde" value="${escapeHtml(r.desde ?? '')}" placeholder="desde"></td>
+                <td class="pr-1"><input type="text" inputmode="decimal" class="inp text-xs vz-aud-rango" data-i="${i}" data-k="hasta" value="${escapeHtml(r.hasta ?? '')}" placeholder="hasta"></td>
+                <td class="pr-1"><input type="color" class="vz-aud-rango" data-i="${i}" data-k="color" value="${r.color}" style="width:1.6rem;height:1.2rem;padding:0;border:0;background:none;cursor:pointer;"></td>
+                <td class="pr-1 text-right text-slate-400 tabular-nums w-10">${cuenta[i].toLocaleString('es-PE')}</td>
+                <td><button type="button" data-acc="aud-rango-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600" title="Quitar rango"><i class="fa-solid fa-xmark"></i></button></td>
+            </tr>`).join('')}
+        </tbody></table>
+        <div class="flex gap-3">
+            <button type="button" data-acc="aud-rango-mas" class="text-sky-700 hover:underline"><i class="fa-solid fa-plus"></i> Agregar rango</button>
+            ${numericos ? `<button type="button" data-acc="aud-rango-auto" class="text-sky-700 hover:underline" title="Reemplaza los rangos por 5 tramos iguales entre el mínimo y el máximo">5 rangos automáticos</button>` : ''}
+        </div>`;
+}
+
+/** Filas de la tabla: elementos coloreados y visibles por el usuario (casillas + filtro de nivel). */
+function filasAud() {
+    const a = d.aud;
+    const filas = [];
+    modelosAud().forEach(m => m.elementos.forEach(el => { if (el.audGrupo && el.userVis && pasaFiltro(el)) filas.push(el); }));
+    const idNum = (el) => { const n = Number(el.obj.userData?.id); return isFinite(n) ? n : Infinity; };
+    filas.sort((x, y) => (a.orden.get(x.audGrupo.clave) ?? 0) - (a.orden.get(y.audGrupo.clave) ?? 0) || x.modelo.id - y.modelo.id || idNum(x) - idNum(y));
+    return filas;
+}
+
+function resumenAud(filas) {
+    const grupos = new Map();
+    const tot = { n: 0, area: 0, longitud: 0, volumen: 0 };
+    filas.forEach(el => {
+        const g = el.audGrupo;
+        if (!grupos.has(g.clave)) grupos.set(g.clave, { etiqueta: g.etiqueta, hex: g.hex, n: 0, area: 0, longitud: 0, volumen: 0 });
+        const r = grupos.get(g.clave), mt = metradosDe(el);
+        r.n++; tot.n++;
+        ['area', 'longitud', 'volumen'].forEach(k => { if (mt[k] != null) { r[k] += mt[k]; tot[k] += mt[k]; } });
+    });
+    return { grupos: [...grupos.values()], tot };
+}
+
+const fmtMet = (n) => n == null ? '—' : n.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function htmlTablaAud() {
+    const a = d.aud;
+    if (!a.parametro) return '<p class="text-slate-400 p-2">Elige qué colorear para ver la tabla.</p>';
+    const filas = filasAud();
+    const { grupos, tot } = resumenAud(filas);
+    const pestaña = (k, t) => `<button type="button" data-acc="aud-tabla" data-k="${k}" class="px-2.5 py-1 rounded ${a.tabla === k ? 'text-white' : 'border border-slate-300 hover:bg-slate-50'}" ${a.tabla === k ? 'style="background: var(--struct);"' : ''}>${t}</button>`;
+    const sw = (hex) => `<span class="inline-block w-3 h-3 rounded-sm align-middle" style="background:${hex}"></span>`;
+    const cab = `<div class="flex flex-wrap items-center gap-2 mb-2">
+        ${pestaña('detalle', 'Detalle')}${pestaña('resumen', 'Resumen')}
+        <span class="text-slate-500 flex-1">${tot.n.toLocaleString('es-PE')} elemento(s) coloreado(s) y visible(s) · ${grupos.length} ${a.modo === 'rangos' ? 'rango(s)' : 'valor(es)'}</span>
+        <button type="button" data-acc="aud-csv" data-k="detalle" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV detalle</button>
+        <button type="button" data-acc="aud-csv" data-k="resumen" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV resumen</button>
+    </div>`;
+    if (!tot.n) return cab + '<p class="text-slate-400 p-2">No hay elementos coloreados visibles.</p>';
+    const th = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
+    const sinMet = tot.area === 0 && tot.longitud === 0 && tot.volumen === 0 && !filas.some(el => { const m = metradosDe(el); return m.area != null || m.longitud != null || m.volumen != null; });
+    const avisoMet = sinMet ? '<p class="text-[11px] text-slate-400 mt-1">Estos modelos no traen metrados (extras.metrados ni parámetros Área/Longitud/Volumen).</p>' : '';
+    if (a.tabla === 'resumen') {
+        return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
+            <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${th('')}${th(a.modo === 'rangos' ? 'Rango' : etiquetaParam(a.parametro))}${th('Elementos', 1)}${th('Área (m²)', 1)}${th('Longitud (m)', 1)}${th('Volumen (m³)', 1)}</tr></thead>
+            <tbody>${grupos.map(g => `<tr class="border-b border-slate-100"><td class="px-1.5 py-1">${sw(g.hex)}</td><td class="px-1.5 py-1 break-words">${escapeHtml(g.etiqueta)}</td><td class="px-1.5 text-right tabular-nums">${g.n.toLocaleString('es-PE')}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(g.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(g.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(g.volumen)}</td></tr>`).join('')}
+            <tr class="font-semibold border-t border-slate-300"><td></td><td class="px-1.5 py-1">Total</td><td class="px-1.5 text-right tabular-nums">${tot.n.toLocaleString('es-PE')}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(tot.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(tot.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(tot.volumen)}</td></tr>
+            </tbody></table></div>${avisoMet}`;
+    }
+    const selSet = new Set(d.sel);
+    const cols = a.columnas.filter(c => c !== a.parametro);
+    const varios = d.modelos.length > 1;
+    const td = (x, cls = '') => `<td class="px-1.5 py-0.5 ${cls}">${escapeHtml(x)}</td>`;
+    const cuerpo = filas.slice(0, a.filas).map(el => {
+        const u = el.obj.userData || {}, mt = metradosDe(el);
+        return `<tr class="border-b border-slate-100 cursor-pointer ${selSet.has(el) ? 'vz-sel' : 'hover:bg-slate-50'}" data-el="${escapeHtml(el.key)}" title="Clic: seleccionar · Doble clic: encuadrar">
+            <td class="px-1.5">${sw(el.audGrupo.hex)}</td>
+            ${varios ? td(el.modelo.archivo, 'whitespace-nowrap') : ''}${td(u.id ?? '')}${td(u.cat ?? el.cat)}${td(u.fam ?? '')}${td(u.tipo ?? '')}${td(el.nivel, 'whitespace-nowrap')}
+            ${AUD_ESPECIALES[a.parametro] ? '' : td(valorDe(el, a.parametro))}
+            ${cols.map(c => td(textoValor(u.params?.[c]))).join('')}
+            <td class="px-1.5 text-right tabular-nums">${fmtMet(mt.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(mt.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(mt.volumen)}</td>
+        </tr>`;
+    }).join('');
+    return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
+        <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${th('')}${varios ? th('Modelo') : ''}${th('ID')}${th('Categoría')}${th('Familia')}${th('Tipo')}${th('Nivel')}${AUD_ESPECIALES[a.parametro] ? '' : th(a.parametro)}${cols.map(c => th(c)).join('')}${th('Área (m²)', 1)}${th('Longitud (m)', 1)}${th('Volumen (m³)', 1)}</tr></thead>
+        <tbody>${cuerpo}</tbody></table>
+        ${filas.length > a.filas ? `<button type="button" data-acc="aud-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(AUD_MAX_FILAS, filas.length - a.filas)} más (de ${filas.length - a.filas} restantes; el CSV lleva todo)</button>` : ''}
+    </div>${avisoMet}`;
+}
+
+function dibujarAudValores() {
+    const c = raiz?.querySelector('#vz-aud-valores');
+    if (c) c.innerHTML = htmlValoresAud();
+}
+function dibujarAudTabla() {
+    const c = raiz?.querySelector('#vz-aud-tabla');
+    if (!c || !d.aud.abierta) return;
+    const caja = c.querySelector('.overflow-auto');
+    const sc = caja ? caja.scrollTop : 0;
+    c.innerHTML = htmlTablaAud();
+    const nueva = c.querySelector('.overflow-auto');
+    if (nueva) nueva.scrollTop = sc;
+    c.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+}
+
+/** Resalta en la tabla las filas seleccionadas sin redibujarla. */
+function marcarFilasAud() {
+    const c = raiz?.querySelector('#vz-aud-tabla');
+    if (!c || !d.aud.abierta) return;
+    const set = new Set(d.sel.map(el => el.key));
+    c.querySelectorAll('tr[data-el]').forEach(tr => {
+        const si = set.has(tr.dataset.el);
+        tr.classList.toggle('vz-sel', si);
+        tr.classList.toggle('hover:bg-slate-50', !si);
+    });
+}
+
+// ---------------------------------------------------------------------
+// CSV
+// ---------------------------------------------------------------------
+function celdaCsv(x) {
+    if (x == null) return '';
+    if (typeof x === 'number') return isFinite(x) ? String(Math.round(x * 10000) / 10000) : '';
+    const s = String(x);
+    return /[",\r\n]|^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function descargarCsv(tipo) {
+    const a = d.aud;
+    const filas = filasAud();
+    if (!filas.length) return;
+    const nomParam = a.modo === 'rangos' ? `${etiquetaParam(a.parametro)} (rango)` : etiquetaParam(a.parametro);
+    let tabla;
+    if (tipo === 'resumen') {
+        const { grupos, tot } = resumenAud(filas);
+        tabla = [[nomParam, 'Elementos', 'Área (m²)', 'Longitud (m)', 'Volumen (m³)'],
+            ...grupos.map(g => [g.etiqueta, g.n, g.area, g.longitud, g.volumen]),
+            ['Total', tot.n, tot.area, tot.longitud, tot.volumen]];
+    } else {
+        const cols = a.columnas.filter(c => c !== a.parametro);
+        const conParam = !AUD_ESPECIALES[a.parametro];
+        tabla = [['Modelo', 'Archivo Revit', 'ID', 'UID', 'Categoría', 'Familia', 'Tipo', 'Nivel', ...(conParam ? [a.parametro] : []), ...(a.modo === 'rangos' ? ['Rango'] : []), ...cols, 'Área (m²)', 'Longitud (m)', 'Volumen (m³)']];
+        filas.forEach(el => {
+            const u = el.obj.userData || {}, mt = metradosDe(el);
+            tabla.push([el.modelo.archivo, el.modelo.extras?.archivo ?? '', u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel,
+                ...(conParam ? [valorDe(el, a.parametro) === AUD_VACIO ? '' : valorDe(el, a.parametro)] : []),
+                ...(a.modo === 'rangos' ? [el.audGrupo.etiqueta] : []),
+                ...cols.map(c => textoValor(u.params?.[c])), mt.area, mt.longitud, mt.volumen]);
+        });
+    }
+    const texto = '﻿' + tabla.map(f => f.map(celdaCsv).join(',')).join('\r\n');
+    const blob = new Blob([texto], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const enlace = document.createElement('a');
+    const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Lima' });
+    const base = etiquetaParam(a.parametro).replace(/[^\w\-áéíóúñÁÉÍÓÚÑ]+/g, '_').slice(0, 40);
+    enlace.href = url;
+    enlace.download = `auditoria_${tipo}_${base}_${hoy}.csv`;
+    document.body.appendChild(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ---------------------------------------------------------------------
+// Plantillas (Supabase: visor_plantillas)
+// ---------------------------------------------------------------------
+function faltaTabla(error) {
+    const m = `${error?.code || ''} ${error?.message || ''}`;
+    return /42P01|PGRST205/.test(m) || (/visor_plantillas/.test(m) && /does not exist|schema cache|no existe/i.test(m));
+}
+
+async function cargarPlantillas() {
+    const a = d.aud;
+    const { data, error } = await supabaseClient.from('visor_plantillas').select('*').order('nombre');
+    if (!v) return;
+    if (error) {
+        a.plantillas = [];
+        a.errorPlantillas = faltaTabla(error) ? 'Falta ejecutar sql/027_visor_plantillas.sql en Supabase.' : `No se pudieron leer las plantillas: ${error.message}`;
+    } else {
+        a.plantillas = data || [];
+        a.errorPlantillas = '';
+        if (a.plantillaSel && !a.plantillas.some(p => String(p.id) === a.plantillaSel)) a.plantillaSel = '';
+    }
+    const c = raiz?.querySelector('#vz-aud-plantillas');
+    if (c) c.innerHTML = htmlPlantillas();
+}
+
+function htmlPlantillas() {
+    const a = d.aud;
+    if (a.plantillas === null) return '<span class="text-xs text-slate-400"><i class="fa-solid fa-spinner fa-spin"></i> Plantillas…</span>';
+    if (a.errorPlantillas) return `<span class="text-xs text-red-600">${escapeHtml(a.errorPlantillas)}</span>`;
+    if (a.guardandoComo) {
+        return `<input id="vz-aud-nombre" type="text" maxlength="120" class="inp text-xs" style="width: 14rem;" placeholder="Nombre de la plantilla">
+            <button type="button" data-acc="aud-guardar-nueva" class="text-xs px-2 py-1 bg-sky-600 text-white rounded hover:bg-sky-700">Guardar</button>
+            <button type="button" data-acc="aud-guardar-cancelar" class="text-xs px-2 py-1 border border-slate-300 rounded hover:bg-slate-50">Cancelar</button>`;
+    }
+    const p = a.plantillas.find(x => String(x.id) === a.plantillaSel);
+    const editable = puedeEditarPlantilla(p);
+    const autor = (x) => {
+        if (x.creado_por && x.creado_por === state.currentUser?.id) return ' (tuya)';
+        const per = state.perfilesTodosCache.find(y => y.id === x.creado_por);
+        return per ? ` (${nombreFormateado(per)})` : '';
+    };
+    const b = (acc, icono, txt, titulo, ok = true) => `<button type="button" data-acc="${acc}" title="${titulo}" class="text-xs px-2 py-1 border border-slate-300 rounded hover:bg-slate-50 disabled:opacity-40" ${ok ? '' : 'disabled'}><i class="fa-solid ${icono}"></i> ${txt}</button>`;
+    return `<select id="vz-aud-plantilla" class="inp text-xs" style="width: 14rem;">
+            <option value="">— Plantillas (${a.plantillas.length}) —</option>
+            ${a.plantillas.map(x => `<option value="${x.id}" ${String(x.id) === a.plantillaSel ? 'selected' : ''}>${escapeHtml(x.nombre + autor(x))}</option>`).join('')}
+        </select>
+        ${b('aud-aplicar', 'fa-check', 'Aplicar', 'Usar la configuración de la plantilla', !!p)}
+        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && !!a.parametro)}
+        ${state.isVisitante ? '' : b('aud-eliminar', 'fa-trash', 'Eliminar', editable ? 'Eliminar la plantilla' : 'Solo su autor o un admin puede eliminarla', editable)}
+        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', !!a.parametro)}`;
+}
+
+function configActual() {
+    const a = d.aud;
+    const valores = {};
+    if (a.modo === 'seleccion') a.marcados.forEach(val => { valores[val] = a.colores.get(val); });
+    else if (a.modo === 'auto') valoresAud().forEach(({ valor }) => { valores[valor] = a.colores.get(valor); });
+    return {
+        modelos: [...a.modelos].map(id => d.modelos.find(m => m.id === id)).filter(Boolean)
+            .map(m => ({ modelo_id: m.extras?.modelo_id ?? null, archivo: m.extras?.archivo ?? m.archivo })),
+        parametro: a.parametro,
+        modo: a.modo,
+        valores,
+        excluidos: a.modo === 'auto' ? [...a.excluidos] : [],
+        rangos: a.modo === 'rangos' ? a.rangos.map(r => ({ desde: r.desde, hasta: r.hasta, color: r.color })) : [],
+        resto: a.resto,
+        columnas: [...a.columnas]
+    };
+}
+
+function aplicarPlantilla(p) {
+    const a = d.aud, c = p.config || {};
+    const guardados = Array.isArray(c.modelos) ? c.modelos : [];
+    const ids = new Set();
+    guardados.forEach(g => d.modelos.forEach(m => {
+        const x = m.extras || {};
+        const porId = g.modelo_id && x.modelo_id && String(g.modelo_id) === String(x.modelo_id);
+        const porNombre = !g.modelo_id || !x.modelo_id ? (g.archivo && (g.archivo === x.archivo || g.archivo === m.archivo)) : false;
+        if (porId || porNombre) ids.add(m.id);
+    }));
+    if (guardados.length && !ids.size) toast(`Los modelos de la plantilla (${guardados.map(g => g.archivo).join(', ')}) no están abiertos: se aplica a todos.`);
+    a.modelos = ids;
+    a.parametro = c.parametro || '';
+    a.modo = ['auto', 'seleccion', 'rangos'].includes(c.modo) ? c.modo : 'auto';
+    const valores = c.valores && typeof c.valores === 'object' ? c.valores : {};
+    Object.entries(valores).forEach(([val, hex]) => { if (/^#[0-9a-f]{6}$/i.test(hex)) a.colores.set(val, hex); });
+    a.marcados = new Set(a.modo === 'seleccion' ? Object.keys(valores) : []);
+    a.excluidos = new Set(Array.isArray(c.excluidos) ? c.excluidos : []);
+    a.rangos = Array.isArray(c.rangos) ? c.rangos.map(r => ({ desde: r.desde ?? '', hasta: r.hasta ?? '', color: r.color || hexAleatorio(0) })) : [];
+    a.resto = ['normal', 'transparente', 'oculto'].includes(c.resto) ? c.resto : 'transparente';
+    a.columnas = Array.isArray(c.columnas) ? c.columnas.filter(x => typeof x === 'string') : [];
+    a.filas = AUD_MAX_FILAS;
+    a.filtroValores = '';
+    aplicarAuditoria();
+    dibujarAuditoria();
+    toast(`Plantilla "${p.nombre}" aplicada`);
+}
+
+async function guardarPlantillaNueva(nombre) {
+    nombre = (nombre || '').trim();
+    if (!nombre) return toast('Escribe un nombre');
+    const { data, error } = await supabaseClient.from('visor_plantillas').insert({ nombre, config: configActual() }).select().single();
+    if (error) return toast(error.code === '23505' ? 'Ya existe una plantilla con ese nombre' : faltaTabla(error) ? 'Falta ejecutar sql/027_visor_plantillas.sql en Supabase' : `No se pudo guardar: ${error.message}`);
+    d.aud.guardandoComo = false;
+    d.aud.plantillaSel = String(data.id);
+    toast('Plantilla guardada');
+    await cargarPlantillas();
+}
+
+async function actualizarPlantilla() {
+    const a = d.aud;
+    const p = a.plantillas?.find(x => String(x.id) === a.plantillaSel);
+    if (!puedeEditarPlantilla(p)) return;
+    if (!confirm(`¿Sobrescribir la plantilla "${p.nombre}" con la configuración actual?`)) return;
+    const { data, error } = await supabaseClient.from('visor_plantillas').update({ config: configActual() }).eq('id', p.id).select();
+    if (error) return toast(`No se pudo actualizar: ${error.message}`);
+    if (!data?.length) return toast('No tienes permiso para cambiar esta plantilla');
+    toast('Plantilla actualizada');
+    await cargarPlantillas();
+}
+
+async function eliminarPlantilla() {
+    const a = d.aud;
+    const p = a.plantillas?.find(x => String(x.id) === a.plantillaSel);
+    if (!puedeEditarPlantilla(p)) return;
+    if (!confirm(`¿Eliminar la plantilla "${p.nombre}"?`)) return;
+    const { data, error } = await supabaseClient.from('visor_plantillas').delete().eq('id', p.id).select();
+    if (error) return toast(`No se pudo eliminar: ${error.message}`);
+    if (!data?.length) return toast('No tienes permiso para eliminar esta plantilla');
+    a.plantillaSel = '';
+    toast('Plantilla eliminada');
+    await cargarPlantillas();
+}
+
+// ---------------------------------------------------------------------
+// Eventos del panel de auditoría (los llama conectarEventos)
+// ---------------------------------------------------------------------
+function abrirAuditoria(si = !d.aud.abierta) {
+    d.aud.abierta = si;
+    dibujarAuditoria();
+    dibujarBarra();
+    if (si) {
+        if (d.aud.plantillas === null) cargarPlantillas();
+        raiz.querySelector('#vz-aud')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+function clicAuditoria(acc, b) {
+    const a = d.aud;
+    if (acc === 'auditoria') return abrirAuditoria();
+    if (acc === 'aud-cerrar') return abrirAuditoria(false);
+    if (acc === 'aud-limpiar') { a.parametro = ''; aplicarAuditoria(); return dibujarAuditoria(); }
+    if (acc === 'aud-todos' || acc === 'aud-ninguno') {
+        const vals = valoresAud().map(x => x.valor);
+        const q = a.filtroValores.trim().toLowerCase();
+        const afectados = q ? vals.filter(x => x.toLowerCase().includes(q)) : vals;
+        const marcar = acc === 'aud-todos';
+        afectados.forEach(val => {
+            if (a.modo === 'auto') marcar ? a.excluidos.delete(val) : a.excluidos.add(val);
+            else marcar ? a.marcados.add(val) : a.marcados.delete(val);
+        });
+        aplicarAuditoria(); return dibujarAudValores();
+    }
+    if (acc === 'aud-rango-mas') { a.rangos.push({ desde: '', hasta: '', color: hexAleatorio(a.rangos.length) }); aplicarAuditoria(); return dibujarAudValores(); }
+    if (acc === 'aud-rango-quitar') { a.rangos.splice(Number(b.dataset.i), 1); aplicarAuditoria(); return dibujarAudValores(); }
+    if (acc === 'aud-rango-auto') {
+        let min = Infinity, max = -Infinity;
+        valoresAud().forEach(x => { const n = aNumero(x.valor === AUD_VACIO ? null : x.valor); if (n != null) { min = Math.min(min, n); max = Math.max(max, n); } });
+        if (!isFinite(min)) return;
+        const paso = (max - min) / 5 || 1;
+        const red = (n) => Math.round(n * 1000) / 1000;
+        const escala = ['#2563eb', '#0891b2', '#16a34a', '#f59e0b', '#dc2626'];
+        a.rangos = escala.map((color, i) => ({ desde: String(red(min + paso * i)), hasta: i === 4 ? String(red(max)) : String(red(min + paso * (i + 1))), color }));
+        aplicarAuditoria(); return dibujarAudValores();
+    }
+    if (acc === 'aud-col-quitar') { a.columnas.splice(Number(b.dataset.i), 1); return dibujarAuditoria(); }
+    if (acc === 'aud-tabla') { a.tabla = b.dataset.k; return dibujarAudTabla(); }
+    if (acc === 'aud-mas') { a.filas += AUD_MAX_FILAS; return dibujarAudTabla(); }
+    if (acc === 'aud-csv') return descargarCsv(b.dataset.k);
+    if (acc === 'aud-aplicar') { const p = a.plantillas?.find(x => String(x.id) === a.plantillaSel); if (p) aplicarPlantilla(p); return; }
+    if (acc === 'aud-actualizar') return actualizarPlantilla();
+    if (acc === 'aud-eliminar') return eliminarPlantilla();
+    if (acc === 'aud-guardar-como') {
+        a.guardandoComo = true;
+        const c = raiz.querySelector('#vz-aud-plantillas');
+        c.innerHTML = htmlPlantillas();
+        c.querySelector('#vz-aud-nombre')?.focus();
+        return;
+    }
+    if (acc === 'aud-guardar-cancelar') { a.guardandoComo = false; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); return; }
+    if (acc === 'aud-guardar-nueva') return guardarPlantillaNueva(raiz.querySelector('#vz-aud-nombre')?.value);
+}
+
+/** change en el panel de auditoría. Devuelve true si lo atendió. */
+function cambioAuditoria(t) {
+    const a = d.aud;
+    if (t.classList.contains('vz-aud-modelo')) {
+        const id = Number(t.value);
+        t.checked ? a.modelos.add(id) : a.modelos.delete(id);
+        a.filas = AUD_MAX_FILAS;
+        aplicarAuditoria(); dibujarAuditoria(); return true;
+    }
+    if (t.id === 'vz-aud-param') {
+        a.parametro = t.value;
+        a.marcados = new Set(); a.excluidos = new Set(); a.filtroValores = ''; a.filas = AUD_MAX_FILAS;
+        if (a.modo === 'rangos') a.rangos = [];
+        aplicarAuditoria(); dibujarAuditoria();
+        if (a.modo === 'rangos' && a.parametro) clicAuditoria('aud-rango-auto');
+        return true;
+    }
+    if (t.name === 'vz-aud-modo') {
+        a.modo = t.value; a.filas = AUD_MAX_FILAS;
+        if (a.modo === 'rangos' && !a.rangos.length && a.parametro) { clicAuditoria('aud-rango-auto'); }
+        else aplicarAuditoria();
+        dibujarAuditoria(); return true;
+    }
+    if (t.id === 'vz-aud-resto') { a.resto = t.value; aplicarAuditoria(); return true; }
+    if (t.id === 'vz-aud-col') { if (t.value) a.columnas.push(t.value); dibujarAuditoria(); return true; }
+    if (t.classList.contains('vz-aud-val')) {
+        const val = t.dataset.v;
+        if (a.modo === 'auto') t.checked ? a.excluidos.delete(val) : a.excluidos.add(val);
+        else t.checked ? a.marcados.add(val) : a.marcados.delete(val);
+        aplicarAuditoria(); dibujarAudValores(); return true;
+    }
+    if (t.classList.contains('vz-aud-color')) {
+        a.colores.set(t.dataset.v, t.value);
+        if (a.modo === 'seleccion') a.marcados.add(t.dataset.v);
+        if (a.modo === 'auto') a.excluidos.delete(t.dataset.v);
+        aplicarAuditoria(); dibujarAudValores(); return true;
+    }
+    if (t.classList.contains('vz-aud-rango')) {
+        const r = a.rangos[Number(t.dataset.i)];
+        if (r) r[t.dataset.k] = t.value;
+        aplicarAuditoria(); dibujarAudValores(); return true;
+    }
+    if (t.id === 'vz-aud-plantilla') { a.plantillaSel = t.value; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); return true; }
+    return false;
+}
+
+let tAudColor = null;
+/** input (mientras se escribe o se mueve el selector de color). Devuelve true si lo atendió. */
+function entradaAuditoria(t) {
+    const a = d.aud;
+    if (t.id === 'vz-aud-filtro-val') {
+        a.filtroValores = t.value;
+        const pos = t.selectionStart;
+        dibujarAudValores();
+        const nuevo = raiz.querySelector('#vz-aud-filtro-val');
+        nuevo?.focus(); nuevo?.setSelectionRange(pos, pos);
+        return true;
+    }
+    if (t.classList.contains('vz-aud-color') || (t.classList.contains('vz-aud-rango') && t.dataset.k === 'color')) {
+        // vista previa en vivo sin redibujar el panel (no se cierra el selector)
+        if (t.classList.contains('vz-aud-color')) a.colores.set(t.dataset.v, t.value);
+        else { const r = a.rangos[Number(t.dataset.i)]; if (r) r.color = t.value; }
+        clearTimeout(tAudColor);
+        tAudColor = setTimeout(() => aplicarAuditoria(), 60);
+        return true;
+    }
+    if (t.id === 'vz-aud-nombre') return true;
+    return false;
+}
+
 
 // ---------------------------------------------------------------------
 // Estado de datos (vive mientras el motor exista)
@@ -65,6 +852,7 @@ function estadoVacio() {
         propBusqueda: '',
         ocultarVacios: false,
         metaAbierta: true,
+        aud: audVacia(),        // panel de auditoría (colorear y tabla)
         sigId: 1
     };
 }
@@ -112,6 +900,7 @@ export function liberarVisor() {
     window.removeEventListener('blur', v.onBlur);
     d.modelos.forEach(m => liberarObjeto(m.group));
     v.selMat?.dispose();
+    v.matFantasma?.dispose();
     v.marcador?.geometry.dispose(); v.marcador?.material.dispose();
     v.controls.dispose();
     v.ro?.disconnect();
@@ -188,6 +977,7 @@ function plantilla() {
                 </div>
             </div>
         </div>
+        <div id="vz-aud" class="vz-lateral"></div>
         <div class="card p-3 mt-3 vz-lateral" id="vz-meta"></div>
     </div>
     <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">`;
@@ -251,7 +1041,9 @@ function dibujarBarra() {
         <span class="w-px h-5 bg-slate-200 mx-1"></span>
         ${btn('aislar', 'fa-eye-low-vision', 'Aislar', 'Ver solo lo seleccionado', d.sel.length ? '' : 'disabled')}
         ${btn('ocultar-sel', 'fa-eye-slash', 'Ocultar', 'Ocultar lo seleccionado (Ctrl+H)', d.sel.length ? '' : 'disabled')}
-        ${btn('mostrar-todo', 'fa-eye', 'Mostrar todo', 'Mostrar todos los elementos y quitar el filtro de nivel')}`;
+        ${btn('mostrar-todo', 'fa-eye', 'Mostrar todo', 'Mostrar todos los elementos y quitar el filtro de nivel')}
+        <span class="w-px h-5 bg-slate-200 mx-1"></span>
+        ${btn('auditoria', 'fa-palette', 'Auditoría', 'Colorear por parámetro, tabla con metrados y CSV', d.aud.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}`;
     el.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
 }
 
@@ -422,13 +1214,14 @@ function actualizarDibujos() {
 function liberarObjeto(obj) {
     const geos = new Set(), mats = new Set();
     obj.traverse(o => {
+        if (o.userData?.fantasma) { o.geometry = new T.BufferGeometry(); o.dispose(); return; }   // comparte geometría con su lote
         if (o.isBatchedMesh) { o.disposeBoundsTree?.(); o.dispose(); }
         if (o.geometry) geos.add(o.geometry);
         (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m && mats.add(m));
     });
     geos.forEach(g => g.dispose());
     mats.forEach(m => {
-        if (m === v?.selMat) return;
+        if (m === v?.selMat || m === v?.matFantasma) return;
         Object.values(m).forEach(x => { if (x && x.isTexture) x.dispose(); });
         m.dispose();
     });
@@ -616,7 +1409,7 @@ function registrarModelo(gltf, file, ms) {
 
     d.modelos.push(modelo);
     d.abiertos.add(`m${id}`);
-    aplicarVisibilidad();
+    aplicarAuditoria();   // colorea también el modelo nuevo si hay auditoría activa (y aplica visibilidad)
     raiz.querySelector('#vz-vacio')?.classList.add('hidden');
     v.radio = Math.max(cajaVisible().getSize(new T.Vector3()).length() / 2, 1);
     if (d.modelos.length === 1) vistaPredefinida(3, { guardarInicio: true, sinTransicion: true }); else pedirRender();
@@ -624,6 +1417,7 @@ function registrarModelo(gltf, file, ms) {
     dibujarArbol();
     dibujarPanel();
     dibujarMeta();
+    dibujarAuditoria();
 }
 
 function quitarModelo(id) {
@@ -634,6 +1428,7 @@ function quitarModelo(id) {
     liberarObjeto(m.group);
     m.escena = null;
     d.modelos = d.modelos.filter(x => x !== m);
+    d.aud.modelos.delete(id);
     if (!d.modelos.length) {
         d.offset = null;
         d.filtroNivel = '';
@@ -643,8 +1438,8 @@ function quitarModelo(id) {
         d.filtroNivel = '';
         aplicarVisibilidad();
     }
-    pedirRender();
-    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta();
+    aplicarAuditoria();
+    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta(); dibujarAuditoria();
 }
 
 function nombreNodo(o) {
@@ -669,14 +1464,29 @@ function nivelesGlobales() {
 // ---------------------------------------------------------------------
 function pasaFiltro(el) { return !d.filtroNivel || el.nivel === d.filtroNivel; }
 
+/**
+ * Visible = casilla del árbol + filtro de nivel + auditoría (el resto oculto o
+ * transparente sale del lote opaco; si es transparente pasa a su lote fantasma).
+ */
 function aplicarVisibilidad() {
+    const restoFuera = audActiva() && d.aud.resto !== 'normal';
+    const conFantasma = audActiva() && d.aud.resto === 'transparente';
     d.modelos.forEach(m => m.elementos.forEach(el => {
-        const vis = el.userVis && pasaFiltro(el);
-        if (vis === el.vis) return;
-        el.vis = vis;
-        el.inst.forEach(({ b, id }) => b.setVisibleAt(id, vis));
+        const base = el.userVis && pasaFiltro(el);
+        const esResto = restoFuera && el.audResto;
+        const vis = base && !esResto;
+        if (vis !== el.vis) {
+            el.vis = vis;
+            el.inst.forEach(({ b, id }) => b.setVisibleAt(id, vis));
+        }
+        const fv = base && esResto && conFantasma;
+        if (fv !== !!el.fantVis) {
+            el.fantVis = fv;
+            el.inst.forEach(({ b, id }) => fantasma(b).setVisibleAt(id, fv));
+        }
     }));
     if (d.sel.some(el => !el.vis)) fijarSeleccion(d.sel.filter(el => el.vis));
+    if (d.aud.abierta) dibujarAudTabla();
     pedirRender();
 }
 
@@ -823,26 +1633,26 @@ function seleccionar(el, { encajarSel = false, desdeArbol = false, sumar = false
     dibujarPanel();
     dibujarArbol();
     dibujarBarra();
+    marcarFilasAud();
     if (el && !desdeArbol) {
         const fila = raiz.querySelector(`#vz-arbol [data-el="${CSS.escape(el.key)}"]`);
         fila?.scrollIntoView({ block: 'nearest' });
     }
 }
 
-/** Cambia la selección resaltada (pinta en azafrán y restaura los materiales). */
-/** Cambia la selección resaltada (pinta sus instancias en azafrán y restaura las demás). */
+/** Cambia la selección resaltada (azafrán) y devuelve a las demás su color (auditoría o material). */
 function fijarSeleccion(lista) {
     const nueva = new Set(lista);
-    const blanco = new T.Color(1, 1, 1);
-    d.sel.filter(el => !nueva.has(el)).forEach(el => el.inst.forEach(({ b, id }) => b.setColorAt(id, blanco)));
-    lista.forEach(el => el.inst.forEach(({ b, id }) => b.setColorAt(id, b.userData.colorSel)));
+    const antes = d.sel;
     d.sel = [...nueva];
+    antes.forEach(el => { if (!nueva.has(el)) pintar(el, false); });
+    d.sel.forEach(el => pintar(el, true));
     pedirRender();
 }
 
 function deseleccionar(redibujar = true) {
     fijarSeleccion([]);
-    if (redibujar) { dibujarPanel(); dibujarArbol(); dibujarBarra(); }
+    if (redibujar) { dibujarPanel(); dibujarArbol(); dibujarBarra(); marcarFilasAud(); }
 }
 
 
@@ -1155,6 +1965,7 @@ function conectarEventos() {
             if (acc === 'deseleccionar') return deseleccionar();
             if (acc === 'copiar') { navigator.clipboard?.writeText(b.dataset.v).then(() => toast('Copiado'), () => toast('No se pudo copiar')); return; }
             if (acc === 'meta') { d.metaAbierta = !d.metaAbierta; return dibujarMeta(); }
+            if (acc === 'auditoria' || acc.startsWith('aud-')) return clicAuditoria(acc, b);
             return;
         }
         // Clic en un elemento del árbol (fuera de su casilla)
@@ -1163,6 +1974,16 @@ function conectarEventos() {
             const el = buscarElemento(filaEl.dataset.el);
             if (el) seleccionar(el, { desdeArbol: true, sumar: e.ctrlKey || e.metaKey });
         }
+    });
+    // Tabla de auditoría: doble clic encuadra; Enter guarda el nombre de plantilla
+    raiz.querySelector('#vz-aud').addEventListener('dblclick', e => {
+        const fila = e.target.closest('[data-el]');
+        const el = fila && buscarElemento(fila.dataset.el);
+        if (el) seleccionar(el, { encajarSel: true, desdeArbol: true });
+    });
+    raiz.querySelector('#vz-aud').addEventListener('keydown', e => {
+        if (e.target.id === 'vz-aud-nombre' && e.key === 'Enter') { e.preventDefault(); guardarPlantillaNueva(e.target.value); }
+        if (e.target.id === 'vz-aud-nombre' && e.key === 'Escape') { d.aud.guardandoComo = false; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); }
     });
     raiz.querySelector('#vz-arbol').addEventListener('dblclick', e => {
         const filaEl = e.target.closest('[data-el]');
@@ -1173,6 +1994,7 @@ function conectarEventos() {
 
     raiz.addEventListener('change', e => {
         const t = e.target;
+        if (cambioAuditoria(t)) return;
         if (t.classList.contains('vz-chk')) {
             const els = elementosDe(t.dataset.k);
             const mostrar = t.dataset.estado !== 'si';
@@ -1193,6 +2015,7 @@ function conectarEventos() {
     let tBusq = null;
     raiz.addEventListener('input', e => {
         const t = e.target;
+        if (entradaAuditoria(t)) return;
         if (t.id === 'vz-buscar') {
             clearTimeout(tBusq);
             tBusq = setTimeout(() => { d.busqueda = t.value; dibujarArbol(); }, 200);
