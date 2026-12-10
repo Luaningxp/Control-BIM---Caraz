@@ -106,11 +106,14 @@ function audVacia() {
         ordenGrupos: 'nombre',     // nombre | n | area | longitud | volumen
         ordenCols: [],             // [{ k, dir }] criterios de orden del Detalle (Shift+clic suma)
         plegados: new Set(),       // rutas de grupos plegados (por defecto desplegados)
-        decimales: leerDecimales() // decimales que se MUESTRAN (el cálculo usa el valor real)
+        decimales: leerDecimales(), // decimales que se MUESTRAN (el cálculo usa el valor real)
+        filtros: [],               // condiciones [{ p, op, valores:Set, texto, desde, hasta, buscar }]
+        logica: 'y',               // y = cumplir todas · o = cualquiera
+        colorUnico: '#2563eb'      // color de lo filtrado cuando no se colorea por parámetro
     };
 }
 
-function audActiva() { return !!d.aud?.parametro; }
+function audActiva() { return !!d.aud?.parametro || filtrosListos().length > 0; }
 
 function hexAleatorio(i) {
     if (i < AUD_PALETA.length) return AUD_PALETA[i];
@@ -207,12 +210,161 @@ function clavesParametros(lista) {
     return [...s].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
 }
 
-/** Valores del parámetro en los modelos elegidos: [{ valor, n, num }] ordenados. */
+// ---------------------------------------------------------------------
+// Filtros de la auditoría (hasta 6 condiciones, todas (Y) o cualquiera (O))
+// ---------------------------------------------------------------------
+const AUD_MAX_FILTROS = 6;
+const AUD_OPS = {
+    en: 'es uno de', no_en: 'no es ninguno de', contiene: 'contiene', no_contiene: 'no contiene',
+    vacio: 'está vacío', no_vacio: 'no está vacío', mayor: 'número ≥', menor: 'número ≤', entre: 'número entre'
+};
+const AUD_MAX_VALORES_FILTRO = 200;
+
+/** ¿La condición tiene lo necesario para filtrar? (si no, se ignora) */
+function filtroListo(f) {
+    if (!f.p) return false;
+    if (f.op === 'en' || f.op === 'no_en') return f.valores.size > 0;
+    if (f.op === 'contiene' || f.op === 'no_contiene') return !!String(f.texto || '').trim();
+    if (f.op === 'mayor') return aNumero(f.desde) != null;
+    if (f.op === 'menor') return aNumero(f.hasta) != null;
+    if (f.op === 'entre') return aNumero(f.desde) != null || aNumero(f.hasta) != null;
+    return true;   // vacío / no vacío
+}
+
+function cumpleFiltro(el, f) {
+    const val = valorDe(el, f.p);
+    const vacio = val === AUD_VACIO;
+    switch (f.op) {
+        case 'en': return f.valores.has(val);
+        case 'no_en': return !f.valores.has(val);
+        case 'contiene': return !vacio && val.toLowerCase().includes(String(f.texto).trim().toLowerCase());
+        case 'no_contiene': return vacio || !val.toLowerCase().includes(String(f.texto).trim().toLowerCase());
+        case 'vacio': return vacio;
+        case 'no_vacio': return !vacio;
+        default: {
+            const n = aNumero(vacio ? null : val);
+            if (n == null) return false;
+            const de = aNumero(f.desde), a = aNumero(f.hasta);
+            if (f.op === 'mayor') return n >= de;
+            if (f.op === 'menor') return n <= a;
+            return (de == null || n >= de) && (a == null || n <= a);
+        }
+    }
+}
+
+function filtrosListos(hasta = Infinity) { return d.aud.filtros.slice(0, hasta).filter(filtroListo); }
+
+/** ¿El elemento pasa los filtros? hasta = solo los primeros N (para las listas en cascada). */
+function pasaFiltrosAud(el, hasta = Infinity) {
+    const fs = filtrosListos(hasta);
+    if (!fs.length) return true;
+    return d.aud.logica === 'o' ? fs.some(f => cumpleFiltro(el, f)) : fs.every(f => cumpleFiltro(el, f));
+}
+
+/** Valores del parámetro del filtro i, contando solo lo que pasa los filtros anteriores (cascada, en modo Y). */
+function valoresFiltro(i) {
+    const a = d.aud, f = a.filtros[i];
+    const cuenta = new Map();
+    modelosAud().forEach(m => m.elementos.forEach(el => {
+        if (a.logica !== 'o' && !pasaFiltrosAud(el, i)) return;
+        const val = valorDe(el, f.p);
+        cuenta.set(val, (cuenta.get(val) || 0) + 1);
+    }));
+    f.valores.forEach(val => { if (!cuenta.has(val)) cuenta.set(val, 0); });   // marcados que ya no aparecen
+    return [...cuenta.entries()].map(([valor, n]) => ({ valor, n }))
+        .sort((x, y) => (x.valor === AUD_VACIO) - (y.valor === AUD_VACIO) || x.valor.localeCompare(y.valor, 'es', { numeric: true }));
+}
+
+function nuevoFiltro() { return { p: '', op: 'en', valores: new Set(), texto: '', desde: '', hasta: '', buscar: '' }; }
+
+function textoFiltro(f) {
+    const p = etiquetaParam(f.p);
+    if (f.op === 'en' || f.op === 'no_en') {
+        const v = [...f.valores];
+        return `${p} ${f.op === 'en' ? '=' : '≠'} ${v.slice(0, 3).join(' | ')}${v.length > 3 ? ` (+${v.length - 3})` : ''}`;
+    }
+    if (f.op === 'contiene' || f.op === 'no_contiene') return `${p} ${AUD_OPS[f.op]} "${f.texto}"`;
+    if (f.op === 'vacio' || f.op === 'no_vacio') return `${p} ${AUD_OPS[f.op]}`;
+    if (f.op === 'mayor') return `${p} ≥ ${f.desde}`;
+    if (f.op === 'menor') return `${p} ≤ ${f.hasta}`;
+    return `${p} entre ${f.desde || '…'} y ${f.hasta || '…'}`;
+}
+
+function htmlFiltros(claves) {
+    const a = d.aud;
+    const opcionesParam = (sel) => `<option value="">— Parámetro —</option>
+        <optgroup label="Datos del elemento">${Object.entries(AUD_ESPECIALES).map(([k, t]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${t}</option>`).join('')}</optgroup>
+        <optgroup label="Parámetros">${claves.map(k => `<option value="${escapeHtml(k)}" ${sel === k ? 'selected' : ''}>${escapeHtml(k)}</option>`).join('')}${sel && !AUD_ESPECIALES[sel] && !claves.includes(sel) ? `<option value="${escapeHtml(sel)}" selected>${escapeHtml(sel)} (no está en estos modelos)</option>` : ''}</optgroup>`;
+    const filas = a.filtros.map((f, i) => {
+        let cuerpo = '';
+        if (f.p && (f.op === 'en' || f.op === 'no_en')) {
+            const vals = valoresFiltro(i);
+            const q = f.buscar.trim().toLowerCase();
+            const vis = q ? vals.filter(x => x.valor.toLowerCase().includes(q)) : vals;
+            cuerpo = `<div class="flex items-center gap-2 mt-1">
+                    ${vals.length > 10 ? `<input type="search" class="inp text-xs vz-aud-f-buscar flex-1" data-i="${i}" placeholder="Buscar valor…" value="${escapeHtml(f.buscar)}">` : '<span class="flex-1 text-slate-400">' + f.valores.size + ' marcado(s)</span>'}
+                    <button type="button" data-acc="aud-f-todos" data-i="${i}" class="text-sky-700 hover:underline">Todos</button><button type="button" data-acc="aud-f-ninguno" data-i="${i}" class="text-sky-700 hover:underline">Ninguno</button>
+                </div>
+                <div class="overflow-auto border border-slate-100 rounded mt-1" style="max-height: 9rem;">
+                    ${vis.slice(0, AUD_MAX_VALORES_FILTRO).map(x => `<label class="flex items-center gap-1.5 px-1 py-0.5 hover:bg-slate-50">
+                        <input type="checkbox" class="vz-aud-f-val" data-i="${i}" data-v="${escapeHtml(x.valor)}" ${f.valores.has(x.valor) ? 'checked' : ''}>
+                        <span class="flex-1 truncate ${x.valor === AUD_VACIO ? 'italic text-slate-500' : ''}" title="${escapeHtml(x.valor)}">${escapeHtml(x.valor)}</span>
+                        <span class="text-slate-400 tabular-nums">${x.n.toLocaleString('es-PE')}</span></label>`).join('') || '<p class="text-slate-400 p-1">Sin valores.</p>'}
+                    ${vis.length > AUD_MAX_VALORES_FILTRO ? `<p class="text-slate-400 p-1">Se listan ${AUD_MAX_VALORES_FILTRO} de ${vis.length}. Busca para ver los demás.</p>` : ''}
+                </div>`;
+        } else if (f.op === 'contiene' || f.op === 'no_contiene') {
+            cuerpo = `<input type="text" class="inp text-xs mt-1 vz-aud-f-dato" data-i="${i}" data-k="texto" value="${escapeHtml(f.texto)}" placeholder="Texto (sin distinguir mayúsculas)">`;
+        } else if (f.op === 'mayor' || f.op === 'menor' || f.op === 'entre') {
+            const inp = (k, ph) => `<input type="text" inputmode="decimal" class="inp text-xs vz-aud-f-dato" data-i="${i}" data-k="${k}" value="${escapeHtml(f[k])}" placeholder="${ph}">`;
+            cuerpo = `<div class="flex gap-1 mt-1">${f.op !== 'menor' ? inp('desde', 'desde') : ''}${f.op !== 'mayor' ? inp('hasta', 'hasta') : ''}</div>`;
+        }
+        return `<div class="border border-slate-200 rounded p-1.5 ${filtroListo(f) ? '' : 'opacity-80'}">
+            <div class="flex items-center gap-1">
+                <select class="inp text-xs vz-aud-f-param" data-i="${i}" style="flex: 1 1 0; min-width: 0;">${opcionesParam(f.p)}</select>
+                <select class="inp text-xs vz-aud-f-op" data-i="${i}" style="width: 7.5rem;">${Object.entries(AUD_OPS).map(([k, t]) => `<option value="${k}" ${f.op === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+                <button type="button" data-acc="aud-f-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600 px-0.5" title="Quitar filtro"><i class="fa-solid fa-xmark"></i></button>
+            </div>${cuerpo}</div>`;
+    }).join('');
+    const listos = filtrosListos().length;
+    let pasan = 0, total = 0;
+    if (listos) modelosAud().forEach(m => m.elementos.forEach(el => { total++; if (pasaFiltrosAud(el)) pasan++; }));
+    return `<div class="flex items-center justify-between mb-1">
+            <span class="font-semibold">2 · Filtros <span class="font-normal text-slate-400">(opcional)</span></span>
+            ${a.filtros.length > 1 ? `<select id="vz-aud-logica" class="inp text-xs" style="width: auto;" title="Cómo se combinan las condiciones">
+                <option value="y" ${a.logica !== 'o' ? 'selected' : ''}>Cumplir todas (Y)</option>
+                <option value="o" ${a.logica === 'o' ? 'selected' : ''}>Cumplir cualquiera (O)</option></select>` : ''}
+        </div>
+        <div class="space-y-1.5">${filas}</div>
+        <div class="flex items-center justify-between mt-1">
+            ${a.filtros.length < AUD_MAX_FILTROS ? `<button type="button" data-acc="aud-f-mas" class="text-sky-700 hover:underline"><i class="fa-solid fa-plus"></i> Agregar filtro</button>` : `<span class="text-slate-400">Máximo ${AUD_MAX_FILTROS} filtros</span>`}
+            ${listos ? `<span class="text-slate-500">${pasan.toLocaleString('es-PE')} de ${total.toLocaleString('es-PE')} elementos</span>` : ''}
+        </div>`;
+}
+
+function dibujarAudFiltros() {
+    const c = raiz?.querySelector('#vz-aud-filtros');
+    if (c) c.innerHTML = htmlFiltros(clavesParametros(modelosAud()));
+}
+
+/** Tras cambiar un filtro: recolorea y redibuja el panel conservando el foco del campo de búsqueda. */
+function filtrosCambiados({ soloLista = false } = {}) {
+    const act = document.activeElement;
+    const foco = act && act.classList?.contains('vz-aud-f-buscar') ? { i: act.dataset.i, pos: act.selectionStart } : null;
+    if (soloLista) dibujarAudFiltros();
+    else { aplicarAuditoria(); dibujarAuditoria(); }
+    if (foco) {
+        const n = raiz.querySelector(`.vz-aud-f-buscar[data-i="${foco.i}"]`);
+        n?.focus(); n?.setSelectionRange(foco.pos, foco.pos);
+    }
+}
+
+/** Valores del parámetro en los modelos elegidos (y que pasan los filtros): [{ valor, n }] ordenados. */
 function valoresAud() {
     const a = d.aud;
     if (!a.parametro) return [];
     const cuenta = new Map();
     modelosAud().forEach(m => m.elementos.forEach(el => {
+        if (!pasaFiltrosAud(el)) return;
         const val = valorDe(el, a.parametro);
         cuenta.set(val, (cuenta.get(val) || 0) + 1);
     }));
@@ -233,6 +385,8 @@ function asegurarColores(valores) {
 function grupoDe(el, enAlcance) {
     const a = d.aud;
     if (!enAlcance.has(el.modelo.id)) return null;
+    if (!pasaFiltrosAud(el)) return null;
+    if (!a.parametro) return { clave: '_filtro', etiqueta: 'Filtrado', hex: a.colorUnico };
     const val = valorDe(el, a.parametro);
     if (a.modo === 'auto') return a.excluidos.has(val) ? null : { clave: val, etiqueta: val, hex: a.colores.get(val) };
     if (a.modo === 'seleccion') return a.marcados.has(val) ? { clave: val, etiqueta: val, hex: a.colores.get(val) } : null;
@@ -321,7 +475,8 @@ function aplicarAuditoria() {
     const enAlcance = new Set(modelosAud().map(m => m.id));
     a.orden = new Map();
     if (activa) {
-        if (a.modo === 'rangos') a.rangos.forEach((r, i) => a.orden.set(`r${i}`, i));
+        if (!a.parametro) a.orden.set('_filtro', 0);
+        else if (a.modo === 'rangos') a.rangos.forEach((r, i) => a.orden.set(`r${i}`, i));
         else { const vals = valoresAud(); asegurarColores(vals); vals.forEach((x, i) => a.orden.set(x.valor, i)); }
     }
     const selSet = new Set(d.sel);
@@ -364,21 +519,22 @@ function dibujarAuditoria() {
                     <div class="font-semibold mb-1">1 · Modelos <span class="font-normal text-slate-400">(ninguno marcado = todos)</span></div>
                     ${d.modelos.map(m => `<label class="flex items-center gap-1 py-0.5"><input type="checkbox" class="vz-aud-modelo" value="${m.id}" ${a.modelos.has(m.id) ? 'checked' : ''}> <span class="truncate" title="${escapeHtml(m.archivo)}">${escapeHtml(m.archivo)}</span></label>`).join('')}
                 </div>
+                <div id="vz-aud-filtros">${htmlFiltros(claves)}</div>
                 <div>
-                    <div class="font-semibold mb-1">2 · Colorear por</div>
+                    <div class="font-semibold mb-1">3 · Colorear por ${filtrosListos().length ? '<span class="font-normal text-slate-400">(opcional con filtros)</span>' : ''}</div>
                     <select id="vz-aud-param" class="inp text-xs">
                         <option value="">— Sin colorear —</option>
                         <optgroup label="Datos del elemento">${Object.entries(AUD_ESPECIALES).map(([k, t]) => opt(k, t)).join('')}</optgroup>
                         <optgroup label="Parámetros">${claves.map(k => opt(k, k)).join('')}${parametroFuera ? opt(a.parametro, `${a.parametro} (no está en estos modelos)`) : ''}</optgroup>
                     </select>
                 </div>
-                <div>
-                    <div class="font-semibold mb-1">3 · Modo</div>
+                ${a.parametro ? `<div>
+                    <div class="font-semibold mb-1">4 · Modo</div>
                     <div class="flex flex-wrap gap-3">${radio('auto', 'Automático')}${radio('seleccion', 'Por selección')}${radio('rangos', 'Por rangos')}</div>
                 </div>
-                <div id="vz-aud-valores">${htmlValoresAud()}</div>
+                <div id="vz-aud-valores">${htmlValoresAud()}</div>` : `<div id="vz-aud-valores">${htmlValoresAud()}</div>`}
                 <div>
-                    <div class="font-semibold mb-1">4 · El resto</div>
+                    <div class="font-semibold mb-1">5 · El resto <span class="font-normal text-slate-400">(lo que no tiene color)</span></div>
                     <select id="vz-aud-resto" class="inp text-xs">
                         <option value="normal" ${a.resto === 'normal' ? 'selected' : ''}>Normal (color del modelo)</option>
                         <option value="transparente" ${a.resto === 'transparente' ? 'selected' : ''}>Transparente</option>
@@ -386,11 +542,12 @@ function dibujarAuditoria() {
                     </select>
                 </div>
                 <div>
-                    <div class="font-semibold mb-1">5 · Columnas extra de la tabla</div>
+                    <div class="font-semibold mb-1">6 · Columnas extra de la tabla</div>
                     <div class="flex flex-wrap gap-1 mb-1">${a.columnas.map((c, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100">${escapeHtml(c)} <button type="button" data-acc="aud-col-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600" title="Quitar columna"><i class="fa-solid fa-xmark"></i></button></span>`).join('') || '<span class="text-slate-400">Ninguna</span>'}</div>
                     <select id="vz-aud-col" class="inp text-xs"><option value="">+ Agregar parámetro…</option>${claves.filter(k => !a.columnas.includes(k)).map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')}</select>
                 </div>
                 <button type="button" data-acc="aud-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.parametro ? '' : 'disabled'}><i class="fa-solid fa-eraser"></i> Quitar colores</button>
+                <button type="button" data-acc="aud-f-limpiar" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50" ${a.filtros.length ? '' : 'disabled'}><i class="fa-solid fa-filter-circle-xmark"></i> Quitar filtros</button>
             </div>
             <div class="flex-1 min-w-0 text-xs" id="vz-aud-tabla" style="min-width: 20rem;">${htmlTablaAud()}</div>
         </div>
@@ -400,7 +557,11 @@ function dibujarAuditoria() {
 
 function htmlValoresAud() {
     const a = d.aud;
-    if (!a.parametro) return '<p class="text-slate-400">Elige qué colorear.</p>';
+    if (!a.parametro) {
+        return filtrosListos().length
+            ? `<label class="flex items-center gap-2">Color de lo filtrado <input type="color" id="vz-aud-color-unico" value="${a.colorUnico}" style="width:1.6rem;height:1.2rem;padding:0;border:0;background:none;cursor:pointer;"></label>`
+            : '<p class="text-slate-400">Elige qué colorear o agrega un filtro.</p>';
+    }
     if (a.modo === 'rangos') return htmlRangosAud();
     const vals = valoresAud();
     asegurarColores(vals);
@@ -576,7 +737,7 @@ function htmlAgrupar(claves) {
 
 function htmlTablaAud() {
     const a = d.aud;
-    if (!a.parametro) return '<p class="text-slate-400 p-2">Elige qué colorear para ver la tabla.</p>';
+    if (!audActiva()) return '<p class="text-slate-400 p-2">Elige qué colorear o agrega un filtro para ver la tabla.</p>';
     const filas = filasAud();
     const { grupos: valores, tot } = resumenAud(filas);
     const niveles = nivelesGrupo();
@@ -587,7 +748,7 @@ function htmlTablaAud() {
         <span class="text-slate-500 flex-1">${tot.n.toLocaleString('es-PE')} elemento(s) coloreado(s) y visible(s) · ${valores.length} ${a.modo === 'rangos' ? 'rango(s)' : 'valor(es)'}</span>
         <button type="button" data-acc="aud-csv" data-k="detalle" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV detalle</button>
         <button type="button" data-acc="aud-csv" data-k="resumen" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV resumen</button>
-    </div>${htmlAgrupar(clavesParametros(modelosAud()))}`;
+    </div>${filtrosListos().length ? `<div class="mb-2 px-2 py-1 rounded flex flex-wrap items-center gap-2" style="background: var(--accent-ring, #fef3c7);"><i class="fa-solid fa-filter"></i> <span class="flex-1">${filtrosListos().map(f => escapeHtml(textoFiltro(f))).join(a.logica === 'o' ? ' <b>O</b> ' : ' · ')}</span><button type="button" data-acc="aud-f-limpiar" class="text-sky-700 hover:underline">Quitar filtros</button></div>` : ''}${htmlAgrupar(clavesParametros(modelosAud()))}`;
     if (!tot.n) return cab + '<p class="text-slate-400 p-2">No hay elementos coloreados visibles.</p>';
     const thFijo = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
     const sinMet = !filas.some(el => { const m = metradosDe(el); return m.area != null || m.longitud != null || m.volumen != null; });
@@ -622,7 +783,7 @@ function htmlTablaAud() {
             pintarGrupos(agruparFilas(filas, niveles));
         } else cuerpo = filasValor(filas, 0);
         return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
-            <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${thFijo(a.modo === 'rangos' ? 'Rango' : etiquetaParam(a.parametro))}${thFijo('Elementos', 1)}${thFijo('Área (m²)', 1)}${thFijo('Longitud (m)', 1)}${thFijo('Volumen (m³)', 1)}</tr></thead>
+            <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${thFijo(!a.parametro ? 'Filtro' : a.modo === 'rangos' ? 'Rango' : etiquetaParam(a.parametro))}${thFijo('Elementos', 1)}${thFijo('Área (m²)', 1)}${thFijo('Longitud (m)', 1)}${thFijo('Volumen (m³)', 1)}</tr></thead>
             <tbody>${cuerpo}<tr class="font-semibold border-t border-slate-300"><td class="px-1.5 py-1">Total</td><td class="px-1.5 text-right tabular-nums">${tot.n.toLocaleString('es-PE')}</td>${celdasMet(tot)}</tr></tbody></table></div>${avisoMet}`;
     }
 
@@ -630,7 +791,7 @@ function htmlTablaAud() {
     const selSet = new Set(d.sel);
     const cols = a.columnas.filter(c => c !== a.parametro);
     const varios = d.modelos.length > 1;
-    const conParam = !AUD_ESPECIALES[a.parametro];
+    const conParam = !!a.parametro && !AUD_ESPECIALES[a.parametro];
     const claves = ['_color', ...(varios ? ['_modelo'] : []), '_id', '_cat', '_fam', '_tipo', '_nivel', ...(conParam ? [`p:${a.parametro}`] : []), ...cols.map(c => `p:${c}`)];
     const ancho = claves.length;
     const th = (k) => {
@@ -726,7 +887,7 @@ function descargarCsv(tipo) {
     const filas = filasAud();
     if (!filas.length) return;
     const niveles = nivelesGrupo();
-    const nomParam = a.modo === 'rangos' ? `${etiquetaParam(a.parametro)} (rango)` : etiquetaParam(a.parametro);
+    const nomParam = !a.parametro ? 'Filtro' : a.modo === 'rangos' ? `${etiquetaParam(a.parametro)} (rango)` : etiquetaParam(a.parametro);
     const colsGrupo = niveles.map((k, i) => `Grupo ${i + 1}: ${nombreGrupo(k)}`);
     // En el orden de la tabla: grupos (si hay) y dentro, el orden elegido
     const ordenadas = [];
@@ -749,13 +910,13 @@ function descargarCsv(tipo) {
         tabla.push([...niveles.map(() => ''), 'Total', tot.n, tot.area, tot.longitud, tot.volumen]);
     } else {
         const cols = a.columnas.filter(c => c !== a.parametro);
-        const conParam = !AUD_ESPECIALES[a.parametro];
-        tabla = [[...colsGrupo, 'Modelo', 'Archivo Revit', 'ID', 'UID', 'Categoría', 'Familia', 'Tipo', 'Nivel', ...(conParam ? [a.parametro] : []), ...(a.modo === 'rangos' ? ['Rango'] : []), ...cols, 'Área (m²)', 'Longitud (m)', 'Volumen (m³)']];
+        const conParam = !!a.parametro && !AUD_ESPECIALES[a.parametro];
+        tabla = [[...colsGrupo, 'Modelo', 'Archivo Revit', 'ID', 'UID', 'Categoría', 'Familia', 'Tipo', 'Nivel', ...(conParam ? [a.parametro] : []), ...(a.parametro && a.modo === 'rangos' ? ['Rango'] : []), ...cols, 'Área (m²)', 'Longitud (m)', 'Volumen (m³)']];
         ordenadas.forEach(({ el, ruta }) => {
             const u = el.obj.userData || {}, mt = metradosDe(el);
             tabla.push([...ruta.map(sinVacio), el.modelo.archivo, el.modelo.extras?.archivo ?? '', u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel,
                 ...(conParam ? [sinVacio(valorDe(el, a.parametro))] : []),
-                ...(a.modo === 'rangos' ? [el.audGrupo.etiqueta] : []),
+                ...(a.parametro && a.modo === 'rangos' ? [el.audGrupo.etiqueta] : []),
                 ...cols.map(c => textoValor(u.params?.[c])), mt.area, mt.longitud, mt.volumen]);
         });
     }
@@ -764,7 +925,7 @@ function descargarCsv(tipo) {
     const url = URL.createObjectURL(blob);
     const enlace = document.createElement('a');
     const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Lima' });
-    const base = etiquetaParam(a.parametro).replace(/[^\w\-áéíóúñÁÉÍÓÚÑ]+/g, '_').slice(0, 40);
+    const base = (a.parametro ? etiquetaParam(a.parametro) : 'filtros').replace(/[^\w\-áéíóúñÁÉÍÓÚÑ]+/g, '_').slice(0, 40);
     enlace.href = url;
     enlace.download = `auditoria_${tipo}_${base}_${hoy}.csv`;
     document.body.appendChild(enlace);
@@ -819,9 +980,9 @@ function htmlPlantillas() {
             ${a.plantillas.map(x => `<option value="${x.id}" ${String(x.id) === a.plantillaSel ? 'selected' : ''}>${escapeHtml(x.nombre + autor(x))}</option>`).join('')}
         </select>
         ${b('aud-aplicar', 'fa-check', 'Aplicar', 'Usar la configuración de la plantilla', !!p)}
-        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && !!a.parametro)}
+        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && audActiva())}
         ${state.isVisitante ? '' : b('aud-eliminar', 'fa-trash', 'Eliminar', editable ? 'Eliminar la plantilla' : 'Solo su autor o un admin puede eliminarla', editable)}
-        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', !!a.parametro)}`;
+        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', audActiva())}`;
 }
 
 function configActual() {
@@ -842,7 +1003,10 @@ function configActual() {
         grupos: a.grupos.filter(Boolean),
         orden_grupos: a.ordenGrupos,
         orden: a.ordenCols.map(c => ({ k: c.k, dir: c.dir })),
-        decimales: a.decimales
+        decimales: a.decimales,
+        filtros: a.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta })),
+        logica: a.logica,
+        color_unico: a.colorUnico
     };
 }
 
@@ -873,6 +1037,10 @@ function aplicarPlantilla(p) {
     a.ordenCols = Array.isArray(c.orden) ? c.orden.filter(x => x && typeof x.k === 'string').map(x => ({ k: x.k, dir: x.dir < 0 ? -1 : 1 })) : [];
     a.plegados = new Set();
     if (Number.isInteger(c.decimales) && c.decimales >= 0 && c.decimales <= 6) a.decimales = c.decimales;
+    a.filtros = (Array.isArray(c.filtros) ? c.filtros : []).filter(f => f && typeof f.p === 'string').slice(0, AUD_MAX_FILTROS)
+        .map(f => ({ ...nuevoFiltro(), p: f.p, op: AUD_OPS[f.op] ? f.op : 'en', valores: new Set(Array.isArray(f.valores) ? f.valores.map(String) : []), texto: f.texto ?? '', desde: f.desde ?? '', hasta: f.hasta ?? '' }));
+    a.logica = c.logica === 'o' ? 'o' : 'y';
+    if (/^#[0-9a-f]{6}$/i.test(c.color_unico || '')) a.colorUnico = c.color_unico;
     a.filas = AUD_MAX_FILAS;
     a.filtroValores = '';
     aplicarAuditoria();
@@ -931,6 +1099,16 @@ function abrirAuditoria(si = !d.aud.abierta) {
 
 function clicAuditoria(acc, b, ev) {
     const a = d.aud;
+    if (acc === 'aud-f-mas') { if (a.filtros.length < AUD_MAX_FILTROS) a.filtros.push(nuevoFiltro()); return filtrosCambiados({ soloLista: true }); }
+    if (acc === 'aud-f-quitar') { a.filtros.splice(Number(b.dataset.i), 1); return filtrosCambiados(); }
+    if (acc === 'aud-f-limpiar') { a.filtros = []; return filtrosCambiados(); }
+    if (acc === 'aud-f-todos' || acc === 'aud-f-ninguno') {
+        const i = Number(b.dataset.i), f = a.filtros[i];
+        const q = f.buscar.trim().toLowerCase();
+        valoresFiltro(i).filter(x => !q || x.valor.toLowerCase().includes(q))
+            .forEach(x => acc === 'aud-f-todos' ? f.valores.add(x.valor) : f.valores.delete(x.valor));
+        return filtrosCambiados();
+    }
     if (acc === 'aud-plegar') { const g = b.dataset.g; a.plegados.has(g) ? a.plegados.delete(g) : a.plegados.add(g); return dibujarAudTabla(); }
     if (acc === 'aud-orden-quitar') { a.ordenCols = []; return dibujarAudTabla(); }
     if (acc === 'aud-orden') {
@@ -1039,6 +1217,16 @@ function cambioAuditoria(t) {
         a.plegados = new Set(); a.filas = AUD_MAX_FILAS;
         dibujarAudTabla(); return true;
     }
+    if (t.classList.contains('vz-aud-f-param')) { const f = a.filtros[Number(t.dataset.i)]; f.p = t.value; f.valores = new Set(); f.buscar = ''; filtrosCambiados(); return true; }
+    if (t.classList.contains('vz-aud-f-op')) { a.filtros[Number(t.dataset.i)].op = t.value; filtrosCambiados(); return true; }
+    if (t.classList.contains('vz-aud-f-val')) {
+        const f = a.filtros[Number(t.dataset.i)];
+        t.checked ? f.valores.add(t.dataset.v) : f.valores.delete(t.dataset.v);
+        filtrosCambiados(); return true;
+    }
+    if (t.classList.contains('vz-aud-f-dato')) { a.filtros[Number(t.dataset.i)][t.dataset.k] = t.value; filtrosCambiados(); return true; }
+    if (t.id === 'vz-aud-logica') { a.logica = t.value; filtrosCambiados(); return true; }
+    if (t.id === 'vz-aud-color-unico') { a.colorUnico = t.value; aplicarAuditoria(); return true; }
     if (t.id === 'vz-aud-dec') {
         a.decimales = Number(t.value);
         try { localStorage.setItem('visor_decimales', String(a.decimales)); } catch (e) { /* sin almacenamiento */ }
@@ -1069,6 +1257,8 @@ function entradaAuditoria(t) {
         tAudColor = setTimeout(() => aplicarAuditoria(), 60);
         return true;
     }
+    if (t.classList.contains('vz-aud-f-buscar')) { a.filtros[Number(t.dataset.i)].buscar = t.value; filtrosCambiados({ soloLista: true }); return true; }
+    if (t.id === 'vz-aud-color-unico') { a.colorUnico = t.value; clearTimeout(tAudColor); tAudColor = setTimeout(() => aplicarAuditoria(), 60); return true; }
     if (t.id === 'vz-aud-nombre') return true;
     return false;
 }
