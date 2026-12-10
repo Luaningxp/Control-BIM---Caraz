@@ -101,7 +101,11 @@ function audVacia() {
         errorPlantillas: '',
         plantillaSel: '',
         guardandoComo: false,
-        orden: new Map()           // clave de grupo -> posición
+        orden: new Map(),          // clave de grupo -> posición
+        grupos: ['', ''],          // agrupar tablas por (hasta 2 niveles)
+        ordenGrupos: 'nombre',     // nombre | n | area | longitud | volumen
+        ordenCols: [],             // [{ k, dir }] criterios de orden del Detalle (Shift+clic suma)
+        plegados: new Set()        // rutas de grupos plegados (por defecto desplegados)
     };
 }
 
@@ -432,68 +436,211 @@ function filasAud() {
     const a = d.aud;
     const filas = [];
     modelosAud().forEach(m => m.elementos.forEach(el => { if (el.audGrupo && el.userVis && pasaFiltro(el)) filas.push(el); }));
-    const idNum = (el) => { const n = Number(el.obj.userData?.id); return isFinite(n) ? n : Infinity; };
-    filas.sort((x, y) => (a.orden.get(x.audGrupo.clave) ?? 0) - (a.orden.get(y.audGrupo.clave) ?? 0) || x.modelo.id - y.modelo.id || idNum(x) - idNum(y));
+    const base = (x, y) => (a.orden.get(x.audGrupo.clave) ?? 0) - (a.orden.get(y.audGrupo.clave) ?? 0) || x.modelo.id - y.modelo.id || comparar(valorCol(x, '_id'), valorCol(y, '_id'), 1);
+    const crit = a.ordenCols.filter(c => c.k);
+    filas.sort((x, y) => {
+        for (const c of crit) { const r = comparar(valorCol(x, c.k), valorCol(y, c.k), c.dir); if (r) return r; }
+        return base(x, y);
+    });
     return filas;
 }
 
+const COLS_FIJAS = { _color: 'Valor coloreado', _modelo: 'Modelo', _id: 'ID', _cat: 'Categoría', _fam: 'Familia', _tipo: 'Tipo', _nivel: 'Nivel', area: 'Área (m²)', longitud: 'Longitud (m)', volumen: 'Volumen (m³)' };
+function nombreCol(k) { return COLS_FIJAS[k] || (k.startsWith('p:') ? k.slice(2) : k); }
+
+/** Valor de una columna para ordenar: número (metrados, posición del color) o texto ('' = vacío). */
+function valorCol(el, k) {
+    const u = el.obj.userData || {};
+    if (k === '_color') return d.aud.orden.get(el.audGrupo?.clave) ?? null;
+    if (k === '_modelo') return el.modelo.archivo;
+    if (k === '_id') return textoValor(u.id);
+    if (k === 'area' || k === 'longitud' || k === 'volumen') return metradosDe(el)[k];
+    if (AUD_ESPECIALES[k]) { const s = valorDe(el, k); return s === AUD_VACIO ? '' : s; }
+    if (k.startsWith('p:')) return textoValor(u.params?.[k.slice(2)]);
+    return '';
+}
+
+/** Compara dos valores: números como números, textos en orden natural (2 antes que 10); vacíos siempre al final. */
+function comparar(x, y, dir) {
+    const vx = x == null || x === '', vy = y == null || y === '';
+    if (vx || vy) return vx === vy ? 0 : vx ? 1 : -1;
+    if (typeof x === 'number' && typeof y === 'number') return (x - y) * dir;
+    return String(x).localeCompare(String(y), 'es', { numeric: true, sensitivity: 'base' }) * dir;
+}
+
+/** Valor por el que se agrupa (Modelo, valor coloreado, categoría… o un parámetro). */
+function valorGrupo(el, k) {
+    if (k === '_modelo') return el.modelo.archivo;
+    if (k === '_color') return el.audGrupo.etiqueta;
+    return valorDe(el, k);
+}
+function nombreGrupo(k) { return k === '_modelo' ? 'Modelo' : k === '_color' ? 'Valor coloreado' : etiquetaParam(k); }
+
+function totVacio() { return { n: 0, area: 0, longitud: 0, volumen: 0 }; }
+function sumar(tot, el) {
+    const mt = metradosDe(el);
+    tot.n++;
+    ['area', 'longitud', 'volumen'].forEach(k => { if (mt[k] != null) tot[k] += mt[k]; });
+}
+
+/**
+ * Agrupa las filas (ya ordenadas) en hasta 2 niveles: [{ clave, etiqueta, ruta, filas, hijos, tot }].
+ * Los grupos se ordenan por nombre (vacío al final) o por cantidad / metrado de mayor a menor.
+ */
+function agruparFilas(filas, niveles) {
+    const a = d.aud;
+    const armar = (lista, nivel, rutaPadre) => {
+        const k = niveles[nivel];
+        const mapa = new Map();
+        lista.forEach(el => {
+            const val = valorGrupo(el, k);
+            if (!mapa.has(val)) mapa.set(val, []);
+            mapa.get(val).push(el);
+        });
+        const grupos = [...mapa.entries()].map(([val, fs]) => {
+            const ruta = rutaPadre ? `${rutaPadre}\u0001${val}` : val;
+            const tot = totVacio();
+            fs.forEach(el => sumar(tot, el));
+            return { clave: val, etiqueta: val, ruta, nivel, filas: fs, tot, hijos: nivel + 1 < niveles.length ? armar(fs, nivel + 1, ruta) : null };
+        });
+        const og = a.ordenGrupos;
+        grupos.sort((x, y) => {
+            if (og !== 'nombre') { const r = (y.tot[og] || 0) - (x.tot[og] || 0); if (r) return r; }
+            if (k === '_color') return (a.orden.get(x.filas[0].audGrupo.clave) ?? 0) - (a.orden.get(y.filas[0].audGrupo.clave) ?? 0);
+            return comparar(x.clave === AUD_VACIO ? '' : x.clave, y.clave === AUD_VACIO ? '' : y.clave, 1);
+        });
+        return grupos;
+    };
+    return armar(filas, 0, '');
+}
+
+function nivelesGrupo() { return d.aud.grupos.filter(Boolean); }
+
 function resumenAud(filas) {
     const grupos = new Map();
-    const tot = { n: 0, area: 0, longitud: 0, volumen: 0 };
+    const tot = totVacio();
     filas.forEach(el => {
         const g = el.audGrupo;
-        if (!grupos.has(g.clave)) grupos.set(g.clave, { etiqueta: g.etiqueta, hex: g.hex, n: 0, area: 0, longitud: 0, volumen: 0 });
-        const r = grupos.get(g.clave), mt = metradosDe(el);
-        r.n++; tot.n++;
-        ['area', 'longitud', 'volumen'].forEach(k => { if (mt[k] != null) { r[k] += mt[k]; tot[k] += mt[k]; } });
+        if (!grupos.has(g.clave)) grupos.set(g.clave, { etiqueta: g.etiqueta, hex: g.hex, ...totVacio() });
+        sumar(grupos.get(g.clave), el);
+        sumar(tot, el);
     });
-    return { grupos: [...grupos.values()], tot };
+    const orden = (x) => d.aud.orden.get([...grupos.entries()].find(([, r]) => r === x)?.[0]) ?? 0;
+    return { grupos: [...grupos.values()].sort((x, y) => orden(x) - orden(y)), tot };
 }
 
 const fmtMet = (n) => n == null ? '—' : n.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function htmlAgrupar(claves) {
+    const a = d.aud;
+    const opciones = (sel, excluir) => `<option value="">— Sin agrupar —</option>
+        <optgroup label="Datos del elemento">${['_modelo', '_color', '_cat', '_fam', '_tipo', '_nivel'].filter(k => k !== excluir).map(k => `<option value="${k}" ${sel === k ? 'selected' : ''}>${escapeHtml(nombreGrupo(k))}</option>`).join('')}</optgroup>
+        <optgroup label="Parámetros">${claves.filter(k => k !== excluir).map(k => `<option value="${escapeHtml(k)}" ${sel === k ? 'selected' : ''}>${escapeHtml(k)}</option>`).join('')}</optgroup>`;
+    const og = (k, t) => `<option value="${k}" ${a.ordenGrupos === k ? 'selected' : ''}>${t}</option>`;
+    return `<div class="flex flex-wrap items-center gap-1.5 mb-2">
+        <span class="text-slate-500"><i class="fa-solid fa-layer-group"></i> Agrupar por</span>
+        <select id="vz-aud-g1" class="inp text-xs" style="width: 11rem;">${opciones(a.grupos[0], '')}</select>
+        ${a.grupos[0] ? `<span class="text-slate-500">y luego</span><select id="vz-aud-g2" class="inp text-xs" style="width: 11rem;">${opciones(a.grupos[1], a.grupos[0])}</select>
+        <span class="text-slate-500 ml-1">Grupos por</span><select id="vz-aud-og" class="inp text-xs" style="width: auto;">${og('nombre', 'Nombre')}${og('n', 'Cantidad (mayor primero)')}${og('area', 'Área (mayor primero)')}${og('longitud', 'Longitud (mayor primero)')}${og('volumen', 'Volumen (mayor primero)')}</select>` : ''}
+        ${a.ordenCols.length ? `<span class="text-slate-500 ml-1">Orden: ${a.ordenCols.map(c => `${escapeHtml(nombreCol(c.k))} ${c.dir > 0 ? '↑' : '↓'}`).join(', ')}</span> <button type="button" data-acc="aud-orden-quitar" class="text-sky-700 hover:underline">quitar orden</button>` : '<span class="text-slate-400 ml-1">Clic en un encabezado para ordenar; Shift+clic agrega otro criterio.</span>'}
+    </div>`;
+}
 
 function htmlTablaAud() {
     const a = d.aud;
     if (!a.parametro) return '<p class="text-slate-400 p-2">Elige qué colorear para ver la tabla.</p>';
     const filas = filasAud();
-    const { grupos, tot } = resumenAud(filas);
+    const { grupos: valores, tot } = resumenAud(filas);
+    const niveles = nivelesGrupo();
     const pestaña = (k, t) => `<button type="button" data-acc="aud-tabla" data-k="${k}" class="px-2.5 py-1 rounded ${a.tabla === k ? 'text-white' : 'border border-slate-300 hover:bg-slate-50'}" ${a.tabla === k ? 'style="background: var(--struct);"' : ''}>${t}</button>`;
     const sw = (hex) => `<span class="inline-block w-3 h-3 rounded-sm align-middle" style="background:${hex}"></span>`;
     const cab = `<div class="flex flex-wrap items-center gap-2 mb-2">
         ${pestaña('detalle', 'Detalle')}${pestaña('resumen', 'Resumen')}
-        <span class="text-slate-500 flex-1">${tot.n.toLocaleString('es-PE')} elemento(s) coloreado(s) y visible(s) · ${grupos.length} ${a.modo === 'rangos' ? 'rango(s)' : 'valor(es)'}</span>
+        <span class="text-slate-500 flex-1">${tot.n.toLocaleString('es-PE')} elemento(s) coloreado(s) y visible(s) · ${valores.length} ${a.modo === 'rangos' ? 'rango(s)' : 'valor(es)'}</span>
         <button type="button" data-acc="aud-csv" data-k="detalle" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV detalle</button>
         <button type="button" data-acc="aud-csv" data-k="resumen" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV resumen</button>
-    </div>`;
+    </div>${htmlAgrupar(clavesParametros(modelosAud()))}`;
     if (!tot.n) return cab + '<p class="text-slate-400 p-2">No hay elementos coloreados visibles.</p>';
-    const th = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
-    const sinMet = tot.area === 0 && tot.longitud === 0 && tot.volumen === 0 && !filas.some(el => { const m = metradosDe(el); return m.area != null || m.longitud != null || m.volumen != null; });
+    const thFijo = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
+    const sinMet = !filas.some(el => { const m = metradosDe(el); return m.area != null || m.longitud != null || m.volumen != null; });
     const avisoMet = sinMet ? '<p class="text-[11px] text-slate-400 mt-1">Estos modelos no traen metrados (extras.metrados ni parámetros Área/Longitud/Volumen).</p>' : '';
+    const celdasMet = (t) => `<td class="px-1.5 text-right tabular-nums">${fmtMet(t.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(t.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(t.volumen)}</td>`;
+    const filaGrupo = (g, ancho, extraTd = '') => {
+        const plegado = a.plegados.has(g.ruta);
+        return `<tr class="cursor-pointer font-semibold" style="background: var(--bg-soft, #f6f3ec);" data-acc="aud-plegar" data-g="${escapeHtml(g.ruta)}" title="Clic para ${plegado ? 'desplegar' : 'plegar'}">
+            <td colspan="${ancho}" class="px-1.5 py-1" style="padding-left:${0.4 + g.nivel * 1.1}rem"><i class="fa-solid ${plegado ? 'fa-caret-right' : 'fa-caret-down'} w-3 text-slate-400"></i> <span class="text-slate-500 font-normal">${escapeHtml(nombreGrupo(niveles[g.nivel]))}:</span> ${escapeHtml(g.etiqueta)} <span class="text-slate-400 font-normal">(${g.tot.n.toLocaleString('es-PE')})</span></td>
+            ${extraTd}${celdasMet(g.tot)}</tr>`;
+    };
+    const filaTotal = (ancho) => `<tr class="font-semibold border-t border-slate-300"><td colspan="${ancho}" class="px-1.5 py-1">Total</td>${celdasMet(tot)}</tr>`;
+
     if (a.tabla === 'resumen') {
+        const filasValor = (lista, sangria) => {
+            const r = resumenAud(lista).grupos;
+            return r.map(g => `<tr class="border-b border-slate-100"><td class="px-1.5 py-1" style="padding-left:${0.4 + sangria * 1.1}rem">${sw(g.hex)} ${escapeHtml(g.etiqueta)}</td><td class="px-1.5 text-right tabular-nums">${g.n.toLocaleString('es-PE')}</td>${celdasMet(g)}</tr>`).join('');
+        };
+        let cuerpo = '';
+        if (niveles.length) {
+            const pintarGrupos = (gs) => gs.forEach(g => {
+                cuerpo += filaGrupo(g, 1, `<td class="px-1.5 text-right tabular-nums">${g.tot.n.toLocaleString('es-PE')}</td>`);
+                if (a.plegados.has(g.ruta)) return;
+                if (g.hijos) pintarGrupos(g.hijos); else cuerpo += filasValor(g.filas, g.nivel + 1);
+            });
+            pintarGrupos(agruparFilas(filas, niveles));
+        } else cuerpo = filasValor(filas, 0);
         return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
-            <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${th('')}${th(a.modo === 'rangos' ? 'Rango' : etiquetaParam(a.parametro))}${th('Elementos', 1)}${th('Área (m²)', 1)}${th('Longitud (m)', 1)}${th('Volumen (m³)', 1)}</tr></thead>
-            <tbody>${grupos.map(g => `<tr class="border-b border-slate-100"><td class="px-1.5 py-1">${sw(g.hex)}</td><td class="px-1.5 py-1 break-words">${escapeHtml(g.etiqueta)}</td><td class="px-1.5 text-right tabular-nums">${g.n.toLocaleString('es-PE')}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(g.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(g.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(g.volumen)}</td></tr>`).join('')}
-            <tr class="font-semibold border-t border-slate-300"><td></td><td class="px-1.5 py-1">Total</td><td class="px-1.5 text-right tabular-nums">${tot.n.toLocaleString('es-PE')}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(tot.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(tot.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(tot.volumen)}</td></tr>
-            </tbody></table></div>${avisoMet}`;
+            <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${thFijo(a.modo === 'rangos' ? 'Rango' : etiquetaParam(a.parametro))}${thFijo('Elementos', 1)}${thFijo('Área (m²)', 1)}${thFijo('Longitud (m)', 1)}${thFijo('Volumen (m³)', 1)}</tr></thead>
+            <tbody>${cuerpo}<tr class="font-semibold border-t border-slate-300"><td class="px-1.5 py-1">Total</td><td class="px-1.5 text-right tabular-nums">${tot.n.toLocaleString('es-PE')}</td>${celdasMet(tot)}</tr></tbody></table></div>${avisoMet}`;
     }
+
+    // Detalle
     const selSet = new Set(d.sel);
     const cols = a.columnas.filter(c => c !== a.parametro);
     const varios = d.modelos.length > 1;
+    const conParam = !AUD_ESPECIALES[a.parametro];
+    const claves = ['_color', ...(varios ? ['_modelo'] : []), '_id', '_cat', '_fam', '_tipo', '_nivel', ...(conParam ? [`p:${a.parametro}`] : []), ...cols.map(c => `p:${c}`)];
+    const ancho = claves.length;
+    const th = (k) => {
+        const i = a.ordenCols.findIndex(c => c.k === k);
+        const c = a.ordenCols[i];
+        const flecha = c ? `<i class="fa-solid ${c.dir > 0 ? 'fa-arrow-up' : 'fa-arrow-down'} text-[10px]" style="color: var(--accent);"></i>${a.ordenCols.length > 1 ? `<sup>${i + 1}</sup>` : ''}` : '';
+        const der = k === 'area' || k === 'longitud' || k === 'volumen';
+        const texto = k === '_color' ? '' : nombreCol(k);
+        return `<th class="py-1 px-1.5 font-semibold whitespace-nowrap cursor-pointer select-none hover:underline ${der ? 'text-right' : 'text-left'}" data-acc="aud-orden" data-k="${escapeHtml(k)}" title="Clic: ordenar · Shift+clic: agregar criterio">${escapeHtml(texto)}${k === '_color' ? '<i class="fa-solid fa-palette text-slate-300"></i>' : ''} ${flecha}</th>`;
+    };
     const td = (x, cls = '') => `<td class="px-1.5 py-0.5 ${cls}">${escapeHtml(x)}</td>`;
-    const cuerpo = filas.slice(0, a.filas).map(el => {
+    const filaEl = (el) => {
         const u = el.obj.userData || {}, mt = metradosDe(el);
         return `<tr class="border-b border-slate-100 cursor-pointer ${selSet.has(el) ? 'vz-sel' : 'hover:bg-slate-50'}" data-el="${escapeHtml(el.key)}" title="Clic: seleccionar · Doble clic: encuadrar">
-            <td class="px-1.5">${sw(el.audGrupo.hex)}</td>
+            <td class="px-1.5" style="padding-left:${0.4 + niveles.length * 1.1}rem">${sw(el.audGrupo.hex)}</td>
             ${varios ? td(el.modelo.archivo, 'whitespace-nowrap') : ''}${td(u.id ?? '')}${td(u.cat ?? el.cat)}${td(u.fam ?? '')}${td(u.tipo ?? '')}${td(el.nivel, 'whitespace-nowrap')}
-            ${AUD_ESPECIALES[a.parametro] ? '' : td(valorDe(el, a.parametro))}
+            ${conParam ? td(valorDe(el, a.parametro)) : ''}
             ${cols.map(c => td(textoValor(u.params?.[c]))).join('')}
-            <td class="px-1.5 text-right tabular-nums">${fmtMet(mt.area)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(mt.longitud)}</td><td class="px-1.5 text-right tabular-nums">${fmtMet(mt.volumen)}</td>
+            ${celdasMet(mt)}
         </tr>`;
-    }).join('');
+    };
+    let cuerpo = '', mostradas = 0, quedan = 0;
+    if (niveles.length) {
+        const pintarGrupos = (gs) => gs.forEach(g => {
+            if (mostradas >= a.filas) { if (!a.plegados.has(g.ruta)) quedan += g.tot.n; return; }
+            cuerpo += filaGrupo(g, ancho);
+            if (a.plegados.has(g.ruta)) return;
+            if (g.hijos) return pintarGrupos(g.hijos);
+            const lote = g.filas.slice(0, a.filas - mostradas);
+            lote.forEach(el => { cuerpo += filaEl(el); });
+            mostradas += lote.length;
+            quedan += g.filas.length - lote.length;
+        });
+        pintarGrupos(agruparFilas(filas, niveles));
+    } else {
+        filas.slice(0, a.filas).forEach(el => { cuerpo += filaEl(el); });
+        mostradas = Math.min(filas.length, a.filas);
+        quedan = filas.length - mostradas;
+    }
     return cab + `<div class="overflow-auto" style="max-height: 26rem;"><table class="w-full">
-        <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${th('')}${varios ? th('Modelo') : ''}${th('ID')}${th('Categoría')}${th('Familia')}${th('Tipo')}${th('Nivel')}${AUD_ESPECIALES[a.parametro] ? '' : th(a.parametro)}${cols.map(c => th(c)).join('')}${th('Área (m²)', 1)}${th('Longitud (m)', 1)}${th('Volumen (m³)', 1)}</tr></thead>
-        <tbody>${cuerpo}</tbody></table>
-        ${filas.length > a.filas ? `<button type="button" data-acc="aud-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(AUD_MAX_FILAS, filas.length - a.filas)} más (de ${filas.length - a.filas} restantes; el CSV lleva todo)</button>` : ''}
+        <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${claves.map(th).join('')}${th('area')}${th('longitud')}${th('volumen')}</tr></thead>
+        <tbody>${cuerpo}${quedan ? '' : filaTotal(ancho)}</tbody></table>
+        ${quedan ? `<button type="button" data-acc="aud-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(AUD_MAX_FILAS, quedan)} más (de ${quedan} restantes; el CSV lleva todo)</button>
+            <p class="px-1.5 py-1 font-semibold">Total: ${tot.n.toLocaleString('es-PE')} elementos · Área ${fmtMet(tot.area)} m² · Longitud ${fmtMet(tot.longitud)} m · Volumen ${fmtMet(tot.volumen)} m³</p>` : ''}
     </div>${avisoMet}`;
 }
 
@@ -538,21 +685,36 @@ function descargarCsv(tipo) {
     const a = d.aud;
     const filas = filasAud();
     if (!filas.length) return;
+    const niveles = nivelesGrupo();
     const nomParam = a.modo === 'rangos' ? `${etiquetaParam(a.parametro)} (rango)` : etiquetaParam(a.parametro);
+    const colsGrupo = niveles.map((k, i) => `Grupo ${i + 1}: ${nombreGrupo(k)}`);
+    // En el orden de la tabla: grupos (si hay) y dentro, el orden elegido
+    const ordenadas = [];
+    if (niveles.length) {
+        const recorrer = (gs, ruta) => gs.forEach(g => g.hijos ? recorrer(g.hijos, [...ruta, g.etiqueta]) : g.filas.forEach(el => ordenadas.push({ el, ruta: [...ruta, g.etiqueta] })));
+        recorrer(agruparFilas(filas, niveles), []);
+    } else filas.forEach(el => ordenadas.push({ el, ruta: [] }));
+    const sinVacio = (s) => s === AUD_VACIO ? '' : s;
     let tabla;
     if (tipo === 'resumen') {
-        const { grupos, tot } = resumenAud(filas);
-        tabla = [[nomParam, 'Elementos', 'Área (m²)', 'Longitud (m)', 'Volumen (m³)'],
-            ...grupos.map(g => [g.etiqueta, g.n, g.area, g.longitud, g.volumen]),
-            ['Total', tot.n, tot.area, tot.longitud, tot.volumen]];
+        tabla = [[...colsGrupo, nomParam, 'Elementos', 'Área (m²)', 'Longitud (m)', 'Volumen (m³)']];
+        if (niveles.length) {
+            const recorrer = (gs, ruta) => gs.forEach(g => {
+                if (g.hijos) return recorrer(g.hijos, [...ruta, g.etiqueta]);
+                resumenAud(g.filas).grupos.forEach(r => tabla.push([...[...ruta, g.etiqueta].map(sinVacio), r.etiqueta, r.n, r.area, r.longitud, r.volumen]));
+            });
+            recorrer(agruparFilas(filas, niveles), []);
+        } else resumenAud(filas).grupos.forEach(r => tabla.push([r.etiqueta, r.n, r.area, r.longitud, r.volumen]));
+        const { tot } = resumenAud(filas);
+        tabla.push([...niveles.map(() => ''), 'Total', tot.n, tot.area, tot.longitud, tot.volumen]);
     } else {
         const cols = a.columnas.filter(c => c !== a.parametro);
         const conParam = !AUD_ESPECIALES[a.parametro];
-        tabla = [['Modelo', 'Archivo Revit', 'ID', 'UID', 'Categoría', 'Familia', 'Tipo', 'Nivel', ...(conParam ? [a.parametro] : []), ...(a.modo === 'rangos' ? ['Rango'] : []), ...cols, 'Área (m²)', 'Longitud (m)', 'Volumen (m³)']];
-        filas.forEach(el => {
+        tabla = [[...colsGrupo, 'Modelo', 'Archivo Revit', 'ID', 'UID', 'Categoría', 'Familia', 'Tipo', 'Nivel', ...(conParam ? [a.parametro] : []), ...(a.modo === 'rangos' ? ['Rango'] : []), ...cols, 'Área (m²)', 'Longitud (m)', 'Volumen (m³)']];
+        ordenadas.forEach(({ el, ruta }) => {
             const u = el.obj.userData || {}, mt = metradosDe(el);
-            tabla.push([el.modelo.archivo, el.modelo.extras?.archivo ?? '', u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel,
-                ...(conParam ? [valorDe(el, a.parametro) === AUD_VACIO ? '' : valorDe(el, a.parametro)] : []),
+            tabla.push([...ruta.map(sinVacio), el.modelo.archivo, el.modelo.extras?.archivo ?? '', u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel,
+                ...(conParam ? [sinVacio(valorDe(el, a.parametro))] : []),
                 ...(a.modo === 'rangos' ? [el.audGrupo.etiqueta] : []),
                 ...cols.map(c => textoValor(u.params?.[c])), mt.area, mt.longitud, mt.volumen]);
         });
@@ -636,7 +798,10 @@ function configActual() {
         excluidos: a.modo === 'auto' ? [...a.excluidos] : [],
         rangos: a.modo === 'rangos' ? a.rangos.map(r => ({ desde: r.desde, hasta: r.hasta, color: r.color })) : [],
         resto: a.resto,
-        columnas: [...a.columnas]
+        columnas: [...a.columnas],
+        grupos: a.grupos.filter(Boolean),
+        orden_grupos: a.ordenGrupos,
+        orden: a.ordenCols.map(c => ({ k: c.k, dir: c.dir }))
     };
 }
 
@@ -661,6 +826,11 @@ function aplicarPlantilla(p) {
     a.rangos = Array.isArray(c.rangos) ? c.rangos.map(r => ({ desde: r.desde ?? '', hasta: r.hasta ?? '', color: r.color || hexAleatorio(0) })) : [];
     a.resto = ['normal', 'transparente', 'oculto'].includes(c.resto) ? c.resto : 'transparente';
     a.columnas = Array.isArray(c.columnas) ? c.columnas.filter(x => typeof x === 'string') : [];
+    const gr = Array.isArray(c.grupos) ? c.grupos.filter(x => typeof x === 'string' && x) : [];
+    a.grupos = [gr[0] || '', gr[1] || ''];
+    a.ordenGrupos = ['nombre', 'n', 'area', 'longitud', 'volumen'].includes(c.orden_grupos) ? c.orden_grupos : 'nombre';
+    a.ordenCols = Array.isArray(c.orden) ? c.orden.filter(x => x && typeof x.k === 'string').map(x => ({ k: x.k, dir: x.dir < 0 ? -1 : 1 })) : [];
+    a.plegados = new Set();
     a.filas = AUD_MAX_FILAS;
     a.filtroValores = '';
     aplicarAuditoria();
@@ -717,8 +887,24 @@ function abrirAuditoria(si = !d.aud.abierta) {
     }
 }
 
-function clicAuditoria(acc, b) {
+function clicAuditoria(acc, b, ev) {
     const a = d.aud;
+    if (acc === 'aud-plegar') { const g = b.dataset.g; a.plegados.has(g) ? a.plegados.delete(g) : a.plegados.add(g); return dibujarAudTabla(); }
+    if (acc === 'aud-orden-quitar') { a.ordenCols = []; return dibujarAudTabla(); }
+    if (acc === 'aud-orden') {
+        // clic: asc -> desc -> sin orden; Shift+clic: agrega o cambia un criterio más
+        const k = b.dataset.k;
+        const i = a.ordenCols.findIndex(c => c.k === k);
+        const ciclo = (c) => c.dir > 0 ? { k, dir: -1 } : null;
+        if (ev?.shiftKey) {
+            if (i < 0) a.ordenCols.push({ k, dir: 1 });
+            else { const n = ciclo(a.ordenCols[i]); n ? (a.ordenCols[i] = n) : a.ordenCols.splice(i, 1); }
+        } else {
+            const n = i < 0 || a.ordenCols.length > 1 ? { k, dir: 1 } : ciclo(a.ordenCols[i]);
+            a.ordenCols = n ? [n] : [];
+        }
+        return dibujarAudTabla();
+    }
     if (acc === 'auditoria') return abrirAuditoria();
     if (acc === 'aud-cerrar') return abrirAuditoria(false);
     if (acc === 'aud-limpiar') { a.parametro = ''; aplicarAuditoria(); return dibujarAuditoria(); }
@@ -805,6 +991,13 @@ function cambioAuditoria(t) {
         if (r) r[t.dataset.k] = t.value;
         aplicarAuditoria(); dibujarAudValores(); return true;
     }
+    if (t.id === 'vz-aud-g1' || t.id === 'vz-aud-g2') {
+        a.grupos[t.id === 'vz-aud-g1' ? 0 : 1] = t.value;
+        if (!a.grupos[0] || a.grupos[1] === a.grupos[0]) a.grupos[1] = '';
+        a.plegados = new Set(); a.filas = AUD_MAX_FILAS;
+        dibujarAudTabla(); return true;
+    }
+    if (t.id === 'vz-aud-og') { a.ordenGrupos = t.value; dibujarAudTabla(); return true; }
     if (t.id === 'vz-aud-plantilla') { a.plantillaSel = t.value; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); return true; }
     return false;
 }
@@ -1965,7 +2158,7 @@ function conectarEventos() {
             if (acc === 'deseleccionar') return deseleccionar();
             if (acc === 'copiar') { navigator.clipboard?.writeText(b.dataset.v).then(() => toast('Copiado'), () => toast('No se pudo copiar')); return; }
             if (acc === 'meta') { d.metaAbierta = !d.metaAbierta; return dibujarMeta(); }
-            if (acc === 'auditoria' || acc.startsWith('aud-')) return clicAuditoria(acc, b);
+            if (acc === 'auditoria' || acc.startsWith('aud-')) return clicAuditoria(acc, b, e);
             return;
         }
         // Clic en un elemento del árbol (fuera de su casilla)
