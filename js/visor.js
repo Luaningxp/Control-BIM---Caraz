@@ -193,8 +193,7 @@ function valorDe(el, p) {
 
 function etiquetaParam(p) { return AUD_ESPECIALES[p] || p; }
 
-function modelosAud() {
-    const a = d.aud;
+function modelosAud(a = d.aud) {
     return a.modelos.size ? d.modelos.filter(m => a.modelos.has(m.id)) : d.modelos;
 }
 
@@ -252,21 +251,21 @@ function cumpleFiltro(el, f) {
     }
 }
 
-function filtrosListos(hasta = Infinity) { return d.aud.filtros.slice(0, hasta).filter(filtroListo); }
+function filtrosListos(hasta = Infinity, cj = d.aud) { return cj.filtros.slice(0, hasta).filter(filtroListo); }
 
 /** ¿El elemento pasa los filtros? hasta = solo los primeros N (para las listas en cascada). */
-function pasaFiltrosAud(el, hasta = Infinity) {
-    const fs = filtrosListos(hasta);
+function pasaFiltrosAud(el, hasta = Infinity, cj = d.aud) {
+    const fs = filtrosListos(hasta, cj);
     if (!fs.length) return true;
-    return d.aud.logica === 'o' ? fs.some(f => cumpleFiltro(el, f)) : fs.every(f => cumpleFiltro(el, f));
+    return cj.logica === 'o' ? fs.some(f => cumpleFiltro(el, f)) : fs.every(f => cumpleFiltro(el, f));
 }
 
 /** Valores del parámetro del filtro i, contando solo lo que pasa los filtros anteriores (cascada, en modo Y). */
-function valoresFiltro(i) {
-    const a = d.aud, f = a.filtros[i];
+function valoresFiltro(i, a = d.aud) {
+    const f = a.filtros[i];
     const cuenta = new Map();
-    modelosAud().forEach(m => m.elementos.forEach(el => {
-        if (a.logica !== 'o' && !pasaFiltrosAud(el, i)) return;
+    modelosAud(a).forEach(m => m.elementos.forEach(el => {
+        if (a.logica !== 'o' && !pasaFiltrosAud(el, i, a)) return;
         const val = valorDe(el, f.p);
         cuenta.set(val, (cuenta.get(val) || 0) + 1);
     }));
@@ -290,53 +289,53 @@ function textoFiltro(f) {
     return `${p} entre ${f.desde || '…'} y ${f.hasta || '…'}`;
 }
 
-function htmlFiltros(claves) {
-    const a = d.aud;
+/** Lista de filtros de un conjunto (cj = d.aud o un conjunto A/B de choques; clave = 'aud' | 'A' | 'B'). */
+function htmlFiltros(claves, a = d.aud, clave = 'aud', titulo = '2 · Filtros') {
     const opcionesParam = (sel) => `<option value="">— Parámetro —</option>
         <optgroup label="Datos del elemento">${Object.entries(AUD_ESPECIALES).map(([k, t]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${t}</option>`).join('')}</optgroup>
         <optgroup label="Parámetros">${claves.map(k => `<option value="${escapeHtml(k)}" ${sel === k ? 'selected' : ''}>${escapeHtml(k)}</option>`).join('')}${sel && !AUD_ESPECIALES[sel] && !claves.includes(sel) ? `<option value="${escapeHtml(sel)}" selected>${escapeHtml(sel)} (no está en estos modelos)</option>` : ''}</optgroup>`;
     const filas = a.filtros.map((f, i) => {
         let cuerpo = '';
         if (f.p && (f.op === 'en' || f.op === 'no_en')) {
-            const vals = valoresFiltro(i);
+            const vals = valoresFiltro(i, a);
             const q = f.buscar.trim().toLowerCase();
             const vis = q ? vals.filter(x => x.valor.toLowerCase().includes(q)) : vals;
             cuerpo = `<div class="flex items-center gap-2 mt-1">
-                    ${vals.length > 10 ? `<input type="search" class="inp text-xs vz-aud-f-buscar flex-1" data-i="${i}" placeholder="Buscar valor…" value="${escapeHtml(f.buscar)}">` : '<span class="flex-1 text-slate-400">' + f.valores.size + ' marcado(s)</span>'}
-                    <button type="button" data-acc="aud-f-todos" data-i="${i}" class="text-sky-700 hover:underline">Todos</button><button type="button" data-acc="aud-f-ninguno" data-i="${i}" class="text-sky-700 hover:underline">Ninguno</button>
+                    ${vals.length > 10 ? `<input type="search" class="inp text-xs vz-aud-f-buscar flex-1" data-i="${i}" data-cj="${clave}" placeholder="Buscar valor…" value="${escapeHtml(f.buscar)}">` : '<span class="flex-1 text-slate-400">' + f.valores.size + ' marcado(s)</span>'}
+                    <button type="button" data-acc="aud-f-todos" data-i="${i}" data-cj="${clave}" class="text-sky-700 hover:underline">Todos</button><button type="button" data-acc="aud-f-ninguno" data-i="${i}" data-cj="${clave}" class="text-sky-700 hover:underline">Ninguno</button>
                 </div>
                 <div class="overflow-auto border border-slate-100 rounded mt-1" style="max-height: 9rem;">
                     ${vis.slice(0, AUD_MAX_VALORES_FILTRO).map(x => `<label class="flex items-center gap-1.5 px-1 py-0.5 hover:bg-slate-50">
-                        <input type="checkbox" class="vz-aud-f-val" data-i="${i}" data-v="${escapeHtml(x.valor)}" ${f.valores.has(x.valor) ? 'checked' : ''}>
+                        <input type="checkbox" class="vz-aud-f-val" data-i="${i}" data-cj="${clave}" data-v="${escapeHtml(x.valor)}" ${f.valores.has(x.valor) ? 'checked' : ''}>
                         <span class="flex-1 truncate ${x.valor === AUD_VACIO ? 'italic text-slate-500' : ''}" title="${escapeHtml(x.valor)}">${escapeHtml(x.valor)}</span>
                         <span class="text-slate-400 tabular-nums">${x.n.toLocaleString('es-PE')}</span></label>`).join('') || '<p class="text-slate-400 p-1">Sin valores.</p>'}
                     ${vis.length > AUD_MAX_VALORES_FILTRO ? `<p class="text-slate-400 p-1">Se listan ${AUD_MAX_VALORES_FILTRO} de ${vis.length}. Busca para ver los demás.</p>` : ''}
                 </div>`;
         } else if (f.op === 'contiene' || f.op === 'no_contiene') {
-            cuerpo = `<input type="text" class="inp text-xs mt-1 vz-aud-f-dato" data-i="${i}" data-k="texto" value="${escapeHtml(f.texto)}" placeholder="Texto (sin distinguir mayúsculas)">`;
+            cuerpo = `<input type="text" class="inp text-xs mt-1 vz-aud-f-dato" data-i="${i}" data-cj="${clave}" data-k="texto" value="${escapeHtml(f.texto)}" placeholder="Texto (sin distinguir mayúsculas)">`;
         } else if (f.op === 'mayor' || f.op === 'menor' || f.op === 'entre') {
-            const inp = (k, ph) => `<input type="text" inputmode="decimal" class="inp text-xs vz-aud-f-dato" data-i="${i}" data-k="${k}" value="${escapeHtml(f[k])}" placeholder="${ph}">`;
+            const inp = (k, ph) => `<input type="text" inputmode="decimal" class="inp text-xs vz-aud-f-dato" data-i="${i}" data-cj="${clave}" data-k="${k}" value="${escapeHtml(f[k])}" placeholder="${ph}">`;
             cuerpo = `<div class="flex gap-1 mt-1">${f.op !== 'menor' ? inp('desde', 'desde') : ''}${f.op !== 'mayor' ? inp('hasta', 'hasta') : ''}</div>`;
         }
         return `<div class="border border-slate-200 rounded p-1.5 ${filtroListo(f) ? '' : 'opacity-80'}">
             <div class="flex items-center gap-1">
-                <select class="inp text-xs vz-aud-f-param" data-i="${i}" style="flex: 1 1 0; min-width: 0;">${opcionesParam(f.p)}</select>
-                <select class="inp text-xs vz-aud-f-op" data-i="${i}" style="width: 7.5rem;">${Object.entries(AUD_OPS).map(([k, t]) => `<option value="${k}" ${f.op === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
-                <button type="button" data-acc="aud-f-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600 px-0.5" title="Quitar filtro"><i class="fa-solid fa-xmark"></i></button>
+                <select class="inp text-xs vz-aud-f-param" data-i="${i}" data-cj="${clave}" style="flex: 1 1 0; min-width: 0;">${opcionesParam(f.p)}</select>
+                <select class="inp text-xs vz-aud-f-op" data-i="${i}" data-cj="${clave}" style="width: 7.5rem;">${Object.entries(AUD_OPS).map(([k, t]) => `<option value="${k}" ${f.op === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+                <button type="button" data-acc="aud-f-quitar" data-i="${i}" data-cj="${clave}" class="text-slate-400 hover:text-red-600 px-0.5" title="Quitar filtro"><i class="fa-solid fa-xmark"></i></button>
             </div>${cuerpo}</div>`;
     }).join('');
-    const listos = filtrosListos().length;
+    const listos = filtrosListos(Infinity, a).length;
     let pasan = 0, total = 0;
-    if (listos) modelosAud().forEach(m => m.elementos.forEach(el => { total++; if (pasaFiltrosAud(el)) pasan++; }));
+    if (listos) modelosAud(a).forEach(m => m.elementos.forEach(el => { total++; if (pasaFiltrosAud(el, Infinity, a)) pasan++; }));
     return `<div class="flex items-center justify-between mb-1">
-            <span class="font-semibold">2 · Filtros <span class="font-normal text-slate-400">(opcional)</span></span>
-            ${a.filtros.length > 1 ? `<select id="vz-aud-logica" class="inp text-xs" style="width: auto;" title="Cómo se combinan las condiciones">
+            <span class="font-semibold">${titulo} <span class="font-normal text-slate-400">(opcional)</span></span>
+            ${a.filtros.length > 1 ? `<select class="inp text-xs vz-aud-f-logica" data-cj="${clave}" style="width: auto;" title="Cómo se combinan las condiciones">
                 <option value="y" ${a.logica !== 'o' ? 'selected' : ''}>Cumplir todas (Y)</option>
                 <option value="o" ${a.logica === 'o' ? 'selected' : ''}>Cumplir cualquiera (O)</option></select>` : ''}
         </div>
         <div class="space-y-1.5">${filas}</div>
         <div class="flex items-center justify-between mt-1">
-            ${a.filtros.length < AUD_MAX_FILTROS ? `<button type="button" data-acc="aud-f-mas" class="text-sky-700 hover:underline"><i class="fa-solid fa-plus"></i> Agregar filtro</button>` : `<span class="text-slate-400">Máximo ${AUD_MAX_FILTROS} filtros</span>`}
+            ${a.filtros.length < AUD_MAX_FILTROS ? `<button type="button" data-acc="aud-f-mas" data-cj="${clave}" class="text-sky-700 hover:underline"><i class="fa-solid fa-plus"></i> Agregar filtro</button>` : `<span class="text-slate-400">Máximo ${AUD_MAX_FILTROS} filtros</span>`}
             ${listos ? `<span class="text-slate-500">${pasan.toLocaleString('es-PE')} de ${total.toLocaleString('es-PE')} elementos</span>` : ''}
         </div>`;
 }
@@ -347,13 +346,14 @@ function dibujarAudFiltros() {
 }
 
 /** Tras cambiar un filtro: recolorea y redibuja el panel conservando el foco del campo de búsqueda. */
-function filtrosCambiados({ soloLista = false } = {}) {
+function filtrosCambiados({ soloLista = false } = {}, clave = 'aud') {
     const act = document.activeElement;
-    const foco = act && act.classList?.contains('vz-aud-f-buscar') ? { i: act.dataset.i, pos: act.selectionStart } : null;
-    if (soloLista) dibujarAudFiltros();
+    const foco = act && act.classList?.contains('vz-aud-f-buscar') ? { i: act.dataset.i, cj: act.dataset.cj, pos: act.selectionStart } : null;
+    if (clave !== 'aud') dibujarClash();
+    else if (soloLista) dibujarAudFiltros();
     else { aplicarAuditoria(); dibujarAuditoria(); }
     if (foco) {
-        const n = raiz.querySelector(`.vz-aud-f-buscar[data-i="${foco.i}"]`);
+        const n = raiz.querySelector(`.vz-aud-f-buscar[data-i="${foco.i}"][data-cj="${foco.cj}"]`);
         n?.focus(); n?.setSelectionRange(foco.pos, foco.pos);
     }
 }
@@ -427,7 +427,8 @@ function colorEnLote(b, hex) {
 let BLANCO = null;
 function pintar(el, sel) {
     if (!BLANCO) BLANCO = new T.Color(1, 1, 1);
-    el.inst.forEach(({ b, id }) => b.setColorAt(id, sel ? b.userData.colorSel : el.audHex ? colorEnLote(b, el.audHex) : BLANCO));
+    const hex = el.clashHex || el.audHex;
+    el.inst.forEach(({ b, id }) => b.setColorAt(id, sel ? b.userData.colorSel : hex ? colorEnLote(b, hex) : BLANCO));
 }
 
 /** Copia translúcida de un lote (comparte geometría). Se crea la primera vez que hace falta. */
@@ -980,9 +981,9 @@ function htmlPlantillas() {
             ${a.plantillas.map(x => `<option value="${x.id}" ${String(x.id) === a.plantillaSel ? 'selected' : ''}>${escapeHtml(x.nombre + autor(x))}</option>`).join('')}
         </select>
         ${b('aud-aplicar', 'fa-check', 'Aplicar', 'Usar la configuración de la plantilla', !!p)}
-        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && audActiva())}
+        ${state.isVisitante ? '' : b('aud-actualizar', 'fa-floppy-disk', 'Actualizar', editable ? 'Sobrescribir la plantilla con la configuración actual' : 'Solo su autor o un admin puede cambiarla', editable && (audActiva() || d.clash.abierta))}
         ${state.isVisitante ? '' : b('aud-eliminar', 'fa-trash', 'Eliminar', editable ? 'Eliminar la plantilla' : 'Solo su autor o un admin puede eliminarla', editable)}
-        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', audActiva())}`;
+        ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', audActiva() || d.clash.abierta)}`;
 }
 
 function configActual() {
@@ -1006,7 +1007,8 @@ function configActual() {
         decimales: a.decimales,
         filtros: a.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta })),
         logica: a.logica,
-        color_unico: a.colorUnico
+        color_unico: a.colorUnico,
+        ...(d.clash.abierta ? { choques: configChoques() } : {})
     };
 }
 
@@ -1041,6 +1043,7 @@ function aplicarPlantilla(p) {
         .map(f => ({ ...nuevoFiltro(), p: f.p, op: AUD_OPS[f.op] ? f.op : 'en', valores: new Set(Array.isArray(f.valores) ? f.valores.map(String) : []), texto: f.texto ?? '', desde: f.desde ?? '', hasta: f.hasta ?? '' }));
     a.logica = c.logica === 'o' ? 'o' : 'y';
     if (/^#[0-9a-f]{6}$/i.test(c.color_unico || '')) a.colorUnico = c.color_unico;
+    if (c.choques) { aplicarConfigChoques(c.choques); dibujarClash(); dibujarBarra(); }
     a.filas = AUD_MAX_FILAS;
     a.filtroValores = '';
     aplicarAuditoria();
@@ -1097,17 +1100,26 @@ function abrirAuditoria(si = !d.aud.abierta) {
     }
 }
 
+/** Conjunto al que pertenece un control de filtro (data-cj): auditoría o conjunto A/B de choques. */
+function cjDe(t) {
+    const k = t?.dataset?.cj || 'aud';
+    return { k, cj: k === 'A' ? d.clash.A : k === 'B' ? d.clash.B : d.aud };
+}
+
 function clicAuditoria(acc, b, ev) {
     const a = d.aud;
-    if (acc === 'aud-f-mas') { if (a.filtros.length < AUD_MAX_FILTROS) a.filtros.push(nuevoFiltro()); return filtrosCambiados({ soloLista: true }); }
-    if (acc === 'aud-f-quitar') { a.filtros.splice(Number(b.dataset.i), 1); return filtrosCambiados(); }
-    if (acc === 'aud-f-limpiar') { a.filtros = []; return filtrosCambiados(); }
-    if (acc === 'aud-f-todos' || acc === 'aud-f-ninguno') {
-        const i = Number(b.dataset.i), f = a.filtros[i];
-        const q = f.buscar.trim().toLowerCase();
-        valoresFiltro(i).filter(x => !q || x.valor.toLowerCase().includes(q))
-            .forEach(x => acc === 'aud-f-todos' ? f.valores.add(x.valor) : f.valores.delete(x.valor));
-        return filtrosCambiados();
+    if (acc.startsWith('aud-f-')) {
+        const { k, cj } = cjDe(b);
+        if (acc === 'aud-f-mas') { if (cj.filtros.length < AUD_MAX_FILTROS) cj.filtros.push(nuevoFiltro()); return filtrosCambiados({ soloLista: true }, k); }
+        if (acc === 'aud-f-quitar') { cj.filtros.splice(Number(b.dataset.i), 1); return filtrosCambiados({}, k); }
+        if (acc === 'aud-f-limpiar') { cj.filtros = []; return filtrosCambiados({}, k); }
+        if (acc === 'aud-f-todos' || acc === 'aud-f-ninguno') {
+            const i = Number(b.dataset.i), f = cj.filtros[i];
+            const q = f.buscar.trim().toLowerCase();
+            valoresFiltro(i, cj).filter(x => !q || x.valor.toLowerCase().includes(q))
+                .forEach(x => acc === 'aud-f-todos' ? f.valores.add(x.valor) : f.valores.delete(x.valor));
+            return filtrosCambiados({}, k);
+        }
     }
     if (acc === 'aud-plegar') { const g = b.dataset.g; a.plegados.has(g) ? a.plegados.delete(g) : a.plegados.add(g); return dibujarAudTabla(); }
     if (acc === 'aud-orden-quitar') { a.ordenCols = []; return dibujarAudTabla(); }
@@ -1217,15 +1229,16 @@ function cambioAuditoria(t) {
         a.plegados = new Set(); a.filas = AUD_MAX_FILAS;
         dibujarAudTabla(); return true;
     }
-    if (t.classList.contains('vz-aud-f-param')) { const f = a.filtros[Number(t.dataset.i)]; f.p = t.value; f.valores = new Set(); f.buscar = ''; filtrosCambiados(); return true; }
-    if (t.classList.contains('vz-aud-f-op')) { a.filtros[Number(t.dataset.i)].op = t.value; filtrosCambiados(); return true; }
-    if (t.classList.contains('vz-aud-f-val')) {
-        const f = a.filtros[Number(t.dataset.i)];
-        t.checked ? f.valores.add(t.dataset.v) : f.valores.delete(t.dataset.v);
-        filtrosCambiados(); return true;
+    if ([...t.classList].some(c => c.startsWith('vz-aud-f-')) && !t.classList.contains('vz-aud-f-buscar')) {
+        const { k, cj } = cjDe(t);
+        const f = cj.filtros[Number(t.dataset.i)];
+        if (t.classList.contains('vz-aud-f-param')) { f.p = t.value; f.valores = new Set(); f.buscar = ''; }
+        else if (t.classList.contains('vz-aud-f-op')) f.op = t.value;
+        else if (t.classList.contains('vz-aud-f-val')) t.checked ? f.valores.add(t.dataset.v) : f.valores.delete(t.dataset.v);
+        else if (t.classList.contains('vz-aud-f-dato')) f[t.dataset.k] = t.value;
+        else if (t.classList.contains('vz-aud-f-logica')) cj.logica = t.value;
+        filtrosCambiados({}, k); return true;
     }
-    if (t.classList.contains('vz-aud-f-dato')) { a.filtros[Number(t.dataset.i)][t.dataset.k] = t.value; filtrosCambiados(); return true; }
-    if (t.id === 'vz-aud-logica') { a.logica = t.value; filtrosCambiados(); return true; }
     if (t.id === 'vz-aud-color-unico') { a.colorUnico = t.value; aplicarAuditoria(); return true; }
     if (t.id === 'vz-aud-dec') {
         a.decimales = Number(t.value);
@@ -1257,7 +1270,7 @@ function entradaAuditoria(t) {
         tAudColor = setTimeout(() => aplicarAuditoria(), 60);
         return true;
     }
-    if (t.classList.contains('vz-aud-f-buscar')) { a.filtros[Number(t.dataset.i)].buscar = t.value; filtrosCambiados({ soloLista: true }); return true; }
+    if (t.classList.contains('vz-aud-f-buscar')) { const { k, cj } = cjDe(t); cj.filtros[Number(t.dataset.i)].buscar = t.value; filtrosCambiados({ soloLista: true }, k); return true; }
     if (t.id === 'vz-aud-color-unico') { a.colorUnico = t.value; clearTimeout(tAudColor); tAudColor = setTimeout(() => aplicarAuditoria(), 60); return true; }
     if (t.id === 'vz-aud-nombre') return true;
     return false;
@@ -1267,6 +1280,477 @@ function entradaAuditoria(t) {
 // ---------------------------------------------------------------------
 // Estado de datos (vive mientras el motor exista)
 // ---------------------------------------------------------------------
+
+// =====================================================================
+// CHOQUES (2026-12-10): detección de interferencias por geometría pura.
+//  - Conjunto A y B = modelos + filtros (los mismos de Auditoría). B puede ser "igual que A".
+//  - Descarte por cajas (barrido en X) y prueba exacta con three-mesh-bvh sobre la malla de
+//    cada elemento en coordenadas del visor:
+//      choque     = los triángulos se cruzan o un elemento está dentro del otro;
+//                   tolerancia (mm, 0 por defecto): se ignora si la penetración aproximada
+//                   (menor solape de las cajas) es menor;
+//      separación = no se tocan pero están a menos de X (distancia real entre mallas).
+//  - Corre por partes (no congela la página), con progreso y Cancelar.
+//  - No se guarda nada: es para revisar y exportar a CSV. La plantilla guarda la configuración.
+// =====================================================================
+const CL_MAX_FILAS = 300;
+const CL_COLOR_A = '#dc2626';
+const CL_COLOR_B = '#2563eb';
+
+function cjVacio() { return { modelos: new Set(), filtros: [], logica: 'y' }; }
+function clashVacio() {
+    return {
+        abierta: false,
+        A: cjVacio(), B: cjVacio(), bIgualA: true,
+        choque: true, tol: 0,              // mm
+        separacion: true, dist: 50,        // mm
+        exclCat: false, exclModelo: false,
+        columnas: [],
+        resultados: [], resumen: null,     // { pares, ms, cancelado }
+        corriendo: false, cancelar: false, progreso: null,
+        sel: -1, filas: CL_MAX_FILAS, agrupar: ''
+    };
+}
+
+function elementosDeCj(cj) {
+    const res = [];
+    modelosAud(cj).forEach(m => m.elementos.forEach(el => {
+        if (el.caja && !el.caja.isEmpty() && pasaFiltrosAud(el, Infinity, cj)) res.push(el);
+    }));
+    return res;
+}
+
+/** Malla del elemento en coordenadas del visor, con su BVH (se crea al probar y se libera al terminar). */
+function geoElemento(el, usadas) {
+    if (el.cgeo !== undefined) return el.cgeo;
+    const pos = [], idx = [];
+    let base = 0;
+    const p3 = new T.Vector3();
+    el.obj.traverse(o => {
+        if (!o.isMesh || !o.geometry?.attributes?.position) return;
+        const g = o.geometry, p = g.attributes.position, n = p.count;
+        for (let i = 0; i < n; i++) { p3.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pos.push(p3.x, p3.y, p3.z); }
+        if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
+        else for (let i = 0; i < n; i++) idx.push(base + i);
+        base += n;
+    });
+    if (idx.length < 3) { el.cgeo = null; usadas.push(el); return null; }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3));
+    geo.setIndex(new T.BufferAttribute(new Uint32Array(idx), 1));
+    geo.computeBoundingBox();
+    geo.boundsTree = new libs.bvh.MeshBVH(geo);
+    el.cgeo = geo;
+    usadas.push(el);
+    return geo;
+}
+
+function liberarGeos(usadas) {
+    usadas.forEach(el => { if (el.cgeo) { el.cgeo.boundsTree = null; el.cgeo.dispose(); } delete el.cgeo; });
+    usadas.length = 0;
+}
+
+/** ¿Un vértice de 'dentro' queda dentro de la malla 'fuera'? (rayo y paridad de cortes) */
+function estaDentro(geoDentro, geoFuera) {
+    if (!geoFuera.boundingBox.containsBox(geoDentro.boundingBox)) return false;
+    const p = new T.Vector3().fromBufferAttribute(geoDentro.attributes.position, 0);
+    const rayo = new T.Ray(p, new T.Vector3(1, 0.0137, 0.0071).normalize());
+    const hits = geoFuera.boundsTree.raycast(rayo, T.DoubleSide);
+    const dist = [...new Set(hits.map(h => Math.round(h.distance * 1e6)))];
+    return dist.length % 2 === 1;
+}
+
+/** Pares candidatos por barrido de cajas en X (expandidas por la separación). */
+function paresCandidatos(listaA, listaB, igual, exp) {
+    const c = d.clash;
+    const items = [];
+    listaA.forEach(el => items.push({ el, lado: 0 }));
+    if (!igual) listaB.forEach(el => items.push({ el, lado: 1 }));
+    items.sort((x, y) => x.el.caja.min.x - y.el.caja.min.x);
+    const activos = [[], []];
+    const pares = [];
+    const vistos = new Set();
+    const solapa = (a, b) => a.caja.min.y <= b.caja.max.y + exp && b.caja.min.y <= a.caja.max.y + exp
+        && a.caja.min.z <= b.caja.max.z + exp && b.caja.min.z <= a.caja.max.z + exp;
+    for (const it of items) {
+        const x0 = it.el.caja.min.x;
+        for (const lista of activos) {
+            let w = 0;
+            for (let r = 0; r < lista.length; r++) if (lista[r].caja.max.x + exp >= x0) lista[w++] = lista[r];
+            lista.length = w;
+        }
+        // en "igual" todos están en activos[0]; si no, se prueba contra el otro lado
+        const contra = igual ? activos[0] : activos[1 - it.lado];
+        for (const otro of contra) {
+            // a siempre del conjunto A, b del conjunto B
+            const a = igual ? otro : it.lado === 0 ? it.el : otro, b = igual ? it.el : it.lado === 0 ? otro : it.el;
+            if (a === b || !solapa(a, b)) continue;
+            if (c.exclModelo && a.modelo === b.modelo) continue;
+            if (c.exclCat && a.cat === b.cat) continue;
+            if (!igual) {
+                // un elemento que está en A y en B aparece dos veces: cada par se prueba una sola vez
+                const k = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
+                if (vistos.has(k)) continue;
+                vistos.add(k);
+            }
+            pares.push([a, b]);
+        }
+        (igual ? activos[0] : activos[it.lado]).push(it.el);
+    }
+    return pares;
+}
+
+async function buscarChoques() {
+    const c = d.clash;
+    if (c.corriendo || !v) return;
+    limpiarVistaChoque();
+    const listaA = elementosDeCj(c.A);
+    const listaB = c.bIgualA ? listaA : elementosDeCj(c.B);
+    if (!listaA.length || !listaB.length) return toast('El conjunto A o B no tiene elementos');
+    if (!c.choque && !c.separacion) return toast('Marca al menos una prueba: choque o separación');
+    const exp = c.separacion ? c.dist / 1000 : 0;
+    const tol = c.choque ? c.tol / 1000 : 0;
+    const t0 = performance.now();
+    c.corriendo = true; c.cancelar = false; c.resultados = []; c.sel = -1; c.filas = CL_MAX_FILAS;
+    c.progreso = { hechos: 0, total: 0, fase: 'Buscando pares cercanos…' };
+    dibujarClash();
+    await new Promise(r => setTimeout(r, 20));
+    const pares = paresCandidatos(listaA, listaB, c.bIgualA, exp);
+    c.progreso = { hechos: 0, total: pares.length, fase: 'Probando geometría…' };
+    const usadas = [];
+    const I = new T.Matrix4();
+    const t1 = {}, t2 = {};
+    const caja = new T.Box3();
+    try {
+        let i = 0;
+        while (i < pares.length) {
+            if (c.cancelar || !v) break;
+            const fin = performance.now() + 30;
+            for (; i < pares.length && performance.now() < fin; i++) {
+                const [a, b] = pares[i];
+                const ga = geoElemento(a, usadas), gb = geoElemento(b, usadas);
+                if (!ga || !gb) continue;
+                let hecho = false;
+                if (c.choque) {
+                    let tipo = null;
+                    if (ga.boundsTree.intersectsGeometry(gb, I)) tipo = 'Choque';
+                    else if (estaDentro(ga, gb) || estaDentro(gb, ga)) tipo = 'Contenido';
+                    if (tipo) {
+                        caja.copy(a.caja).intersect(b.caja);
+                        const s = caja.isEmpty() ? new T.Vector3() : caja.getSize(new T.Vector3());
+                        const prof = Math.min(s.x, s.y, s.z);
+                        hecho = true;   // se tocan: no es caso de separación
+                        if (prof >= tol) c.resultados.push({ tipo, valor: prof, a, b, punto: caja.isEmpty() ? a.caja.getCenter(new T.Vector3()) : caja.getCenter(new T.Vector3()) });
+                    }
+                }
+                if (!hecho && c.separacion) {
+                    const r = ga.boundsTree.closestPointToGeometry(gb, I, t1, t2, 0, exp);
+                    if (r && t1.distance <= exp && (t1.distance > 0 || !c.choque)) {
+                        c.resultados.push({ tipo: 'Separación', valor: t1.distance, a, b, punto: t1.point.clone().add(t2.point).multiplyScalar(0.5) });
+                    }
+                }
+            }
+            c.progreso.hechos = i;
+            actualizarProgresoClash();
+            await new Promise(r => setTimeout(r, 0));
+        }
+    } catch (e) {
+        console.error(e);
+        toast(`Error al buscar choques: ${e?.message || e}`);
+    } finally {
+        liberarGeos(usadas);
+        if (!v) return;
+        c.resultados.forEach((r, n) => { r.n = n + 1; });
+        c.resumen = { pares: pares.length, revisados: c.progreso.hechos, ms: performance.now() - t0, cancelado: c.cancelar, nA: listaA.length, nB: listaB.length };
+        c.corriendo = false; c.progreso = null;
+        dibujarClash();
+    }
+}
+
+function actualizarProgresoClash() {
+    const p = d.clash.progreso, el = raiz?.querySelector('#vz-cl-progreso');
+    if (!p || !el) return;
+    const pct = p.total ? Math.round(p.hechos * 100 / p.total) : 0;
+    el.querySelector('.vz-cl-barra').style.width = `${pct}%`;
+    el.querySelector('.vz-cl-texto').textContent = `${p.fase} ${p.hechos.toLocaleString('es-PE')} de ${p.total.toLocaleString('es-PE')} pares (${pct}%) · ${d.clash.resultados.length.toLocaleString('es-PE')} hallazgos`;
+}
+
+// ---------------------------------------------------------------------
+// Ver un choque: A en rojo, B en azul, el resto transparente (u oculto al aislar)
+// ---------------------------------------------------------------------
+function verChoque(i, aislado = false) {
+    const c = d.clash, r = c.resultados[i];
+    if (!r) return;
+    limpiarVistaChoque();
+    c.sel = i;
+    r.a.clashHex = CL_COLOR_A; r.b.clashHex = CL_COLOR_B;
+    d.clashVista = { modo: aislado ? 'oculto' : 'transparente', els: [r.a, r.b] };
+    const sel = new Set(d.sel);
+    [r.a, r.b].forEach(el => pintar(el, sel.has(el)));
+    aplicarVisibilidad();
+    if (!v.marcaChoque) {
+        v.marcaChoque = new T.Mesh(new T.SphereGeometry(1, 16, 12), new T.MeshBasicMaterial({ color: 0xffd400, depthTest: false, transparent: true, opacity: 0.95 }));
+        v.marcaChoque.renderOrder = 1000;
+        v.scene.add(v.marcaChoque);
+    }
+    v.marcaChoque.position.copy(r.punto);
+    v.marcaChoque.visible = true;
+    encajar([r.a, r.b]);
+    dibujarClashResultados();
+    dibujarBarra();
+}
+
+function limpiarVistaChoque(redibujar = false) {
+    if (!d.clashVista) return;
+    const els = d.clashVista.els;
+    d.clashVista = null;
+    const sel = new Set(d.sel);
+    els.forEach(el => { el.clashHex = null; pintar(el, sel.has(el)); });
+    if (v?.marcaChoque) v.marcaChoque.visible = false;
+    aplicarVisibilidad();
+    if (redibujar) { d.clash.sel = -1; dibujarClashResultados(); dibujarBarra(); }
+}
+
+// ---------------------------------------------------------------------
+// Panel de choques
+// ---------------------------------------------------------------------
+function htmlConjunto(cj, k) {
+    const claves = clavesParametros(modelosAud(cj));
+    const n = elementosDeCj(cj).length;
+    return `<div class="font-semibold mb-1">Conjunto ${k} <span class="font-normal text-slate-400">(${n.toLocaleString('es-PE')} elementos)</span> <span class="inline-block w-3 h-3 rounded-sm align-middle" style="background:${k === 'A' ? CL_COLOR_A : CL_COLOR_B}"></span></div>
+        <div class="mb-1">${d.modelos.map(m => `<label class="flex items-center gap-1 py-0.5"><input type="checkbox" class="vz-cl-modelo" data-cj="${k}" value="${m.id}" ${cj.modelos.has(m.id) ? 'checked' : ''}> <span class="truncate" title="${escapeHtml(m.archivo)}">${escapeHtml(m.archivo)}</span></label>`).join('')}
+            <span class="text-slate-400">Ningún modelo marcado = todos</span></div>
+        ${htmlFiltros(claves, cj, k, `Filtros ${k}`)}`;
+}
+
+function dibujarClash() {
+    const cont = raiz?.querySelector('#vz-clash');
+    if (!cont) return;
+    const c = d.clash;
+    if (!c.abierta || !d.modelos.length) { cont.innerHTML = ''; return; }
+    const act = document.activeElement;
+    const foco = act && act.classList?.contains('vz-aud-f-buscar') && cont.contains(act) ? { i: act.dataset.i, cj: act.dataset.cj, pos: act.selectionStart } : null;
+    const dis = c.corriendo ? 'disabled' : '';
+    cont.innerHTML = `<div class="card p-3 mt-3">
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+            <h3 class="text-sm font-semibold flex-1"><i class="fa-solid fa-burst"></i> Choques · interferencias por geometría</h3>
+            <button type="button" data-acc="cl-cerrar" class="text-slate-400 hover:text-slate-700 px-1" title="Cerrar el panel"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="flex flex-wrap gap-4 items-start">
+            <div class="text-xs space-y-3" style="width: 22rem; max-width: 100%;">
+                <div class="border border-slate-200 rounded p-2">${htmlConjunto(c.A, 'A')}</div>
+                <div class="border border-slate-200 rounded p-2">
+                    <label class="flex items-center gap-1 mb-1"><input type="checkbox" id="vz-cl-igual" ${c.bIgualA ? 'checked' : ''}> <b>B igual que A</b> <span class="text-slate-400">(revisar A contra sí mismo)</span></label>
+                    ${c.bIgualA ? '' : htmlConjunto(c.B, 'B')}
+                </div>
+                <div>
+                    <div class="font-semibold mb-1">Pruebas</div>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cl-choque" ${c.choque ? 'checked' : ''}> Choque (se cruzan o uno dentro del otro) · tolerancia
+                        <input type="number" id="vz-cl-tol" min="0" step="1" class="inp text-xs" style="width: 4.5rem;" value="${c.tol}"> mm</label>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cl-sep" ${c.separacion ? 'checked' : ''}> Separación mínima: avisar si están a menos de
+                        <input type="number" id="vz-cl-dist" min="1" step="1" class="inp text-xs" style="width: 4.5rem;" value="${c.dist}"> mm</label>
+                    <p class="text-slate-400">Con tolerancia 0, las caras que solo se tocan (muro apoyado en losa) pueden salir como choque.</p>
+                </div>
+                <div>
+                    <div class="font-semibold mb-1">Excluir pares</div>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cl-excat" ${c.exclCat ? 'checked' : ''}> de la misma categoría</label>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cl-exmod" ${c.exclModelo ? 'checked' : ''}> del mismo modelo</label>
+                </div>
+                ${c.corriendo ? `<div id="vz-cl-progreso">
+                        <div class="h-2 rounded bg-slate-200 overflow-hidden mb-1"><div class="vz-cl-barra h-2" style="width:0%; background: var(--accent);"></div></div>
+                        <div class="vz-cl-texto text-slate-500">${escapeHtml(c.progreso?.fase || '')}</div>
+                        <button type="button" data-acc="cl-cancelar" class="mt-1 text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-stop"></i> Cancelar</button>
+                    </div>`
+                    : `<button type="button" data-acc="cl-buscar" class="text-xs px-3 py-1.5 rounded text-white" style="background: var(--struct);"><i class="fa-solid fa-magnifying-glass"></i> Buscar choques</button>`}
+            </div>
+            <div class="flex-1 min-w-0 text-xs" id="vz-cl-resultados" style="min-width: 20rem;">${htmlClashResultados()}</div>
+        </div>
+    </div>`;
+    if (dis) cont.querySelectorAll('input, select').forEach(x => { x.disabled = true; });
+    if (c.corriendo) actualizarProgresoClash();
+    if (foco) {
+        const n = cont.querySelector(`.vz-aud-f-buscar[data-i="${foco.i}"][data-cj="${foco.cj}"]`);
+        n?.focus(); n?.setSelectionRange(foco.pos, foco.pos);
+    }
+}
+
+function etiquetaCorta(el) {
+    const u = el.obj.userData || {};
+    return `${u.cat ?? el.cat} · ${el.etiqueta}`;
+}
+
+function grupoChoque(r) {
+    const g = d.clash.agrupar;
+    if (g === 'nivel') return r.a.nivel;
+    if (g === 'cats') return [r.a.cat, r.b.cat].sort((x, y) => x.localeCompare(y, 'es')).join(' × ');
+    if (g === 'tipo') return r.tipo;
+    if (g === 'modelos') return [r.a.modelo.archivo, r.b.modelo.archivo].sort().join(' × ');
+    return '';
+}
+
+function htmlClashResultados() {
+    const c = d.clash;
+    if (!c.resumen && !c.resultados.length) return '<p class="text-slate-400 p-2">Define A y B y pulsa <b>Buscar choques</b>.</p>';
+    const res = c.resultados;
+    const nCh = res.filter(r => r.tipo !== 'Separación').length, nSep = res.length - nCh;
+    const s = c.resumen;
+    const og = (k, t) => `<option value="${k}" ${c.agrupar === k ? 'selected' : ''}>${t}</option>`;
+    const claves = clavesParametros(d.modelos);
+    const cab = `<div class="flex flex-wrap items-center gap-2 mb-2">
+        <span class="font-semibold">${res.length.toLocaleString('es-PE')} hallazgo(s)</span>
+        <span class="text-slate-500 flex-1">${nCh.toLocaleString('es-PE')} choque(s) · ${nSep.toLocaleString('es-PE')} separación(es)${s ? ` · A ${s.nA.toLocaleString('es-PE')} × B ${s.nB.toLocaleString('es-PE')} elementos · ${s.revisados.toLocaleString('es-PE')} pares probados en ${(s.ms / 1000).toFixed(1)} s${s.cancelado ? ' · <b>cancelado</b>' : ''}` : ''}</span>
+        ${d.clashVista ? '<button type="button" data-acc="cl-salir" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid fa-eye"></i> Salir de la vista del choque</button>' : ''}
+        <button type="button" data-acc="cl-csv" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${res.length ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV</button>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5 mb-2">
+        <span class="text-slate-500"><i class="fa-solid fa-layer-group"></i> Agrupar por</span>
+        <select id="vz-cl-agrupar" class="inp text-xs" style="width: auto;">${og('', '— Sin agrupar —')}${og('nivel', 'Nivel de A')}${og('cats', 'Par de categorías')}${og('modelos', 'Par de modelos')}${og('tipo', 'Tipo de hallazgo')}</select>
+        <span class="text-slate-500 ml-2">Columnas extra</span>
+        ${c.columnas.map((k, i) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100">${escapeHtml(k)} <button type="button" data-acc="cl-col-quitar" data-i="${i}" class="text-slate-400 hover:text-red-600"><i class="fa-solid fa-xmark"></i></button></span>`).join('')}
+        <select id="vz-cl-col" class="inp text-xs" style="width: 10rem;"><option value="">+ parámetro…</option>${claves.filter(k => !c.columnas.includes(k)).map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('')}</select>
+        <span class="text-slate-400 ml-2">Clic: ver · Doble clic: aislar</span>
+    </div>`;
+    if (!res.length) return cab + '<p class="text-slate-400 p-2">Sin choques ni separaciones con esta configuración.</p>';
+    const fmt = (n) => n.toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    const fila = (r, i) => `<tr class="border-b border-slate-100 cursor-pointer ${c.sel === i ? 'vz-sel' : 'hover:bg-slate-50'}" data-cl="${i}">
+        <td class="px-1.5 py-0.5 tabular-nums">${r.n}</td>
+        <td class="px-1.5 whitespace-nowrap">${r.tipo === 'Separación' ? '<i class="fa-solid fa-ruler-horizontal text-amber-500"></i>' : '<i class="fa-solid fa-burst text-red-600"></i>'} ${r.tipo}</td>
+        <td class="px-1.5 text-right tabular-nums" title="${r.tipo === 'Separación' ? 'Distancia entre las mallas' : 'Penetración aproximada (menor solape de las cajas)'}">${fmt(r.valor)}</td>
+        <td class="px-1.5"><span class="inline-block w-2 h-2 rounded-sm" style="background:${CL_COLOR_A}"></span> ${escapeHtml(etiquetaCorta(r.a))}${d.modelos.length > 1 ? `<div class="text-slate-400">${escapeHtml(r.a.modelo.archivo)}</div>` : ''}</td>
+        <td class="px-1.5"><span class="inline-block w-2 h-2 rounded-sm" style="background:${CL_COLOR_B}"></span> ${escapeHtml(etiquetaCorta(r.b))}${d.modelos.length > 1 ? `<div class="text-slate-400">${escapeHtml(r.b.modelo.archivo)}</div>` : ''}</td>
+        <td class="px-1.5 whitespace-nowrap">${escapeHtml(r.a.nivel)}</td>
+        ${c.columnas.map(k => `<td class="px-1.5">${escapeHtml(textoValor(r.a.obj.userData?.params?.[k]))} / ${escapeHtml(textoValor(r.b.obj.userData?.params?.[k]))}</td>`).join('')}
+    </tr>`;
+    let cuerpo = '', mostradas = 0;
+    const ancho = 6 + c.columnas.length;
+    if (c.agrupar) {
+        const grupos = new Map();
+        res.forEach((r, i) => { const g = grupoChoque(r); if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(i); });
+        [...grupos.entries()].sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0], 'es', { numeric: true })).forEach(([g, ids]) => {
+            if (mostradas >= c.filas) return;
+            cuerpo += `<tr class="font-semibold" style="background: var(--bg-soft, #f6f3ec);"><td colspan="${ancho}" class="px-1.5 py-1">${escapeHtml(g)} <span class="text-slate-400 font-normal">(${ids.length})</span></td></tr>`;
+            ids.slice(0, c.filas - mostradas).forEach(i => { cuerpo += fila(res[i], i); mostradas++; });
+        });
+    } else {
+        res.slice(0, c.filas).forEach((r, i) => { cuerpo += fila(r, i); });
+        mostradas = Math.min(res.length, c.filas);
+    }
+    const th = (t, der) => `<th class="py-1 px-1.5 font-semibold whitespace-nowrap ${der ? 'text-right' : 'text-left'}">${escapeHtml(t)}</th>`;
+    return cab + `<div class="overflow-auto" style="max-height: 30rem;"><table class="w-full">
+        <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${th('N.º')}${th('Tipo')}${th('Prof./dist. (m)', 1)}${th('Elemento A')}${th('Elemento B')}${th('Nivel A')}${c.columnas.map(k => th(`${k} (A / B)`)).join('')}</tr></thead>
+        <tbody>${cuerpo}</tbody></table>
+        ${res.length > mostradas ? `<button type="button" data-acc="cl-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(CL_MAX_FILAS, res.length - mostradas)} más (de ${res.length - mostradas} restantes; el CSV lleva todo)</button>` : ''}
+    </div>`;
+}
+
+function dibujarClashResultados() {
+    const c = raiz?.querySelector('#vz-cl-resultados');
+    if (!c) return;
+    const caja = c.querySelector('.overflow-auto');
+    const sc = caja ? caja.scrollTop : 0;
+    c.innerHTML = htmlClashResultados();
+    const nueva = c.querySelector('.overflow-auto');
+    if (nueva) nueva.scrollTop = sc;
+    c.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+}
+
+function csvChoques() {
+    const c = d.clash;
+    if (!c.resultados.length) return;
+    const lado = (L) => [`Modelo ${L}`, `ID ${L}`, `UID ${L}`, `Categoría ${L}`, `Familia ${L}`, `Tipo ${L}`, `Nivel ${L}`, ...c.columnas.map(k => `${k} ${L}`)];
+    const datos = (el) => { const u = el.obj.userData || {}; return [el.modelo.archivo, u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel, ...c.columnas.map(k => textoValor(u.params?.[k]))]; };
+    const tabla = [['N.º', 'Tipo', 'Profundidad o distancia (m)', ...lado('A'), ...lado('B'), 'Este (m)', 'Norte (m)', 'Cota (m)']];
+    c.resultados.forEach(r => {
+        const p = r.punto.clone().add(d.offset);
+        tabla.push([r.n, r.tipo, r.valor, ...datos(r.a), ...datos(r.b), p.x, -p.z, p.y]);
+    });
+    const texto = '﻿' + tabla.map(f => f.map(celdaCsv).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = `choques_${new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Lima' })}.csv`;
+    document.body.appendChild(enlace); enlace.click(); enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function abrirChoques(si = !d.clash.abierta) {
+    d.clash.abierta = si;
+    if (!si) { d.clash.cancelar = true; limpiarVistaChoque(); }
+    dibujarClash();
+    dibujarBarra();
+    if (si) raiz.querySelector('#vz-clash')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function clicChoques(acc, b) {
+    const c = d.clash;
+    if (acc === 'choques') return abrirChoques();
+    if (acc === 'cl-cerrar') return abrirChoques(false);
+    if (acc === 'cl-buscar') return buscarChoques();
+    if (acc === 'cl-cancelar') { c.cancelar = true; return; }
+    if (acc === 'cl-salir') return limpiarVistaChoque(true);
+    if (acc === 'cl-csv') return csvChoques();
+    if (acc === 'cl-mas') { c.filas += CL_MAX_FILAS; return dibujarClashResultados(); }
+    if (acc === 'cl-col-quitar') { c.columnas.splice(Number(b.dataset.i), 1); return dibujarClashResultados(); }
+}
+
+/** change en el panel de choques. Devuelve true si lo atendió. */
+function cambioChoques(t) {
+    const c = d.clash;
+    if (t.classList.contains('vz-cl-modelo')) {
+        const cj = t.dataset.cj === 'B' ? c.B : c.A, id = Number(t.value);
+        t.checked ? cj.modelos.add(id) : cj.modelos.delete(id);
+        dibujarClash(); return true;
+    }
+    const num = (x, def) => { const n = Number(x); return isFinite(n) && n >= 0 ? n : def; };
+    if (t.id === 'vz-cl-igual') { c.bIgualA = t.checked; dibujarClash(); return true; }
+    if (t.id === 'vz-cl-choque') { c.choque = t.checked; return true; }
+    if (t.id === 'vz-cl-sep') { c.separacion = t.checked; return true; }
+    if (t.id === 'vz-cl-tol') { c.tol = num(t.value, 0); return true; }
+    if (t.id === 'vz-cl-dist') { c.dist = Math.max(num(t.value, 50), 1); return true; }
+    if (t.id === 'vz-cl-excat') { c.exclCat = t.checked; return true; }
+    if (t.id === 'vz-cl-exmod') { c.exclModelo = t.checked; return true; }
+    if (t.id === 'vz-cl-agrupar') { c.agrupar = t.value; dibujarClashResultados(); return true; }
+    if (t.id === 'vz-cl-col') { if (t.value) c.columnas.push(t.value); dibujarClashResultados(); return true; }
+    return false;
+}
+
+// Plantillas: los modelos se recuerdan por modelo_id o nombre de archivo
+function modelosAGuardar(ids) {
+    return [...ids].map(id => d.modelos.find(m => m.id === id)).filter(Boolean)
+        .map(m => ({ modelo_id: m.extras?.modelo_id ?? null, archivo: m.extras?.archivo ?? m.archivo }));
+}
+function modelosDesdeGuardados(guardados) {
+    const ids = new Set();
+    (Array.isArray(guardados) ? guardados : []).forEach(g => d.modelos.forEach(m => {
+        const x = m.extras || {};
+        const porId = g.modelo_id && x.modelo_id && String(g.modelo_id) === String(x.modelo_id);
+        const porNombre = !g.modelo_id || !x.modelo_id ? (g.archivo && (g.archivo === x.archivo || g.archivo === m.archivo)) : false;
+        if (porId || porNombre) ids.add(m.id);
+    }));
+    return ids;
+}
+const filtrosAGuardar = (cj) => cj.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta }));
+const filtrosDesdeGuardados = (lista) => (Array.isArray(lista) ? lista : []).filter(f => f && typeof f.p === 'string').slice(0, AUD_MAX_FILTROS)
+    .map(f => ({ ...nuevoFiltro(), p: f.p, op: AUD_OPS[f.op] ? f.op : 'en', valores: new Set(Array.isArray(f.valores) ? f.valores.map(String) : []), texto: f.texto ?? '', desde: f.desde ?? '', hasta: f.hasta ?? '' }));
+
+function configChoques() {
+    const c = d.clash;
+    const cj = (x) => ({ modelos: modelosAGuardar(x.modelos), filtros: filtrosAGuardar(x), logica: x.logica });
+    return { A: cj(c.A), B: cj(c.B), b_igual_a: c.bIgualA, choque: c.choque, tol_mm: c.tol, separacion: c.separacion, dist_mm: c.dist, excl_cat: c.exclCat, excl_modelo: c.exclModelo, columnas: [...c.columnas] };
+}
+function aplicarConfigChoques(x) {
+    if (!x || typeof x !== 'object') return;
+    const c = d.clash;
+    const cj = (g) => ({ modelos: modelosDesdeGuardados(g?.modelos), filtros: filtrosDesdeGuardados(g?.filtros), logica: g?.logica === 'o' ? 'o' : 'y' });
+    c.A = cj(x.A); c.B = cj(x.B);
+    c.bIgualA = x.b_igual_a !== false;
+    c.choque = x.choque !== false; c.tol = Number(x.tol_mm) >= 0 ? Number(x.tol_mm) : 0;
+    c.separacion = x.separacion !== false; c.dist = Number(x.dist_mm) > 0 ? Number(x.dist_mm) : 50;
+    c.exclCat = !!x.excl_cat; c.exclModelo = !!x.excl_modelo;
+    c.columnas = Array.isArray(x.columnas) ? x.columnas.filter(k => typeof k === 'string') : [];
+    c.abierta = true;
+}
+
 function estadoVacio() {
     return {
         modelos: [],            // [{ id, archivo, bytes, ms, extras, group, niveles: Map, elementos: [], stats }]
@@ -1283,6 +1767,8 @@ function estadoVacio() {
         ocultarVacios: false,
         metaAbierta: true,
         aud: audVacia(),        // panel de auditoría (colorear y tabla)
+        clash: clashVacio(),    // panel de choques
+        clashVista: null,       // { modo, els } choque que se está viendo
         sigId: 1
     };
 }
@@ -1329,8 +1815,10 @@ export function liberarVisor() {
     window.removeEventListener('keyup', v.onKeyUp);
     window.removeEventListener('blur', v.onBlur);
     d.modelos.forEach(m => liberarObjeto(m.group));
+    d.clash.cancelar = true;
     v.selMat?.dispose();
     v.matFantasma?.dispose();
+    v.marcaChoque?.geometry.dispose(); v.marcaChoque?.material.dispose();
     v.marcador?.geometry.dispose(); v.marcador?.material.dispose();
     v.controls.dispose();
     v.ro?.disconnect();
@@ -1359,7 +1847,7 @@ async function cargarLibrerias() {
     T.BatchedMesh.prototype.disposeBoundsTree = bvh.disposeBatchedBoundsTree;
     T.BatchedMesh.prototype.raycast = bvh.acceleratedRaycast;
     T.Mesh.prototype.raycast = bvh.acceleratedRaycast;   // la usa internamente el raycast de lotes
-    libs = { CameraControls: cc.default, GLTFLoader: gl.GLTFLoader, DRACOLoader: dr.DRACOLoader, MeshoptDecoder: mo.MeshoptDecoder };
+    libs = { bvh, CameraControls: cc.default, GLTFLoader: gl.GLTFLoader, DRACOLoader: dr.DRACOLoader, MeshoptDecoder: mo.MeshoptDecoder };
 }
 
 // ---------------------------------------------------------------------
@@ -1408,6 +1896,7 @@ function plantilla() {
             </div>
         </div>
         <div id="vz-aud" class="vz-lateral"></div>
+        <div id="vz-clash" class="vz-lateral"></div>
         <div class="card p-3 mt-3 vz-lateral" id="vz-meta"></div>
     </div>
     <input type="file" id="vz-archivo" accept=".glb" multiple class="hidden">`;
@@ -1473,7 +1962,8 @@ function dibujarBarra() {
         ${btn('ocultar-sel', 'fa-eye-slash', 'Ocultar', 'Ocultar lo seleccionado (Ctrl+H)', d.sel.length ? '' : 'disabled')}
         ${btn('mostrar-todo', 'fa-eye', 'Mostrar todo', 'Mostrar todos los elementos y quitar el filtro de nivel')}
         <span class="w-px h-5 bg-slate-200 mx-1"></span>
-        ${btn('auditoria', 'fa-palette', 'Auditoría', 'Colorear por parámetro, tabla con metrados y CSV', d.aud.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}`;
+        ${btn('auditoria', 'fa-palette', 'Auditoría', 'Colorear por parámetro, tabla con metrados y CSV', d.aud.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}
+        ${btn('choques', 'fa-burst', 'Choques', 'Detección de interferencias por geometría', d.clash.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}`;
     el.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
 }
 
@@ -1572,6 +2062,7 @@ function iniciarMotor() {
         if (movio || v.sucio) {
             v.sucio = false;
             if (v.marcador.visible) escalarMarcador();
+            if (v.marcaChoque?.visible) escalarPunto(v.marcaChoque);
             v.renderer.render(v.scene, v.camera);
             // cuadros por segundo (solo cuenta mientras hay movimiento)
             v.cuadros.push(ahora);
@@ -1619,6 +2110,12 @@ function escalarMarcador() {
     const dist = v.camera.position.distanceTo(v.marcador.position);
     const r = Math.max(dist * Math.tan(T.MathUtils.degToRad(v.camera.fov) / 2) * 0.012, 0.005);
     v.marcador.scale.setScalar(r);
+}
+
+/** Tamaño constante en pantalla para un punto marcado (choque). */
+function escalarPunto(obj) {
+    const dist = v.camera.position.distanceTo(obj.position);
+    obj.scale.setScalar(Math.max(dist * Math.tan(T.MathUtils.degToRad(v.camera.fov) / 2) * 0.016, 0.005));
 }
 
 /** W/S adelante-atrás, A/D lados, Q/E bajar-subir, Shift = más rápido (como Revizto). */
@@ -1848,12 +2345,16 @@ function registrarModelo(gltf, file, ms) {
     dibujarPanel();
     dibujarMeta();
     dibujarAuditoria();
+    dibujarClash();
 }
 
 function quitarModelo(id) {
     const m = d.modelos.find(x => x.id === id);
     if (!m) return;
     if (d.sel.some(el => el.modelo === m)) deseleccionar();
+    if (d.clashVista?.els.some(el => el.modelo === m)) limpiarVistaChoque();
+    if (d.clash.resultados.some(r => r.a.modelo === m || r.b.modelo === m)) { d.clash.resultados = []; d.clash.resumen = null; d.clash.sel = -1; }
+    d.clash.A.modelos.delete(id); d.clash.B.modelos.delete(id);
     m.elementos.forEach(el => d.porObjeto.delete(el.obj));
     liberarObjeto(m.group);
     m.escena = null;
@@ -1869,7 +2370,7 @@ function quitarModelo(id) {
         aplicarVisibilidad();
     }
     aplicarAuditoria();
-    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta(); dibujarAuditoria();
+    dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta(); dibujarAuditoria(); dibujarClash();
 }
 
 function nombreNodo(o) {
@@ -1899,11 +2400,12 @@ function pasaFiltro(el) { return !d.filtroNivel || el.nivel === d.filtroNivel; }
  * transparente sale del lote opaco; si es transparente pasa a su lote fantasma).
  */
 function aplicarVisibilidad() {
-    const restoFuera = audActiva() && d.aud.resto !== 'normal';
-    const conFantasma = audActiva() && d.aud.resto === 'transparente';
+    const cv = d.clashVista;   // viendo un choque: solo A y B con color, el resto transparente u oculto
+    const restoFuera = cv ? true : audActiva() && d.aud.resto !== 'normal';
+    const conFantasma = cv ? cv.modo === 'transparente' : audActiva() && d.aud.resto === 'transparente';
     d.modelos.forEach(m => m.elementos.forEach(el => {
-        const base = el.userVis && pasaFiltro(el);
-        const esResto = restoFuera && el.audResto;
+        const base = el.clashHex ? true : el.userVis && pasaFiltro(el);
+        const esResto = cv ? !el.clashHex : restoFuera && el.audResto;
         const vis = base && !esResto;
         if (vis !== el.vis) {
             el.vis = vis;
@@ -2396,14 +2898,22 @@ function conectarEventos() {
             if (acc === 'copiar') { navigator.clipboard?.writeText(b.dataset.v).then(() => toast('Copiado'), () => toast('No se pudo copiar')); return; }
             if (acc === 'meta') { d.metaAbierta = !d.metaAbierta; return dibujarMeta(); }
             if (acc === 'auditoria' || acc.startsWith('aud-')) return clicAuditoria(acc, b, e);
+            if (acc === 'choques' || acc.startsWith('cl-')) return clicChoques(acc, b);
             return;
         }
+        // Clic en un resultado de choques
+        const filaCl = e.target.closest('[data-cl]');
+        if (filaCl) return verChoque(Number(filaCl.dataset.cl));
         // Clic en un elemento del árbol (fuera de su casilla)
         const filaEl = e.target.closest('[data-el]');
         if (filaEl && !e.target.matches('input')) {
             const el = buscarElemento(filaEl.dataset.el);
             if (el) seleccionar(el, { desdeArbol: true, sumar: e.ctrlKey || e.metaKey });
         }
+    });
+    raiz.querySelector('#vz-clash').addEventListener('dblclick', e => {
+        const fila = e.target.closest('[data-cl]');
+        if (fila) verChoque(Number(fila.dataset.cl), true);
     });
     // Tabla de auditoría: doble clic encuadra; Enter guarda el nombre de plantilla
     raiz.querySelector('#vz-aud').addEventListener('dblclick', e => {
@@ -2425,6 +2935,7 @@ function conectarEventos() {
     raiz.addEventListener('change', e => {
         const t = e.target;
         if (cambioAuditoria(t)) return;
+        if (cambioChoques(t)) return;
         if (t.classList.contains('vz-chk')) {
             const els = elementosDe(t.dataset.k);
             const mostrar = t.dataset.estado !== 'si';
