@@ -11,6 +11,20 @@
 //      { id, uid, cat, fam, tipo, nivel, params: { ... }, metrados: { area, longitud, volumen } }
 //  - scene.extras: { archivo, modelo_id, fecha_export, version_addin, parametros: [...] }
 //
+// Formato COMPACTO "WME-C1" (2026-12-11, para modelos grandes; el visor lee los dos):
+//  - scene.extras.formato = "WME-C1"
+//  - scene.extras.parametros = ["P1", "P2", ...]   nombres, UNA vez (columna = índice)
+//  - scene.extras.valores    = ["texto", 12.5, ...] diccionario de valores únicos
+//                              (texto, número o booleano; "" = parámetro vacío)
+//  - scene.extras.tipos      = [{ fam, tipo, cat?, p: [col, val, col, val, ...] }]
+//                              parámetros de TIPO, una vez por tipo
+//  - node.extras del elemento: { id, uid, cat, nivel, t: índiceTipo, p: [col, val, ...], area_m2, ... }
+//      col = índice en parametros, val = índice en valores. Parámetro omitido =
+//      no existe para ese elemento. Instancia pisa a tipo. fam/tipo salen del tipo.
+//  - Al abrir se expande a userData.params como el formato normal.
+//  - El navegador no lee un bloque JSON de más de ~500 MB (límite de texto de
+//    Chrome): se avisa antes de abrir o subir.
+//
 // Reglas del visor:
 //  - Federado: varios .glb a la vez. Árbol Modelo -> Nivel -> Categoría -> elemento.
 //  - Archivo local: no se sube a ningún sitio. Al salir de la pestaña se
@@ -2162,11 +2176,25 @@ async function abrirDeNube(ids) {
     }
 }
 
+// Límite práctico del bloque JSON: Chrome no crea textos de más de ~512 M caracteres
+const LIMITE_JSON = 500 * 1048576;
+const AVISO_PESO = 200 * 1048576;
+function mensajeJsonGrande(nombre, json) {
+    return `${nombre ? `${nombre}: ` : ''}la parte de datos (JSON) pesa ${mb(json)} y el navegador solo puede leer hasta ~${mb(LIMITE_JSON)}. ` +
+        'Expórtalo con el formato compacto de WebModelExport (parámetros sin repetir, JSON sin espacios) o divídelo por niveles.';
+}
+/** Tamaños de la cabecera de un .glb (null si no es .glb). */
+function tamanosGlb(dv) {
+    if (dv.byteLength < 20 || dv.getUint32(0, true) !== 0x46546C67 || dv.getUint32(16, true) !== 0x4E4F534A) return null;
+    return { total: dv.getUint32(8, true), json: dv.getUint32(12, true) };
+}
+
 /** Lee solo el bloque JSON del .glb (sin cargar la geometría). */
 async function leerCabeceraGlb(file) {
     const cab = new DataView(await file.slice(0, 20).arrayBuffer());
     if (cab.byteLength < 20 || cab.getUint32(0, true) !== 0x46546C67) throw new Error('no es un archivo .glb válido');
     const largo = cab.getUint32(12, true);
+    if (largo > LIMITE_JSON) throw new Error(mensajeJsonGrande('', largo));
     if (cab.getUint32(16, true) !== 0x4E4F534A) throw new Error('el .glb no empieza con su bloque JSON');
     const json = JSON.parse(await file.slice(20, 20 + largo).text());
     const extras = json.scenes?.[json.scene ?? 0]?.extras || {};
@@ -2206,9 +2234,12 @@ async function subirANube(files) {
     if (repetidas.length) return toast(`Elegiste dos archivos del mismo modelo (${repetidas.map(x => x.nombre).join(', ')}). Sube solo uno.`);
     const det = items.map(it => {
         const p = (n.lista || []).find(m => m.clave === it.clave);
-        return `• ${it.archivo_glb} (${mb(it.file.size)}) → ${p ? `REEMPLAZA a "${p.nombre}" (subido el ${fechaLegible(p.subido_en)}${p.subido_por_nombre ? ` por ${p.subido_por_nombre}` : ''})` : 'modelo nuevo'}`;
+        return `• ${it.archivo_glb} (${mb(it.file.size)}${it.file.size > AVISO_PESO ? ' ⚠ PESADO' : ''}) → ${p ? `REEMPLAZA a "${p.nombre}" (subido el ${fechaLegible(p.subido_en)}${p.subido_por_nombre ? ` por ${p.subido_por_nombre}` : ''})` : 'modelo nuevo'}`;
     }).join('\n');
-    if (!confirm(`¿Subir ${items.length} modelo(s) al proyecto? Todos podrán verlos.\n\n${det}`)) return;
+    const pesados = items.some(it => it.file.size > AVISO_PESO)
+        ? `\n\n⚠ Hay modelos de más de ${mb(AVISO_PESO)}: tardarán en abrir y pueden agotar la memoria del navegador al federar varios. Se recomienda exportar con el formato compacto y compresión meshopt.`
+        : '';
+    if (!confirm(`¿Subir ${items.length} modelo(s) al proyecto? Todos podrán verlos.\n\n${det}${pesados}`)) return;
 
     n.subidas = items.map(it => ({ nombre: it.archivo_glb, pct: 0, estado: 'En cola' }));
     dibujarNube();
@@ -2447,6 +2478,8 @@ async function cargarLibrerias() {
     T.BatchedMesh.prototype.disposeBoundsTree = bvh.disposeBatchedBoundsTree;
     T.BatchedMesh.prototype.raycast = bvh.acceleratedRaycast;
     T.Mesh.prototype.raycast = bvh.acceleratedRaycast;   // la usa internamente el raycast de lotes
+    // Descompresión meshopt en hilos aparte (no congela la pantalla con modelos grandes)
+    try { mo.MeshoptDecoder.useWorkers?.(Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1))); } catch { /* sin workers: sigue en el hilo principal */ }
     libs = { bvh, CameraControls: cc.default, GLTFLoader: gl.GLTFLoader, DRACOLoader: dr.DRACOLoader, MeshoptDecoder: mo.MeshoptDecoder };
 }
 
@@ -3024,23 +3057,72 @@ async function cargarBuffer(buf, nombre, peso, extra = {}) {
     aviso.classList.remove('hidden');
     const t0 = performance.now();
     try {
+        const tam = tamanosGlb(new DataView(buf, 0, Math.min(20, buf.byteLength)));
+        if (tam && tam.json > LIMITE_JSON) throw new Error(mensajeJsonGrande(nombre, tam.json));
+        if (tam && tam.total > buf.byteLength) throw new Error(`${nombre} está incompleto (${mb(buf.byteLength)} de ${mb(tam.total)}): vuelve a exportarlo o descargarlo`);
+        await esperarCuadro();   // que el aviso se pinte antes del trabajo pesado
         const gltf = await v.loader.parseAsync(buf, '');
+        if (!v) return false;
+        aviso.textContent = `Organizando ${nombre}…`;
+        await esperarCuadro();
         if (!v) return false;
         const ms = performance.now() - t0;
         registrarModelo(gltf, { name: nombre, size: peso }, ms, extra);
         return true;
     } catch (e) {
         console.error(e);
-        toast(`No se pudo abrir ${nombre}: ${e?.message || e}`);
+        const msg = String(e?.message || e);
+        toast(/JSON|Invalid string length/i.test(msg) && !/formato compacto/.test(msg)
+            ? `No se pudo abrir ${nombre}: el bloque de datos (JSON) es demasiado grande o está dañado. Exporta con el formato compacto de WebModelExport.`
+            : (msg.startsWith(nombre) ? msg : `No se pudo abrir ${nombre}: ${msg}`));
         return false;
     } finally {
         aviso?.classList.add('hidden');
     }
 }
 
+const esperarCuadro = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+
+/**
+ * Formato compacto WME-C1 -> userData.params normal (ver cabecera del archivo).
+ * Los textos del diccionario se comparten entre elementos (no se duplican en memoria).
+ */
+function expandirCompacto(group) {
+    const x = group.userData || {};
+    const cols = Array.isArray(x.parametros) ? x.parametros : null;
+    const vals = Array.isArray(x.valores) ? x.valores : null;
+    if (!/^wme-c/i.test(String(x.formato ?? '')) || !cols || !vals) return false;
+    const tipos = Array.isArray(x.tipos) ? x.tipos : [];
+    const valor = (i) => (Number.isInteger(i) && i >= 0 && i < vals.length ? vals[i] : null);
+    const volcar = (dest, p) => {
+        if (!Array.isArray(p)) return;
+        for (let k = 0; k + 1 < p.length; k += 2) { const nom = cols[p[k]]; if (nom != null) dest[nom] = valor(p[k + 1]); }
+    };
+    const delTipo = tipos.map(t => { const o = {}; volcar(o, t?.p); return o; });
+    group.traverse(o => {
+        const u = o.userData;
+        if (!u || u.uid == null || u.uid === '') return;
+        const params = {};
+        const t = Number.isInteger(u.t) ? tipos[u.t] : null;
+        if (t) {
+            Object.assign(params, delTipo[u.t]);
+            if (u.fam == null && t.fam != null) u.fam = t.fam;
+            if (u.tipo == null && t.tipo != null) u.tipo = t.tipo;
+            if (u.cat == null && t.cat != null) u.cat = t.cat;
+        }
+        volcar(params, u.p);
+        if (u.params && typeof u.params === 'object') Object.assign(params, u.params);
+        u.params = params;
+        delete u.p; delete u.t;
+    });
+    delete x.valores; delete x.tipos;   // ya volcados; libera memoria
+    return true;
+}
+
 function registrarModelo(gltf, file, ms, extra = {}) {
     const group = gltf.scene;
     const id = d.sigId++;
+    expandirCompacto(group);
     const extras = { ...(group.userData || {}) };
 
     // Desplazamiento común: centro del primer modelo (en coordenadas compartidas)
@@ -3071,6 +3153,8 @@ function registrarModelo(gltf, file, ms, extra = {}) {
         if (u && u.uid != null && u.uid !== '') {
             const nivel = String(u.nivel ?? '').trim() || nombreNodo(o.parent?.parent) || 'Sin nivel';
             const cat = String(u.cat ?? '').trim() || nombreNodo(o.parent) || 'Sin categoría';
+            if (u.nivel == null || u.nivel === '') u.nivel = nivel;   // el formato compacto puede omitirlos (salen del árbol)
+            if (u.cat == null || u.cat === '') u.cat = cat;
             const el = {
                 key: `${id}:${u.uid}`, modelo, obj: o, nivel, cat,
                 etiqueta: etiquetaElemento(u),
