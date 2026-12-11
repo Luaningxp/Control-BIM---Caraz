@@ -2019,9 +2019,10 @@ function aplicarConfigChoques(x) {
 //  - Subir / reemplazar = admin, coordinador y supervisores BIM; eliminar = admin.
 //    La Edge Function "visor-modelos" revisa el rol y entrega enlaces temporales
 //    (1 h) para subir o bajar directo entre el navegador y R2.
-//  - Clave del modelo = nombre del archivo Revit (scene.extras.rutaArchivo /
-//    archivo) o, si no viene, modelo_id o el nombre del .glb. Subir otro .glb
-//    con la misma clave REEMPLAZA al anterior.
+//  - Nombre y clave del modelo = nombre del archivo .glb (2026-12-11). Subir
+//    otro .glb con el MISMO nombre REEMPLAZA al anterior. El archivo Revit
+//    (rutaArchivo) es solo informativo: al exportar vínculos desde un federado
+//    trae la ruta del federado y no sirve para distinguir modelos.
 //  - Caché del navegador (Cache Storage): el .glb se descarga una vez; se vuelve
 //    a bajar solo si alguien sube una versión nueva (cambia su ruta en R2).
 // =====================================================================
@@ -2146,7 +2147,7 @@ async function abrirDeNube(ids) {
         if (!v || d.nube !== n) return;
         const m = (n.lista || []).find(x => x.id === id);
         if (!m || n.tareas.has(id)) continue;
-        if (d.modelos.some(x => x.nubeId === id)) { toast(`${m.nombre} ya está abierto`); continue; }
+        if (d.modelos.some(x => x.nubeId === id)) { toast(`${nombreNube(m)} ya está abierto`); continue; }
         try {
             let buf = await leerCache(m.objeto);
             if (!buf) {
@@ -2162,7 +2163,7 @@ async function abrirDeNube(ids) {
             if (await cargarBuffer(buf, m.archivo_glb, buf.byteLength, { nubeId: id })) abiertos++;
         } catch (e) {
             console.error(e);
-            toast(`No se pudo abrir ${m.nombre}: ${e?.message || e}`);
+            toast(`No se pudo abrir ${nombreNube(m)}: ${e?.message || e}`);
         } finally {
             n.tareas.delete(id);
             n.sel.delete(id);
@@ -2202,16 +2203,22 @@ async function leerCabeceraGlb(file) {
     return { extras, elementos };
 }
 const nombreBase = (s) => String(s || '').split(/[\\/]/).pop().trim();
+const origenRevit = (m) => nombreBase(m?.extras?.rutaArchivo ?? m?.extras?.archivo ?? '');
 
-function datosSubida(file, extras, elementos) {
-    const rvt = nombreBase(extras.rutaArchivo ?? extras.archivo ?? extras.archivoRevit ?? '');
-    const id = String(extras.modelo_id ?? extras.modeloId ?? '').trim();
-    const clave = rvt ? `rvt:${rvt.toLowerCase()}` : id ? `id:${id}` : `glb:${file.name.toLowerCase()}`;
+const nombreModelo = (glb) => String(glb || '').replace(/\.glb$/i, '');
+/** Nombre a mostrar de un modelo del proyecto: el del .glb (filas antiguas guardaban el del Revit). */
+const nombreNube = (m) => nombreModelo(m?.archivo_glb) || m?.nombre || '';
+
+function datosSubida(file, extras, elementos, lista = []) {
+    const glb = file.name.toLowerCase();
+    // mismo .glb ya subido (aunque se haya guardado con la clave antigua rvt:/id:) -> se reemplaza
+    const previo = lista.find(m => String(m.archivo_glb || '').toLowerCase() === glb);
+    const clave = previo ? previo.clave : `glb:${glb}`;
     const chicos = {};
     Object.entries(extras).forEach(([k, val]) => { try { if (JSON.stringify(val).length <= 2000) chicos[k] = val; } catch { /* no serializable */ } });
     return {
         file, clave,
-        nombre: rvt || file.name,
+        nombre: nombreModelo(file.name),
         archivo_glb: file.name,
         fecha_export: extras.fecha_export ?? extras.fechaExportacion ?? null,
         version_addin: extras.version_addin ?? extras.versionAddin ?? null,
@@ -2226,7 +2233,7 @@ async function subirANube(files) {
     if (lista.length < files.length) toast('Solo se suben archivos .glb');
     const items = [];
     for (const f of lista) {
-        try { const { extras, elementos } = await leerCabeceraGlb(f); items.push(datosSubida(f, extras, elementos)); }
+        try { const { extras, elementos } = await leerCabeceraGlb(f); items.push(datosSubida(f, extras, elementos, n.lista || [])); }
         catch (e) { toast(`${f.name}: ${e.message}`); }
     }
     if (!items.length) return;
@@ -2234,7 +2241,7 @@ async function subirANube(files) {
     if (repetidas.length) return toast(`Elegiste dos archivos del mismo modelo (${repetidas.map(x => x.nombre).join(', ')}). Sube solo uno.`);
     const det = items.map(it => {
         const p = (n.lista || []).find(m => m.clave === it.clave);
-        return `• ${it.archivo_glb} (${mb(it.file.size)}${it.file.size > AVISO_PESO ? ' ⚠ PESADO' : ''}) → ${p ? `REEMPLAZA a "${p.nombre}" (subido el ${fechaLegible(p.subido_en)}${p.subido_por_nombre ? ` por ${p.subido_por_nombre}` : ''})` : 'modelo nuevo'}`;
+        return `• ${it.archivo_glb} (${mb(it.file.size)}${it.file.size > AVISO_PESO ? ' ⚠ PESADO' : ''}) → ${p ? `REEMPLAZA a "${nombreNube(p)}" (subido el ${fechaLegible(p.subido_en)}${p.subido_por_nombre ? ` por ${p.subido_por_nombre}` : ''})` : 'modelo nuevo'}`;
     }).join('\n');
     const pesados = items.some(it => it.file.size > AVISO_PESO)
         ? `\n\n⚠ Hay modelos de más de ${mb(AVISO_PESO)}: tardarán en abrir y pueden agotar la memoria del navegador al federar varios. Se recomienda exportar con el formato compacto y compresión meshopt.`
@@ -2278,7 +2285,7 @@ async function subirANube(files) {
 async function eliminarDeNube(id) {
     const m = (d.nube.lista || []).find(x => x.id === id);
     if (!m || !puedeEliminarNube()) return;
-    if (!confirm(`¿Eliminar "${m.nombre}" del proyecto?\n\nSe borra el archivo para todos. No se puede deshacer.`)) return;
+    if (!confirm(`¿Eliminar "${nombreNube(m)}" del proyecto?\n\nSe borra el archivo para todos. No se puede deshacer.`)) return;
     try {
         await llamarNube({ accion: 'eliminar', id });
         toast('Modelo eliminado del proyecto');
@@ -2297,7 +2304,7 @@ function dibujarNube() {
     const n = d.nube;
     const lista = n.lista || [];
     const q = n.buscar.trim().toLowerCase();
-    const vis = q ? lista.filter(m => `${m.nombre} ${m.archivo_glb}`.toLowerCase().includes(q)) : lista;
+    const vis = q ? lista.filter(m => `${nombreNube(m)} ${m.archivo_glb} ${origenRevit(m)}`.toLowerCase().includes(q)) : lista;
     const total = lista.reduce((a, m) => a + Number(m.peso || 0), 0);
     const abierto = (id) => d.modelos.some(x => x.nubeId === id);
     const marcables = vis.filter(m => !abierto(m.id) && !n.tareas.has(m.id));
@@ -2315,7 +2322,7 @@ function dibujarNube() {
     const filas = vis.map(m => `<div class="py-1.5 border-b border-slate-100 flex gap-2 items-start">
         <input type="checkbox" class="vz-nube-chk mt-0.5" value="${m.id}" ${n.sel.has(m.id) && !abierto(m.id) ? 'checked' : ''} ${abierto(m.id) || n.tareas.has(m.id) ? 'disabled' : ''}>
         <div class="flex-1 min-w-0">
-            <div class="font-semibold break-all">${escapeHtml(m.nombre)}</div>
+            <div class="font-semibold break-all" title="${escapeHtml(origenRevit(m) ? `Exportado desde ${origenRevit(m)}` : m.archivo_glb)}">${escapeHtml(nombreNube(m))}</div>
             <div class="text-slate-500">${mb(Number(m.peso || 0))}${m.elementos != null ? ` · ${Number(m.elementos).toLocaleString('es-PE')} elem.` : ''}${m.version_addin ? ` · add-in ${escapeHtml(m.version_addin)}` : ''}</div>
             <div class="text-slate-400" title="${escapeHtml(m.archivo_glb)}">Exportado ${escapeHtml(fechaLegible(m.fecha_export) || '—')} · subido ${escapeHtml(fechaLegible(m.subido_en))}${m.subido_por_nombre ? ` por ${escapeHtml(m.subido_por_nombre)}` : ''}</div>
             <div class="mt-0.5">${estado(m)}</div>
