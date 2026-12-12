@@ -295,9 +295,21 @@ export function renderRecursos(container) {
 
     const semanasRecientes = semanas;
     const hoyLocalStr = hoyLima(); // YYYY-MM-DD en hora local
+    // Todo el equipo activo (sin visitantes ni dados de baja) menos el BIM Manager (se excluye por cargo:
+    // el Coordinador BIM también es rol admin). Sin cargo = se incluye.
+    const ordenCargo = p => {
+        const c = (p.cargo || '').toLowerCase();
+        if (c.includes('coordinador')) return 0;
+        if (c.includes('supervisor')) return 1;
+        if (esModeladorPerfil(p)) return 2;
+        return 3;
+    };
+    const personasCumplimiento = state.perfilesCache
+        .filter(p => (p.cargo || '').trim().toLowerCase() !== 'bim manager')
+        .sort((a, b) => ordenCargo(a) - ordenCargo(b) || nombreFormateado(a).localeCompare(nombreFormateado(b)));
     const cumplimientoSemanal = {};
-    modeladores.forEach(p => {
-        cumplimientoSemanal[p.id] = { nombre: nombreFormateado(p), avatar: p.id, semanas: {} };
+    personasCumplimiento.forEach(p => {
+        cumplimientoSemanal[p.id] = { nombre: nombreFormateado(p), cargo: p.cargo || 'Sin cargo', avatar: p.id, semanas: {} };
         semanasRecientes.forEach(s => {
             const inicio = new Date(s + 'T00:00:00');
             const fin = new Date(inicio); fin.setDate(inicio.getDate() + 6);
@@ -407,12 +419,12 @@ export function renderRecursos(container) {
         <div class="card overflow-x-auto mb-4">
             <div class="p-4 pb-2">
                 <h4 class="font-semibold text-sm text-slate-800">Cumplimiento semanal del 100%</h4>
-                <p class="text-[11px] text-slate-500">% de días laborables reales (según roster) con 100% registrado, por modelador y semana.</p>
+                <p class="text-[11px] text-slate-500">% de días laborables reales (según roster) con 100% registrado, por persona y semana (todos menos BIM Manager).</p>
             </div>
             <table class="w-full text-left text-xs">
                 <thead class="bg-slate-100 text-slate-600 uppercase font-semibold">
                     <tr>
-                        <th class="p-3">Modelador</th>
+                        <th class="p-3">Persona</th>
                         ${semanasRecientes.map(s => { const d = new Date(s + 'T00:00:00'); return `<th class="p-3 text-center">Sem ${d.getDate()}/${d.getMonth() + 1}</th>`; }).join('')}
                     </tr>
                 </thead>
@@ -421,7 +433,10 @@ export function renderRecursos(container) {
                         <tr class="hover:bg-slate-50">
                             <td class="p-3 flex items-center gap-2">
                                 <div class="w-6 h-6 rounded-full ${colorAvatar(m.avatar)} text-white text-[9px] font-bold flex items-center justify-center">${getIniciales(m.nombre).toUpperCase()}</div>
-                                <span class="font-semibold text-slate-800">${escapeHtml(m.nombre)}</span>
+                                <div class="leading-tight">
+                                    <span class="font-semibold text-slate-800">${escapeHtml(m.nombre)}</span>
+                                    <span class="block text-[10px] text-slate-400">${escapeHtml(m.cargo)}</span>
+                                </div>
                             </td>
                             ${semanasRecientes.map(s => {
                                 const v = m.semanas[s];
