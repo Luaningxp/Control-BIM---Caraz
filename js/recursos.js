@@ -320,7 +320,7 @@ export function renderRecursos(container) {
                 const fechaStr = isoLocal(d);
                 if (!esDiaLaborable(p.id, fechaStr)) continue;
                 laborables++;
-                if (fechaStr <= hoyLocalStr) evaluables.push(fechaStr);
+                if (fechaStr < hoyLocalStr) evaluables.push(fechaStr); // hoy no cuenta (se registra al final del día)
             }
 
             if (laborables === 0) {
@@ -419,7 +419,7 @@ export function renderRecursos(container) {
         <div class="card overflow-x-auto mb-4">
             <div class="p-4 pb-2">
                 <h4 class="font-semibold text-sm text-slate-800">Cumplimiento semanal del 100%</h4>
-                <p class="text-[11px] text-slate-500">% de días laborables reales (según roster) con 100% registrado, por persona y semana (todos menos BIM Manager).</p>
+                <p class="text-[11px] text-slate-500">% de días laborables reales (según roster) ya terminados con 100% registrado, por persona y semana (todos menos BIM Manager; hoy no cuenta).</p>
             </div>
             <table class="w-full text-left text-xs">
                 <thead class="bg-slate-100 text-slate-600 uppercase font-semibold">
@@ -444,7 +444,7 @@ export function renderRecursos(container) {
                                     return `<td class="p-3 text-center text-slate-400 font-semibold" title="Sin días laborables en el roster esa semana">Descanso</td>`;
                                 }
                                 if (v === 'PENDIENTE') {
-                                    return `<td class="p-3 text-center text-slate-300 font-semibold" title="Aún no transcurren días laborables de esta semana">—</td>`;
+                                    return `<td class="p-3 text-center text-slate-300 font-semibold" title="Aún no termina ningún día laborable de esta semana (hoy no cuenta)">—</td>`;
                                 }
                                 const color = v >= 80 ? 'text-emerald-700' : v >= 50 ? 'text-amber-700' : 'text-red-700';
                                 return `<td class="p-3 text-center font-bold ${color}">${v}%</td>`;
