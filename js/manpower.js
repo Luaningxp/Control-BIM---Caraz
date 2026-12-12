@@ -4,7 +4,7 @@ import {
     getIniciales, colorAvatar, confirmDelete, nombreResponsable, hoyLima, isoLocal,
     esAdminManpower, semanaCerrada, cerradaVisibleHoy, limiteVisibleCerrada,
     clasificarRegistroManpower, bloqueoRegistroExistente, esMotivoSoloAdmin,
-    MSG_REG_SEMANA_CERRADA } from './utils.js';
+    MSG_REG_SEMANA_CERRADA, sumarDias, lunesDeSemana } from './utils.js';
 import { esDiaLaborable, tipoDia } from './roster.js';
 import { calcularEstancadas, umbralEstancada } from './flujo.js';
 
@@ -43,25 +43,9 @@ export function renderMiTrabajo(container) {
         return true;
     });
     
-    const hoy = today();
-    hoy.setHours(0,0,0,0);
-
-    // Último día laborable (según roster) anterior a hoy, buscando hasta 7 días atrás
-    let ayerStr = null;
-    const cursor = new Date(hoy);
-    for (let i = 0; i < 7; i++) {
-        cursor.setDate(cursor.getDate() - 1);
-        const f = isoLocal(cursor); // YYYY-MM-DD en hora local
-        if (esDiaLaborable(state.currentUser.id, f)) { ayerStr = f; break; }
-    }
-
-    const registrosAyer = ayerStr
-        ? state.manpowerCache.filter(m => m.usuario_id === state.currentUser.id && m.fecha === ayerStr)
-        : [];
-    const porcentajeAyer = registrosAyer.reduce((s, r) => s + parseFloat(r.porcentaje_dia || 0), 0);
-    // Si "ayer" cae en una semana ya cerrada, solo un admin puede completarlo
-    const noLlenoAyer = !!ayerStr && porcentajeAyer < 100
-        && (!semanaCerrada(ayerStr, hoyStr) || esAdminManpower(state));
+    // Días sin 100% en Manpower (últimas 4 semanas, misma regla que Recursos > Cumplimiento semanal).
+    // Todos menos el cargo BIM Manager. Hoy no cuenta (se registra al final del día).
+    const diasIncompletos = calcularDiasIncompletos(hoyStr);
 
     // Actividades estancadas donde participa el usuario (misma regla del Dashboard)
     const nEst = umbralEstancada(state.parametrosApp);
@@ -92,17 +76,7 @@ export function renderMiTrabajo(container) {
             </div>
         ` : ''}
 
-        ${noLlenoAyer ? `
-            <div class="bg-amber-50 border-l-4 border-amber-500 p-3 mb-4 rounded-r-lg">
-                <div class="flex items-start gap-3">
-                    <i class="fa-solid fa-triangle-exclamation text-amber-600 text-lg mt-0.5"></i>
-                    <div>
-                        <p class="font-bold text-amber-900 text-sm">Aviso de registro pendiente</p>
-                        <p class="text-amber-800 text-xs mt-0.5">No completaste tu <b>100%</b> el día <b>${fmtDate(ayerStr)}</b> (registraste ${porcentajeAyer.toFixed(1)}% = ${pctAHoras(porcentajeAyer).toFixed(2)} h). <a href="javascript:void(0)" onclick="window.openManpowerModal(null, '${ayerStr}')" class="underline font-semibold">Registrar ahora</a>.</p>
-                    </div>
-                </div>
-            </div>
-        ` : ''}
+        ${htmlDiasIncompletos(diasIncompletos)}
 
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200 shadow-sm mb-4">
             <div>
@@ -153,6 +127,91 @@ export function renderMiTrabajo(container) {
             }).join('')}
         </div>
     `;
+}
+
+// ============================================================
+// MI TRABAJO · DÍAS SIN 100% EN MANPOWER
+// ============================================================
+const SEMANAS_RESUMEN_100 = 4;
+const MAX_DIAS_VISIBLES = 10;
+const NOMBRE_DIA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+/** Fecha (YYYY-MM-DD, hora Lima) en que se creó el usuario en la app. */
+function fechaAltaLima(createdAt) {
+    if (!createdAt) return null;
+    const d = new Date(createdAt);
+    if (isNaN(d)) return null;
+    return d.toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+}
+
+/**
+ * Días laborables (Roster) ya terminados de las últimas 4 semanas (lun-dom, incluida la en curso)
+ * en los que el usuario actual registró menos del 100%. Hoy no cuenta; tampoco días antes de su alta.
+ * Devuelve null si no aplica (BIM Manager o visitante).
+ */
+function calcularDiasIncompletos(hoyStr) {
+    if (state.isVisitante) return null;
+    if ((state.currentCargo || '').trim().toLowerCase() === 'bim manager') return null;
+    const uid = state.currentUser.id;
+    const perfil = (state.perfilesTodosCache || []).find(p => p.id === uid);
+    const alta = fechaAltaLima(perfil?.created_at);
+
+    const pctPorDia = {};
+    state.manpowerCache.forEach(r => {
+        if (r.usuario_id !== uid || !r.fecha) return;
+        pctPorDia[r.fecha] = (pctPorDia[r.fecha] || 0) + parseFloat(r.porcentaje_dia || 0);
+    });
+
+    const desde = sumarDias(lunesDeSemana(hoyStr), -7 * (SEMANAS_RESUMEN_100 - 1));
+    const dias = [];
+    for (let f = sumarDias(hoyStr, -1); f >= desde; f = sumarDias(f, -1)) {
+        if (alta && f < alta) break;
+        if (!esDiaLaborable(uid, f)) continue;
+        const pct = pctPorDia[f] || 0;
+        if (pct >= 100) continue;
+        dias.push({ fecha: f, pct, semana: lunesDeSemana(f), cerrada: semanaCerrada(f, hoyStr) });
+    }
+    return dias;
+}
+
+function htmlDiasIncompletos(dias) {
+    if (dias === null) return '';
+    if (dias.length === 0) {
+        return `
+            <div class="bg-emerald-50 border-l-4 border-emerald-500 p-3 mb-4 rounded-r-lg text-xs text-emerald-800">
+                <i class="fa-solid fa-circle-check mr-1"></i> <b>Al día:</b> 100% registrado en las últimas ${SEMANAS_RESUMEN_100} semanas.
+            </div>`;
+    }
+    let semanaActual = null;
+    const filas = dias.map((d, i) => {
+        const oculto = i >= MAX_DIAS_VISIBLES ? ' hidden' : '';
+        let cab = '';
+        if (d.semana !== semanaActual) {
+            semanaActual = d.semana;
+            cab = `<li class="mt-2 first:mt-0 text-[10px] font-bold uppercase tracking-wide text-amber-700 list-none dia100-item${oculto}">Semana del ${fmtDate(d.semana)}${d.cerrada ? ' · cerrada' : ' · en curso'}</li>`;
+        }
+        const nombreDia = NOMBRE_DIA[new Date(d.fecha + 'T00:00:00').getDay()];
+        const faltan = pctAHoras(100 - d.pct).toFixed(2);
+        return `${cab}<li class="list-none flex flex-wrap items-center gap-x-2 gap-y-0.5 dia100-item${oculto}">
+                <span class="font-semibold text-amber-900">${nombreDia} ${fmtDate(d.fecha)}</span>
+                <span class="text-amber-800">· registrado ${d.pct.toFixed(1)}% · faltan ${faltan} h</span>
+                ${d.cerrada ? '<span class="text-[10px] bg-amber-200 text-amber-900 px-1.5 py-0.5 rounded font-semibold" title="Semana cerrada: el registro pide justificación">pide justificación</span>' : ''}
+                <a href="javascript:void(0)" onclick="window.openManpowerModal(null, '${d.fecha}')" class="underline font-semibold text-amber-900">Registrar</a>
+            </li>`;
+    }).join('');
+    const extra = dias.length - MAX_DIAS_VISIBLES;
+    return `
+        <div class="bg-amber-50 border-l-4 border-amber-500 p-3 mb-4 rounded-r-lg">
+            <div class="flex items-start gap-3">
+                <i class="fa-solid fa-triangle-exclamation text-amber-600 text-lg mt-0.5"></i>
+                <div class="flex-1">
+                    <p class="font-bold text-amber-900 text-sm">${dias.length === 1 ? 'Tienes 1 día sin completar tu 100%' : `Tienes ${dias.length} días sin completar tu 100%`}</p>
+                    <p class="text-amber-800 text-[11px] mt-0.5">Días laborables según tu Roster de las últimas ${SEMANAS_RESUMEN_100} semanas (hoy no cuenta).</p>
+                    <ul id="dias100-lista" class="text-xs mt-2 space-y-0.5">${filas}</ul>
+                    ${extra > 0 ? `<button onclick="document.querySelectorAll('#dias100-lista .dia100-item').forEach(e => e.classList.remove('hidden')); this.remove();" class="mt-2 text-xs font-semibold text-amber-900 underline">Ver todos (${extra} más)</button>` : ''}
+                </div>
+            </div>
+        </div>`;
 }
 
 // ============================================================
