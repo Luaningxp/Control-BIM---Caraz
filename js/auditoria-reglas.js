@@ -446,7 +446,7 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
     colsProt.filter(c => c.sufijo <= cfg.sufijos_max).forEach(c => {
         const link = colsLink.find(n => n.sufijo === c.sufijo);
         if (!link) { protocoloResumen.sinPar.push(c.col); return; }
-        const r = revisarCorrelacion({ cod: c, nom: link }, filas, protocolo, { clave: (s) => s, valor: (s) => s });
+        const r = revisarProtocolo({ cod: c, nom: link }, filas, protocolo);
         r.colA = c.col; r.colB = link.col;
         protocoloResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { protocoloResumen[k] += r[k]; });
@@ -481,6 +481,38 @@ function revisarCorrelacion(par, filas, alertas, norma = { clave: normCodigo, va
         r.inconsistentes += n; r.codigos++;
         const orden = [...g.values()].sort((a, b) => b.n - a.n);
         alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: kc, nombres: orden.map(x => ({ nombre: x.texto, n: x.n })) });
+    });
+    return r;
+}
+
+/**
+ * Consistencia protocolo → link de calidad (solo alerta). Se revisan los elementos con protocolo.
+ * Comparación exacta (solo se quitan espacios de los extremos). Link vacío, n/a, N/C o No aplica = "(sin link)".
+ * Inconsistente: todo elemento con protocolo y sin link, y todos los elementos con link de un protocolo
+ * que aparece con 2 o más links distintos. Agrega a `alertas` los protocolos con algún problema.
+ */
+function revisarProtocolo(par, filas, alertas) {
+    const grupos = new Map();   // protocolo -> { links: Map(link -> n), sin: n }
+    filas.forEach(f => {
+        const pr = String(f[par.cod.idx] || '').trim(), ln = String(f[par.nom.idx] || '').trim();
+        if (!pr || tipoEspecial(pr)) return;
+        if (!grupos.has(pr)) grupos.set(pr, { links: new Map(), sin: 0 });
+        const g = grupos.get(pr);
+        if (!ln || tipoEspecial(ln)) g.sin++;
+        else g.links.set(ln, (g.links.get(ln) || 0) + 1);
+    });
+    const r = { sufijo: par.cod.sufijo, total: 0, concordantes: 0, inconsistentes: 0, codigos: 0 };
+    grupos.forEach((g, pr) => {
+        const conLink = [...g.links.values()].reduce((a, n) => a + n, 0);
+        r.total += conLink + g.sin;
+        const varios = g.links.size > 1;
+        if (varios) r.inconsistentes += conLink; else r.concordantes += conLink;
+        r.inconsistentes += g.sin;
+        if (!varios && !g.sin) return;
+        r.codigos++;
+        const orden = [...g.links.entries()].sort((a, b) => b[1] - a[1]).map(([nombre, n]) => ({ nombre, n }));
+        if (g.sin) orden.push({ nombre: '(sin link)', n: g.sin, sin: true });
+        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: pr, nombres: orden });
     });
     return r;
 }
