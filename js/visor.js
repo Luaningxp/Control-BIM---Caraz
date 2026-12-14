@@ -121,7 +121,7 @@ function audVacia() {
         grupos: Array(AUD_MAX_GRUPOS).fill(''),   // agrupar tablas por (hasta 5 niveles, en cascada)
         ordenGrupos: 'nombre',     // nombre | n | area | longitud | volumen
         ordenCols: [],             // [{ k, dir }] criterios de orden del Detalle (Shift+clic suma)
-        plegados: new Set(),       // rutas de grupos plegados (por defecto desplegados)
+        desplegados: new Set(),    // rutas de grupos desplegados (por defecto todos plegados)
         decimales: leerDecimales(), // decimales que se MUESTRAN (el cálculo usa el valor real)
         filtros: [],               // condiciones [{ p, op, valores:Set, texto, desde, hasta, buscar }]
         logica: 'y',               // y = cumplir todas · o = cualquiera
@@ -361,7 +361,58 @@ function htmlFiltros(claves, a = d.aud, clave = 'aud', titulo = '2 · Filtros') 
         </div>`;
 }
 
-function dibujarAudFiltros() {
+// ---------------------------------------------------------------------
+// Scroll estable (2026-12-11): al redibujar un panel (filtros, coloreado,
+// tablas, árbol...) se conserva el scroll de TODAS las cajas con scroll del
+// visor: las fijas (paneles, pestañas) y las internas que se vuelven a crear
+// (lista de valores de un filtro, tabla...). Clave de cada caja = id propio o
+// id del contenedor más cercano + posición entre sus cajas con scroll.
+// Una función de dibujo puede devolver SCROLL_ARRIBA para no restaurar.
+// ---------------------------------------------------------------------
+const SEL_SCROLL = '.overflow-auto, .overflow-y-auto, .overflow-x-auto, .vz-scroll, .vz-tab';
+const SCROLL_ARRIBA = Symbol('scroll-arriba');
+function clavesScroll() {
+    const mapa = new Map();
+    if (!raiz) return mapa;
+    const cuenta = new Map();
+    raiz.querySelectorAll(SEL_SCROLL).forEach(e => {
+        let k;
+        if (e.id) k = `#${e.id}`;
+        else {
+            const pad = e.parentElement?.closest('[id]');
+            const base = pad ? pad.id : '';
+            const lado = e.dataset.lado && e.dataset.k ? `${e.dataset.lado}:${e.dataset.k}` : '';
+            if (lado) k = `${base}>${lado}`;
+            else { const i = cuenta.get(base) || 0; cuenta.set(base, i + 1); k = `${base}>${i}`; }
+        }
+        mapa.set(k, e);
+    });
+    return mapa;
+}
+function conservarScroll(fn) {
+    if (!raiz) return fn();
+    const antes = [];
+    clavesScroll().forEach((e, k) => { if (e.scrollTop || e.scrollLeft) antes.push([k, e.scrollTop, e.scrollLeft]); });
+    const r = fn();
+    if (r === SCROLL_ARRIBA || !antes.length || !raiz) return r;
+    const ahora = clavesScroll();
+    antes.forEach(([k, t, l]) => { const e = ahora.get(k); if (e) { if (e.scrollTop !== t) e.scrollTop = t; if (e.scrollLeft !== l) e.scrollLeft = l; } });
+    return r;
+}
+
+function dibujarAudFiltros() { return conservarScroll(dibujarAudFiltrosBase); }
+function dibujarAuditoria() { return conservarScroll(dibujarAuditoriaBase); }
+function dibujarAudValores() { return conservarScroll(dibujarAudValoresBase); }
+function dibujarAudTabla() { return conservarScroll(dibujarAudTablaBase); }
+function dibujarConsistencia() { return conservarScroll(dibujarConsistenciaBase); }
+function dibujarClash() { return conservarScroll(dibujarClashBase); }
+function dibujarClashResultados() { return conservarScroll(dibujarClashResultadosBase); }
+function dibujarNube() { return conservarScroll(dibujarNubeBase); }
+function dibujarArbol() { return conservarScroll(dibujarArbolBase); }
+function dibujarPanel() { return conservarScroll(dibujarPanelBase); }
+function dibujarMeta() { return conservarScroll(dibujarMetaBase); }
+
+function dibujarAudFiltrosBase() {
     const c = raiz?.querySelector('#vz-aud-filtros');
     if (c) c.innerHTML = htmlFiltros(clavesParametros(modelosAud()));
 }
@@ -524,7 +575,7 @@ function puedeEditarPlantilla(p) {
     return !!p && !state.isVisitante && (state.isAdmin || (p.creado_por && p.creado_por === state.currentUser?.id));
 }
 
-function dibujarAuditoria() {
+function dibujarAuditoriaBase() {
     const cont = raiz?.querySelector('#vz-aud');
     if (!cont) return;
     const a = d.aud;
@@ -787,6 +838,7 @@ function htmlTablaAud() {
     const sw = (hex) => `<span class="inline-block w-3 h-3 rounded-sm align-middle" style="background:${hex}"></span>`;
     const cab = `<div class="flex flex-wrap items-center gap-2 mb-2">
         <span class="text-slate-500 flex-1">${tot.n.toLocaleString('es-PE')} elemento(s) coloreado(s) y visible(s) · ${valores.length} ${a.modo === 'rangos' ? 'rango(s)' : 'valor(es)'}</span>
+        ${niveles.length ? `<button type="button" data-acc="aud-desplegar-todo" class="px-2 py-1 border border-slate-300 rounded hover:bg-slate-50" title="Desplegar todos los grupos"><i class="fa-solid fa-angles-down"></i></button><button type="button" data-acc="aud-plegar-todo" class="px-2 py-1 border border-slate-300 rounded hover:bg-slate-50" title="Plegar todos los grupos"><i class="fa-solid fa-angles-up"></i></button>` : ''}
         <button type="button" data-acc="aud-csv" data-k="detalle" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV detalle</button>
         <button type="button" data-acc="aud-csv" data-k="resumen" class="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-50" ${tot.n ? '' : 'disabled'}><i class="fa-solid fa-file-csv"></i> CSV resumen</button>
     </div>${filtrosListos().length ? `<div class="mb-2 px-2 py-1 rounded flex flex-wrap items-center gap-2" style="background: var(--accent-ring, #fef3c7);"><i class="fa-solid fa-filter"></i> <span class="flex-1">${filtrosListos().map(f => escapeHtml(textoFiltro(f))).join(a.logica === 'o' ? ' <b>O</b> ' : ' · ')}</span><button type="button" data-acc="aud-f-limpiar" class="text-sky-700 hover:underline">Quitar filtros</button></div>` : ''}${htmlAgrupar(clavesParametros(modelosAud()))}`;
@@ -802,7 +854,7 @@ function htmlTablaAud() {
         return `<td class="px-1.5 text-right tabular-nums" ${ayuda ? `title="${escapeHtml(ayuda)}"` : ''}>${fmtMet(val)}</td>`;
     }).join('');
     const filaGrupo = (g, ancho, extraTd = '') => {
-        const plegado = a.plegados.has(g.ruta);
+        const plegado = !a.desplegados.has(g.ruta);
         return `<tr class="cursor-pointer font-semibold" style="background: var(--bg-soft, #f6f3ec);" data-acc="aud-plegar" data-g="${escapeHtml(g.ruta)}" title="Clic para ${plegado ? 'desplegar' : 'plegar'}">
             <td colspan="${ancho}" class="px-1.5 py-1" style="padding-left:${0.4 + g.nivel * 1.1}rem"><i class="fa-solid ${plegado ? 'fa-caret-right' : 'fa-caret-down'} w-3 text-slate-400"></i> <span class="text-slate-500 font-normal">${escapeHtml(nombreGrupo(niveles[g.nivel]))}:</span> ${escapeHtml(g.etiqueta)} <span class="text-slate-400 font-normal">(${g.tot.n.toLocaleString('es-PE')})</span></td>
             ${extraTd}${celdasMet(g.tot)}</tr>`;
@@ -818,7 +870,7 @@ function htmlTablaAud() {
         if (niveles.length) {
             const pintarGrupos = (gs) => gs.forEach(g => {
                 cuerpo += filaGrupo(g, 1, `<td class="px-1.5 text-right tabular-nums">${g.tot.n.toLocaleString('es-PE')}</td>`);
-                if (a.plegados.has(g.ruta)) return;
+                if (!a.desplegados.has(g.ruta)) return;
                 if (g.hijos) pintarGrupos(g.hijos); else cuerpo += filasValor(g.filas, g.nivel + 1);
             });
             pintarGrupos(agruparFilas(filas, niveles));
@@ -857,9 +909,9 @@ function htmlTablaAud() {
     let cuerpo = '', mostradas = 0, quedan = 0;
     if (niveles.length) {
         const pintarGrupos = (gs) => gs.forEach(g => {
-            if (mostradas >= a.filas) { if (!a.plegados.has(g.ruta)) quedan += g.tot.n; return; }
+            if (mostradas >= a.filas) { if (a.desplegados.has(g.ruta)) quedan += g.tot.n; return; }
             cuerpo += filaGrupo(g, ancho);
-            if (a.plegados.has(g.ruta)) return;
+            if (!a.desplegados.has(g.ruta)) return;
             if (g.hijos) return pintarGrupos(g.hijos);
             const lote = g.filas.slice(0, a.filas - mostradas);
             lote.forEach(el => { cuerpo += filaEl(el); });
@@ -880,11 +932,11 @@ function htmlTablaAud() {
     </div>${avisoMet}`;
 }
 
-function dibujarAudValores() {
+function dibujarAudValoresBase() {
     const c = raiz?.querySelector('#vz-aud-valores');
     if (c) c.innerHTML = htmlValoresAud();
 }
-function dibujarAudTabla() {
+function dibujarAudTablaBase() {
     const c = raiz?.querySelector('#vz-aud-tabla');
     if (!c) return;
     if (!d.aud.abierta) { c.innerHTML = '<p class="text-slate-400 p-2">Activa la <b>Auditoría</b> (panel derecho) para ver aquí el detalle y el resumen con metrados.</p>'; return; }
@@ -1000,7 +1052,7 @@ async function cargarPlantillas() {
         if (a.plantillaSel && !a.plantillas.some(p => String(p.id) === a.plantillaSel)) a.plantillaSel = '';
     }
     const c = raiz?.querySelector('#vz-aud-plantillas');
-    if (c) c.innerHTML = htmlPlantillas();
+    if (c) conservarScroll(() => { c.innerHTML = htmlPlantillas(); });
 }
 
 function htmlPlantillas() {
@@ -1084,7 +1136,7 @@ function aplicarPlantilla(p) {
     a.grupos = Array.from({ length: AUD_MAX_GRUPOS }, (_, i) => gr[i] || '');
     a.ordenGrupos = ['nombre', 'n', 'area', 'longitud', 'volumen'].includes(c.orden_grupos) ? c.orden_grupos : 'nombre';
     a.ordenCols = Array.isArray(c.orden) ? c.orden.filter(x => x && typeof x.k === 'string').map(x => ({ k: x.k, dir: x.dir < 0 ? -1 : 1 })) : [];
-    a.plegados = new Set();
+    a.desplegados = new Set();
     if (Number.isInteger(c.decimales) && c.decimales >= 0 && c.decimales <= 6) a.decimales = c.decimales;
     a.filtros = (Array.isArray(c.filtros) ? c.filtros : []).filter(f => f && typeof f.p === 'string').slice(0, AUD_MAX_FILTROS)
         .map(f => ({ ...nuevoFiltro(), p: f.p, op: AUD_OPS[f.op] ? f.op : 'en', valores: new Set(Array.isArray(f.valores) ? f.valores.map(String) : []), texto: f.texto ?? '', desde: f.desde ?? '', hasta: f.hasta ?? '' }));
@@ -1174,7 +1226,15 @@ function clicAuditoria(acc, b, ev) {
             return filtrosCambiados({}, k);
         }
     }
-    if (acc === 'aud-plegar') { const g = b.dataset.g; a.plegados.has(g) ? a.plegados.delete(g) : a.plegados.add(g); return dibujarAudTabla(); }
+    if (acc === 'aud-plegar-todo') { a.desplegados = new Set(); return dibujarAudTabla(); }
+    if (acc === 'aud-desplegar-todo') {
+        const todas = new Set();
+        const rec = (gs) => gs.forEach(g => { todas.add(g.ruta); if (g.hijos) rec(g.hijos); });
+        rec(agruparFilas(filasAud(), nivelesGrupo()));
+        a.desplegados = todas;
+        return dibujarAudTabla();
+    }
+    if (acc === 'aud-plegar') { const g = b.dataset.g; a.desplegados.has(g) ? a.desplegados.delete(g) : a.desplegados.add(g); return dibujarAudTabla(); }
     if (acc === 'aud-orden-quitar') { a.ordenCols = []; return dibujarAudTabla(); }
     if (acc === 'aud-orden') {
         // clic: asc -> desc -> sin orden; Shift+clic: agrega o cambia un criterio más
@@ -1229,7 +1289,7 @@ function clicAuditoria(acc, b, ev) {
         c.querySelector('#vz-aud-nombre')?.focus();
         return;
     }
-    if (acc === 'aud-guardar-cancelar') { a.guardandoComo = false; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); return; }
+    if (acc === 'aud-guardar-cancelar') { a.guardandoComo = false; conservarScroll(() => { raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); }); return; }
     if (acc === 'aud-guardar-nueva') return guardarPlantillaNueva(raiz.querySelector('#vz-aud-nombre')?.value);
 }
 
@@ -1289,7 +1349,7 @@ function cambioAuditoria(t) {
         a.grupos[i] = t.value;
         // vaciar un nivel quita los de abajo; un parámetro no se repite en niveles posteriores
         for (let j = i + 1; j < AUD_MAX_GRUPOS; j++) if (!a.grupos[j - 1] || a.grupos.slice(0, j).includes(a.grupos[j])) a.grupos[j] = '';
-        a.plegados = new Set(); a.filas = AUD_MAX_FILAS;
+        a.desplegados = new Set(); a.filas = AUD_MAX_FILAS;
         dibujarAudTabla(); return true;
     }
     if ([...t.classList].some(c => c.startsWith('vz-aud-f-')) && !t.classList.contains('vz-aud-f-buscar')) {
@@ -1309,7 +1369,7 @@ function cambioAuditoria(t) {
         dibujarAudTabla(); return true;
     }
     if (t.id === 'vz-aud-og') { a.ordenGrupos = t.value; dibujarAudTabla(); return true; }
-    if (t.id === 'vz-aud-plantilla') { a.plantillaSel = t.value; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); return true; }
+    if (t.id === 'vz-aud-plantilla') { a.plantillaSel = t.value; conservarScroll(() => { raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); }); return true; }
     return false;
 }
 
@@ -1691,7 +1751,7 @@ function htmlConsistencia() {
     return cab + bloques;
 }
 
-function dibujarConsistencia() {
+function dibujarConsistenciaBase() {
     const c = raiz?.querySelector('#vz-cons');
     if (!c) return;
     const caja = c.querySelector('.vz-scroll');
@@ -1782,7 +1842,7 @@ function htmlConjunto(cj, k) {
         ${htmlFiltros(claves, cj, k, `Filtros ${k}`)}`;
 }
 
-function dibujarClash() {
+function dibujarClashBase() {
     const cont = raiz?.querySelector('#vz-clash');
     if (!cont) return;
     const c = d.clash;
@@ -1903,7 +1963,7 @@ function htmlClashResultados() {
     </div>`;
 }
 
-function dibujarClashResultados() {
+function dibujarClashResultadosBase() {
     const c = raiz?.querySelector('#vz-cl-resultados');
     if (!c) return;
     if (!d.clash.abierta) { c.innerHTML = '<p class="text-slate-400 p-2">Activa <b>Choques</b> (panel derecho) y pulsa Buscar: los resultados aparecen aquí.</p>'; return; }
@@ -2298,7 +2358,7 @@ function abrirNube() {
     mostrarPestana('izq', 'nube', { abrir: true });
 }
 
-function dibujarNube() {
+function dibujarNubeBase() {
     const cont = raiz?.querySelector('#vz-nube');
     if (!cont) return;
     const n = d.nube;
@@ -3307,7 +3367,7 @@ function estadoCasilla(els) {
 // ---------------------------------------------------------------------
 // Árbol
 // ---------------------------------------------------------------------
-function dibujarArbol() {
+function dibujarArbolBase() {
     const cont = raiz?.querySelector('#vz-arbol');
     if (!cont) return;
     const sc = cont.scrollTop;
@@ -3315,7 +3375,7 @@ function dibujarArbol() {
         cont.innerHTML = '<p class="text-slate-400 p-2">Sin modelos abiertos.</p>';
         return;
     }
-    if (d.busqueda.trim()) { cont.innerHTML = htmlBusqueda(); cont.scrollTop = 0; return; }
+    if (d.busqueda.trim()) { cont.innerHTML = htmlBusqueda(); cont.scrollTop = 0; return SCROLL_ARRIBA; }
 
     const fila = (nivelSangria, clave, texto, n, opc = {}) => {
         const abierto = d.abiertos.has(clave);
@@ -3544,7 +3604,7 @@ function irAInicio() {
 // ---------------------------------------------------------------------
 // Panel de propiedades
 // ---------------------------------------------------------------------
-function dibujarPanel() {
+function dibujarPanelBase() {
     const cont = raiz?.querySelector('#vz-panel');
     if (!cont) return;
     if (d.sel.length > 1) {
@@ -3615,7 +3675,7 @@ function fechaLegible(s) {
     return f.toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' });
 }
 
-function dibujarMeta() {
+function dibujarMetaBase() {
     const cont = raiz?.querySelector('#vz-meta');
     if (!cont) return;
     if (!d.modelos.length) { cont.classList.add('hidden'); return; }
@@ -3799,7 +3859,7 @@ function conectarEventos() {
     });
     raiz.querySelector('#vz-aud').addEventListener('keydown', e => {
         if (e.target.id === 'vz-aud-nombre' && e.key === 'Enter') { e.preventDefault(); guardarPlantillaNueva(e.target.value); }
-        if (e.target.id === 'vz-aud-nombre' && e.key === 'Escape') { d.aud.guardandoComo = false; raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); }
+        if (e.target.id === 'vz-aud-nombre' && e.key === 'Escape') { d.aud.guardandoComo = false; conservarScroll(() => { raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); }); }
     });
     raiz.querySelector('#vz-arbol').addEventListener('dblclick', e => {
         const filaEl = e.target.closest('[data-el]');
