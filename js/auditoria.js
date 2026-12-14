@@ -1019,9 +1019,9 @@ const CONSIST = {
         titulo: 'Consistencia protocolo → link de calidad',
         datos: () => [aud.gest?.protocolo || [], aud.gest?.protocoloResumen],
         par: (x) => `${x.colA} → ${x.colB}`,
-        colA: 'Protocolo', colB: 'Link de calidad', grupos: 'protocolo(s) con más de un link', thGrupos: 'Protocolos con +1 link',
-        cuenta: 'con protocolo y link de calidad', archivo: 'consistencia_protocolo_link',
-        regla: 'Un mismo protocolo debería tener siempre el mismo link de calidad. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
+        colA: 'Protocolo', colB: 'Link de calidad', grupos: 'protocolo(s) sin link o con más de un link', thGrupos: 'Protocolos con problema',
+        cuenta: 'con protocolo', archivo: 'consistencia_protocolo_link',
+        regla: 'Todo elemento con protocolo debe tener link de calidad, y un mismo protocolo siempre el mismo link. Sin link (vacío, n/a, N/C o No aplica) = inconsistente. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
     }
 };
 window.audVerCorrelacion = (on) => {
@@ -1076,14 +1076,14 @@ function htmlAlertaCorrelacion() {
             <p class="text-[10px] text-slate-600 mb-2">Solo es una alerta de llenado: no afecta el %. ${d.regla}</p>
             <table class="mb-3 text-[11px]"><thead><tr class="text-slate-500"><th class="text-left pr-4">Par</th><th class="text-right pr-4">Elementos</th><th class="text-right pr-4">Concordante</th><th class="text-right pr-4">Inconsistente</th><th class="text-right">${d.thGrupos}</th></tr></thead>
                 <tbody>${r.porSufijo.map(x => `<tr class="border-t"><td class="pr-4">${escapeHtml(d.par(x))}</td><td class="text-right pr-4">${nTxt(x.total)}</td><td class="text-right pr-4 text-emerald-700">${pctCorr(x.concordantes, x.total)} (${nTxt(x.concordantes)})</td><td class="text-right pr-4 ${x.inconsistentes ? 'text-red-700 font-semibold' : ''}">${pctCorr(x.inconsistentes, x.total)} (${nTxt(x.inconsistentes)})</td><td class="text-right">${nTxt(x.codigos)}</td></tr>`).join('')}</tbody></table>
-            <div class="overflow-y-auto" style="max-height:15rem">${al.map(a => `<p class="py-1 border-t border-orange-200" style="overflow-wrap:anywhere"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
+            <div class="overflow-y-auto" style="max-height:15rem">${al.map(a => `<p class="py-1 border-t border-orange-200" style="overflow-wrap:anywhere"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${x.sin || i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
         </div>`;
 }
 window.audDescargarCorrelacion = (k = 'partida') => {
     const d = CONSIST[k], [al] = d.datos();
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const filas = [[d.colA, 'Sufijo', d.colB, 'Elementos', 'Más repetido'].map(q).join(',')];
-    al.forEach(a => a.nombres.forEach((x, i) => filas.push([a.codigo, a.sufijo || '', x.nombre, x.n, i === 0 ? 'sí' : 'no'].map(q).join(','))));
+    al.forEach(a => a.nombres.forEach((x, i) => filas.push([a.codigo, a.sufijo || '', x.nombre, x.n, i === 0 && !x.sin ? 'sí' : 'no'].map(q).join(','))));
     const blob = new Blob(['﻿' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = `${d.archivo}_${aud.modelo || 'modelo'}.csv`;
