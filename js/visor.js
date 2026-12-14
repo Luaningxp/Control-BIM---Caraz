@@ -629,7 +629,7 @@ function dibujarAuditoriaBase() {
                 <div>
                     <div class="font-semibold mb-1">7 · Consistencia <span class="font-normal text-slate-400">(solo alerta, resultado en la pestaña de abajo)</span></div>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-cod" ${a.cons.cod ? 'checked' : ''}> Código ↔ nombre de partida</label>
-                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-prot" ${a.cons.prot ? 'checked' : ''}> Protocolo → link de calidad</label>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-prot" ${a.cons.prot ? 'checked' : ''}> Protocolo ↔ link de calidad</label>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-wbs" ${a.cons.wbs ? 'checked' : ''}> Código WBS → actividad</label>
                     <label class="flex items-center gap-1 py-0.5">Alcance
                         <select id="vz-cons-alcance" class="inp text-xs" style="width:auto">
@@ -1642,8 +1642,9 @@ function limpiarVistaChoque(redibujar = false) {
 // (js/auditoria-reglas.js, solo alerta):
 //  - Código ↔ nombre de partida, por sufijo: un código (normalizado 1.2 =
 //    01.02) con más de un nombre (sin tildes ni mayúsculas) es inconsistente.
-//  - Protocolo → link de calidad, por sufijo: un protocolo con más de un link
-//    es inconsistente (comparación exacta, solo se quitan espacios extremos).
+//  - Protocolo ↔ link de calidad, por sufijo: un protocolo con más de un link,
+//    protocolo sin link, link sin protocolo (sin valor = vacío, n/a o N/C) y
+//    cualquier "No aplica" son inconsistentes (comparación exacta).
 //  - Columnas con o sin prefijo CSII_ (CSII_COD_PARTIDA_1 o COD_PARTIDA_1).
 //  - Se revisan los modelos y filtros de Auditoría (pasos 1 y 2). Alcance: por
 //    modelo (defecto, como Auditoría de modelos) o conjunta (todos los modelos).
@@ -1652,7 +1653,7 @@ function limpiarVistaChoque(redibujar = false) {
 // =====================================================================
 const CONS_TIPOS = {
     cod: { a: 'COD_PARTIDA', b: 'NOMBRE_PARTIDA', clave: normCodigo, valor: normNombre, titulo: 'Código ↔ nombre de partida', ta: 'Código', tb: 'Nombre' },
-    prot: { a: 'PROTOCOLO', b: 'LINK_CALIDAD', clave: (s) => s, valor: (s) => s, titulo: 'Protocolo → link de calidad', ta: 'Protocolo', tb: 'Link' },
+    prot: { a: 'PROTOCOLO', b: 'LINK_CALIDAD', clave: (s) => s, valor: (s) => s, titulo: 'Protocolo ↔ link de calidad', ta: 'Protocolo', tb: 'Link' },
     wbs: { a: 'CODIGO_WBS', b: 'ACTIVIDAD', clave: (s) => s.trim().replace(/\s+/g, ' ').toUpperCase(), valor: normNombre, titulo: 'Código WBS → actividad', ta: 'Código WBS', tb: 'Actividad' }
 };
 const CONS_COLOR = { ok: '#16a34a', mayoria: '#f59e0b', otro: '#dc2626' };
@@ -1682,24 +1683,40 @@ function calcularConsistencia() {
             const pares = [...colsA.keys()].sort((x, y) => x - y).filter(s => colsB.has(s)).map(s => {
                 const ka = colsA.get(s), kb = colsB.get(s);
                 const mapa = new Map();   // clave -> Map(valor -> { n, texto, els, modelos })
+                // Protocolo ↔ link (PR #101): sin valor = vacío, n/a o N/C; "No aplica" = valor incorrecto.
+                const esProt = tipo === 'prot';
+                const clase = (v) => { const t = tipoEspecial(v); return !v ? 'vacio' : (t === 'noaplica' ? 'noaplica' : (t ? 'vacio' : 'valor')); };
                 els.forEach(el => {
                     const p = el.obj.userData?.params || {};
                     const va = textoValor(p[ka]).trim(), vb = textoValor(p[kb]).trim();
-                    if (!va || !vb || tipoEspecial(va) || tipoEspecial(vb)) return;
-                    const kc = T0.clave(va), kv = T0.valor(vb);
+                    let kc, kv, texto = vb, malo = false;
+                    if (esProt) {
+                        const ca = clase(va), cb = clase(vb);
+                        if (ca === 'vacio' && cb === 'vacio') return;
+                        kc = ca === 'valor' ? va : (ca === 'noaplica' ? '(No aplica)' : '(sin protocolo)');
+                        texto = cb === 'valor' ? vb : (cb === 'noaplica' ? '(No aplica)' : '(sin link)');
+                        malo = ca !== 'valor' || cb !== 'valor';
+                        kv = (malo ? '\u0000' : '') + texto;
+                    } else {
+                        if (!va || !vb || tipoEspecial(va) || tipoEspecial(vb)) return;
+                        kc = T0.clave(va); kv = T0.valor(vb);
+                    }
                     if (!mapa.has(kc)) mapa.set(kc, new Map());
                     const gv = mapa.get(kc);
-                    if (!gv.has(kv)) gv.set(kv, { n: 0, texto: vb, els: [], modelos: new Set() });
+                    if (!gv.has(kv)) gv.set(kv, { n: 0, texto, els: [], modelos: new Set(), malo });
                     const x = gv.get(kv); x.n++; x.els.push(el); x.modelos.add(el.modelo.archivo);
                 });
                 const r = { sufijo: s, colA: ka, colB: kb, total: 0, concordantes: 0, inconsistentes: 0, alertas: [] };
                 mapa.forEach((gv, kc) => {
-                    const vals = [...gv.values()].sort((x, y) => y.n - x.n);
+                    const todos = [...gv.values()];
+                    const buenos = todos.filter(x => !x.malo).sort((x, y) => y.n - x.n), malos = todos.filter(x => x.malo).sort((x, y) => y.n - x.n);
+                    const vals = [...buenos, ...malos];
                     const n = vals.reduce((t, x) => t + x.n, 0);
                     r.total += n;
-                    if (vals.length < 2) { r.concordantes += n; vals[0].els.forEach(el => marcar(el, 'ok')); return; }
-                    r.inconsistentes += n;
-                    vals.forEach((x, i) => { x.mayoria = i === 0; x.els.forEach(el => marcar(el, i === 0 ? 'mayoria' : 'otro')); });
+                    if (!malos.length && buenos.length < 2) { r.concordantes += n; buenos[0].els.forEach(el => marcar(el, 'ok')); return; }
+                    if (buenos.length === 1) { r.concordantes += buenos[0].n; buenos[0].mayoria = true; buenos[0].els.forEach(el => marcar(el, 'ok')); }
+                    else buenos.forEach((x, i) => { r.inconsistentes += x.n; x.mayoria = i === 0; x.els.forEach(el => marcar(el, i === 0 ? 'mayoria' : 'otro')); });
+                    malos.forEach(x => { r.inconsistentes += x.n; x.mayoria = false; x.els.forEach(el => marcar(el, 'otro')); });
                     r.alertas.push({ clave: kc, n, valores: vals });
                 });
                 r.alertas.sort((x, y) => y.n - x.n || String(x.clave).localeCompare(String(y.clave), 'es', { numeric: true }));
@@ -1715,7 +1732,7 @@ function calcularConsistencia() {
 function htmlConsistencia() {
     const a = d.aud;
     if (!a.abierta) return '<p class="text-slate-400 p-2">Activa la <b>Auditoría</b> (panel derecho) y marca en "7 · Consistencia" qué revisar.</p>';
-    if (!a.cons.cod && !a.cons.prot && !a.cons.wbs) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida, protocolo → link de calidad o código WBS → actividad.</p>';
+    if (!a.cons.cod && !a.cons.prot && !a.cons.wbs) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida, protocolo ↔ link de calidad o código WBS → actividad.</p>';
     if (!a.consRes) calcularConsistencia();
     const pct = (x, t) => t ? `${(x * 100 / t).toLocaleString('es-PE', { maximumFractionDigits: 1 })} %` : '—';
     const viendo = d.clashVista?.origen === 'cons';
@@ -1745,7 +1762,7 @@ function htmlConsistencia() {
                 <div class="flex flex-wrap items-center gap-2 mb-1"><b>${escapeHtml(g.nombre)}</b>
                     <span class="${ok ? 'text-green-700' : 'text-orange-700'}">${!tot.t ? 'Sin datos para comparar' : ok ? `${pct(tot.c, tot.t)} concordante` : `${pct(tot.i, tot.t)} inconsistente (${tot.i.toLocaleString('es-PE')} de ${tot.t.toLocaleString('es-PE')} elementos)`}</span></div>
                 ${tot.t ? `<div class="h-2 rounded overflow-hidden flex mb-1" style="background:#e2e8f0"><div style="width:${tot.c * 100 / tot.t}%; background:${CONS_COLOR.ok}"></div><div style="width:${tot.i * 100 / tot.t}%; background:${CONS_COLOR.mayoria}"></div></div>` : ''}
-                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)} ↔ ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) con varios valores</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
+                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)} ↔ ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) ${tipo === 'prot' ? 'con problema' : 'con varios valores'}</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
                 ${filas ? `<div class="overflow-auto vz-scroll"><table class="w-full"><thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="text-left text-slate-500 border-b border-slate-200">
                     <th class="px-1.5 py-1">Columna</th><th class="px-1.5 py-1">${T0.ta}</th><th class="px-1.5 py-1">${T0.tb}s distintos</th><th class="px-1.5 py-1 text-right">Elem.</th></tr></thead><tbody>${filas}</tbody></table></div>` : ''}
             </div>`;
