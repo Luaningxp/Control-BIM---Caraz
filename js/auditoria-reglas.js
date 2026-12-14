@@ -504,33 +504,42 @@ function revisarCorrelacion(par, filas, alertas, norma = { clave: normCodigo, va
 }
 
 /**
- * Consistencia protocolo → link de calidad (solo alerta). Se revisan los elementos con protocolo.
- * Comparación exacta (solo se quitan espacios de los extremos). Link vacío, n/a, N/C o No aplica = "(sin link)".
- * Inconsistente: todo elemento con protocolo y sin link, y todos los elementos con link de un protocolo
- * que aparece con 2 o más links distintos. Agrega a `alertas` los protocolos con algún problema.
+ * Consistencia protocolo ↔ link de calidad (solo alerta). Comparación exacta (solo se quitan espacios de los extremos).
+ * Sin valor = vacío, n/a o N/C. "No aplica" es un valor incorrecto: el elemento siempre es inconsistente.
+ * Inconsistente: protocolo con valor y link sin valor, link con valor y protocolo sin valor, cualquier "No aplica",
+ * y todos los elementos de un protocolo que aparece con 2 o más links distintos.
+ * Fuera de la revisión: protocolo y link sin valor los dos. Agrega a `alertas` los protocolos con algún problema.
  */
 function revisarProtocolo(par, filas, alertas) {
-    const grupos = new Map();   // protocolo -> { links: Map(link -> n), sin: n }
+    const clase = (v) => { const t = tipoEspecial(v); return !v ? 'vacio' : (t === 'noaplica' ? 'noaplica' : (t ? 'vacio' : 'valor')); };
+    const etiqueta = { vacio: null, noaplica: '(No aplica)' };
+    const grupos = new Map();   // clave de protocolo -> { links: Map(link -> n), malos: Map(etiqueta -> n), malo: bool }
     filas.forEach(f => {
         const pr = String(f[par.cod.idx] || '').trim(), ln = String(f[par.nom.idx] || '').trim();
-        if (!pr || tipoEspecial(pr)) return;
-        if (!grupos.has(pr)) grupos.set(pr, { links: new Map(), sin: 0 });
-        const g = grupos.get(pr);
-        if (!ln || tipoEspecial(ln)) g.sin++;
-        else g.links.set(ln, (g.links.get(ln) || 0) + 1);
+        const cp = clase(pr), cl = clase(ln);
+        if (cp === 'vacio' && cl === 'vacio') return;
+        const clave = cp === 'valor' ? pr : (cp === 'noaplica' ? '(No aplica)' : '(sin protocolo)');
+        if (!grupos.has(clave)) grupos.set(clave, { links: new Map(), malos: new Map(), malo: cp !== 'valor' });
+        const g = grupos.get(clave);
+        if (cp === 'valor' && cl === 'valor') g.links.set(ln, (g.links.get(ln) || 0) + 1);
+        else {
+            const et = cl === 'valor' ? ln : (cl === 'noaplica' ? '(No aplica)' : '(sin link)');
+            g.malos.set(et, (g.malos.get(et) || 0) + 1);
+        }
     });
     const r = { sufijo: par.cod.sufijo, total: 0, concordantes: 0, inconsistentes: 0, codigos: 0 };
-    grupos.forEach((g, pr) => {
+    grupos.forEach((g, clave) => {
         const conLink = [...g.links.values()].reduce((a, n) => a + n, 0);
-        r.total += conLink + g.sin;
+        const malos = [...g.malos.values()].reduce((a, n) => a + n, 0);
+        r.total += conLink + malos;
         const varios = g.links.size > 1;
         if (varios) r.inconsistentes += conLink; else r.concordantes += conLink;
-        r.inconsistentes += g.sin;
-        if (!varios && !g.sin) return;
+        r.inconsistentes += malos;
+        if (!varios && !malos) return;
         r.codigos++;
         const orden = [...g.links.entries()].sort((a, b) => b[1] - a[1]).map(([nombre, n]) => ({ nombre, n }));
-        if (g.sin) orden.push({ nombre: '(sin link)', n: g.sin, sin: true });
-        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: pr, nombres: orden });
+        [...g.malos.entries()].sort((a, b) => b[1] - a[1]).forEach(([nombre, n]) => orden.push({ nombre, n, sin: true }));
+        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: clave, nombres: orden });
     });
     return r;
 }
