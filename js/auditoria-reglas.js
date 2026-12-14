@@ -150,7 +150,7 @@ export const TEXTO_REGLA = {
     lista: 'está en la lista',
     numero: 'número mayor que 0',
     entero: 'entero de 1 en adelante',
-    uno: 'vale 1',
+    uno: '1 = Yes',
     fecha: 'fecha AAAA-MM-DD (año-mes-día)',
     url_acc: 'empieza con https://acc.autodesk',
     subcontrata: 'igual a la subcontrata auditada',
@@ -249,6 +249,23 @@ function valida(a, mm, d) {
     return d <= new Date(Date.UTC(a, mm, 0)).getUTCDate();
 }
 
+// Parámetros Sí/No de Revit (Yes = 1, No = 0): CSII_PLANIFICADO, CSII_EJECUTADO, CSII_LIBERADO, CSII_VALORIZADO y sus sufijos.
+const RE_SINO = /^(?:CSII_)?(?:VALORIZADO|PLANIFICADO|EJECUTADO|LIBERADO)(?:[_ ]\d{1,2})?$/i;
+export const esParamSiNo = (col) => RE_SINO.test(String(col || '').trim());
+/** 1 (Yes, Sí, Si, True o 1), 0 (No, False o 0) o null si es otro valor o vacío. */
+export function sino(v) {
+    const s = String(v == null ? '' : v).trim();
+    if (!s) return null;
+    const n = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (['YES', 'SI', 'TRUE', 'VERDADERO'].includes(n)) return 1;
+    if (['NO', 'FALSE', 'FALSO'].includes(n)) return 0;
+    const x = parseFloat(s.replace(',', '.'));
+    if (/^-?\d+([.,]\d+)?$/.test(s) && (x === 1 || x === 0)) return x;
+    return null;
+}
+/** Texto para mostrar un valor Sí/No: "Yes (1)", "No (0)" o el valor tal cual. */
+export const textoSiNo = (v) => { const b = sino(v); return b === 1 ? 'Yes (1)' : (b === 0 ? 'No (0)' : String(v == null ? '' : v).trim()); };
+
 /** ¿Cumple el valor la regla? Devuelve null si cumple o el motivo si no. */
 export function motivoFalla(regla, v, ctx) {
     const s = String(v == null ? '' : v).trim();
@@ -259,7 +276,7 @@ export function motivoFalla(regla, v, ctx) {
             : (ctx.formatoCodigo === 'estricto' ? 'formato inválido (debe ser 01.02.03)' : 'formato de código inválido');
         case 'texto3': return s.length >= 3 ? null : 'menos de 3 caracteres';
         case 'protocolo': return s.length > 3 ? null : 'protocolo inválido';
-        case 'uno': return (s === '1' || parseFloat(s.replace(',', '.')) === 1) ? null : `vale ${s} (debe ser 1)`;
+        case 'uno': { const b = sino(s); return b === 1 ? null : (b === 0 ? 'No (0)' : `vale ${s} (debe ser Yes = 1)`); }
         case 'fecha': return esFechaValida(s) ? null : 'fecha inválida (debe ser AAAA-MM-DD)';
         case 'url_acc': return /^https:\/\/acc\.autodesk/i.test(s) ? null : 'no es un enlace de ACC';
         case 'entero': return (/^\d+$/.test(s) && parseInt(s, 10) >= 1) ? null : 'no es un entero ≥ 1';

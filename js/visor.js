@@ -54,7 +54,7 @@
 import { state, supabaseClient } from './db.js';
 import { escapeHtml, toast, nombreFormateado } from './utils.js';
 import { colorTema } from './tema.js';
-import { normCodigo, normNombre, tipoEspecial } from './auditoria-reglas.js';
+import { normCodigo, normNombre, tipoEspecial, esParamSiNo, textoSiNo } from './auditoria-reglas.js';
 import { auditarDesdeVisor } from './auditoria.js';
 
 const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/';
@@ -200,6 +200,12 @@ function textoValor(x) {
     return String(x).trim();
 }
 
+/** Valor de un parámetro para mostrar: los Sí/No de Revit (1/0) como "Yes (1)" / "No (0)". */
+function textoParam(k, x) {
+    const s = textoValor(x);
+    return s && esParamSiNo(k) ? textoSiNo(s) : s;
+}
+
 function valorDe(el, p) {
     const u = el.obj.userData || {};
     let x;
@@ -208,7 +214,7 @@ function valorDe(el, p) {
     else if (p === '_tipo') x = u.tipo;
     else if (p === '_nivel') x = el.nivel;
     else x = u.params?.[p];
-    const s = textoValor(x);
+    const s = p.startsWith('_') ? textoValor(x) : textoParam(p, x);
     return s === '' ? AUD_VACIO : s;
 }
 
@@ -728,7 +734,7 @@ function valorCol(el, k) {
     if (k === '_id') return textoValor(u.id);
     if (k === 'area' || k === 'longitud' || k === 'volumen') return metradosDe(el)[k];
     if (AUD_ESPECIALES[k]) { const s = valorDe(el, k); return s === AUD_VACIO ? '' : s; }
-    if (k.startsWith('p:')) return textoValor(u.params?.[k.slice(2)]);
+    if (k.startsWith('p:')) return textoParam(k.slice(2), u.params?.[k.slice(2)]);
     return '';
 }
 
@@ -904,7 +910,7 @@ function htmlTablaAud() {
             <td class="px-1.5" style="padding-left:${0.4 + niveles.length * 1.1}rem">${sw(el.audGrupo.hex)}</td>
             ${varios ? td(el.modelo.archivo, 'whitespace-nowrap') : ''}${td(u.id ?? '')}${td(u.cat ?? el.cat)}${td(u.fam ?? '')}${td(u.tipo ?? '')}${td(el.nivel, 'whitespace-nowrap')}
             ${conParam ? td(valorDe(el, a.parametro)) : ''}
-            ${cols.map(c => td(textoValor(u.params?.[c]))).join('')}
+            ${cols.map(c => td(textoParam(c, u.params?.[c]))).join('')}
             ${celdasMet(mt)}
         </tr>`;
     };
@@ -1016,7 +1022,7 @@ function descargarCsv(tipo) {
             tabla.push([...ruta.map(sinVacio), el.modelo.archivo, el.modelo.extras?.archivo ?? '', u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel,
                 ...(conParam ? [sinVacio(valorDe(el, a.parametro))] : []),
                 ...(a.parametro && a.modo === 'rangos' ? [el.audGrupo.etiqueta] : []),
-                ...cols.map(c => textoValor(u.params?.[c])), mt.area, mt.longitud, mt.volumen]);
+                ...cols.map(c => textoParam(c, u.params?.[c])), mt.area, mt.longitud, mt.volumen]);
         });
     }
     const texto = '﻿' + tabla.map(f => f.map(celdaCsv).join(',')).join('\r\n');
@@ -1959,7 +1965,7 @@ function htmlClashResultados() {
         <td class="px-1.5"><span class="inline-block w-2 h-2 rounded-sm" style="background:${CL_COLOR_A}"></span> ${escapeHtml(etiquetaCorta(r.a))}${d.modelos.length > 1 ? `<div class="text-slate-400">${escapeHtml(r.a.modelo.archivo)}</div>` : ''}</td>
         <td class="px-1.5"><span class="inline-block w-2 h-2 rounded-sm" style="background:${CL_COLOR_B}"></span> ${escapeHtml(etiquetaCorta(r.b))}${d.modelos.length > 1 ? `<div class="text-slate-400">${escapeHtml(r.b.modelo.archivo)}</div>` : ''}</td>
         <td class="px-1.5 whitespace-nowrap">${escapeHtml(r.a.nivel)}</td>
-        ${c.columnas.map(k => `<td class="px-1.5">${escapeHtml(textoValor(r.a.obj.userData?.params?.[k]))} / ${escapeHtml(textoValor(r.b.obj.userData?.params?.[k]))}</td>`).join('')}
+        ${c.columnas.map(k => `<td class="px-1.5">${escapeHtml(textoParam(k, r.a.obj.userData?.params?.[k]))} / ${escapeHtml(textoParam(k, r.b.obj.userData?.params?.[k]))}</td>`).join('')}
     </tr>`;
     let cuerpo = '', mostradas = 0;
     const ancho = 6 + c.columnas.length;
@@ -1999,7 +2005,7 @@ function csvChoques() {
     const c = d.clash;
     if (!c.resultados.length) return;
     const lado = (L) => [`Modelo ${L}`, `ID ${L}`, `UID ${L}`, `Categoría ${L}`, `Familia ${L}`, `Tipo ${L}`, `Nivel ${L}`, ...c.columnas.map(k => `${k} ${L}`)];
-    const datos = (el) => { const u = el.obj.userData || {}; return [el.modelo.archivo, u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel, ...c.columnas.map(k => textoValor(u.params?.[k]))]; };
+    const datos = (el) => { const u = el.obj.userData || {}; return [el.modelo.archivo, u.id ?? '', u.uid ?? '', u.cat ?? el.cat, u.fam ?? '', u.tipo ?? '', el.nivel, ...c.columnas.map(k => textoParam(k, u.params?.[k]))]; };
     const tabla = [['N.º', 'Tipo', 'Profundidad o distancia (m)', ...lado('A'), ...lado('B'), 'Este (m)', 'Norte (m)', 'Cota (m)']];
     c.resultados.forEach(r => {
         const p = r.punto.clone().add(d.offset);
@@ -3696,7 +3702,7 @@ function dibujarPanelBase() {
             <label class="text-[11px] flex items-center gap-1"><input type="checkbox" id="vz-ocultar-vacios" ${d.ocultarVacios ? 'checked' : ''}> Ocultar vacíos</label>
         </div>
         <input id="vz-prop-buscar" type="search" class="inp text-xs mb-2" placeholder="Filtrar parámetros…" value="${escapeHtml(d.propBusqueda)}">
-        ${params.length ? `<table class="w-full text-xs"><tbody>${filtrados.map(([k, val]) => filaDato(k, val)).join('')}</tbody></table>`
+        ${params.length ? `<table class="w-full text-xs"><tbody>${filtrados.map(([k, val]) => filaDato(k, textoParam(k, val))).join('')}</tbody></table>`
             : '<p class="text-xs text-slate-400">Este elemento no trae parámetros.</p>'}`;
 }
 
