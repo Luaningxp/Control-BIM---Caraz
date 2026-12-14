@@ -1167,12 +1167,12 @@ const CONSIST = {
         regla: 'Un mismo código (1.2.3 = 01.02.03) debería tener siempre el mismo nombre (se ignoran mayúsculas, tildes y espacios); en verde el nombre más repetido.'
     },
     protocolo: {
-        titulo: 'Consistencia protocolo → link de calidad',
+        titulo: 'Consistencia protocolo ↔ link de calidad',
         datos: () => [aud.gest?.protocolo || [], aud.gest?.protocoloResumen],
         par: (x) => `${x.colA} → ${x.colB}`,
-        colA: 'Protocolo', colB: 'Link de calidad', grupos: 'protocolo(s) sin link o con más de un link', thGrupos: 'Protocolos con problema',
-        cuenta: 'con protocolo', archivo: 'consistencia_protocolo_link',
-        regla: 'Todo elemento con protocolo debe tener link de calidad, y un mismo protocolo siempre el mismo link. Sin link (vacío, n/a, N/C o No aplica) = inconsistente. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
+        colA: 'Protocolo', colB: 'Link de calidad', grupos: 'protocolo(s) con problema (sin link, sin protocolo, No aplica o más de un link)', thGrupos: 'Protocolos con problema',
+        cuenta: 'con protocolo o link', archivo: 'consistencia_protocolo_link',
+        regla: 'Si hay protocolo debe haber link de calidad, y si hay link debe haber protocolo; un mismo protocolo siempre con el mismo link. Sin valor = vacío, n/a o N/C (si faltan los dos, el elemento no se revisa). "No aplica" es un valor incorrecto: siempre inconsistente. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
     },
     wbs: {
         titulo: 'Consistencia código WBS → actividad',
