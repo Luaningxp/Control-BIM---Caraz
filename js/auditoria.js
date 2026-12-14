@@ -9,12 +9,13 @@ import { supabaseClient, state } from './db.js';
 import { escapeHtml, toast, hoyLima, fmtDate } from './utils.js';
 import { colorTema } from './tema.js';
 import * as R from './auditoria-reglas.js';
+import * as GLB from './auditoria-glb.js';
 
 const VISTAS = [
     ['resumen', 'Resumen por modelo', 'fa-table-list'],
     ['estatus', 'Estatus de gestión BIM', 'fa-chart-line'],
     ['llenado', 'Llenado de parámetros', 'fa-bars-progress'],
-    ['auditar', 'Auditar CSV', 'fa-file-csv'],
+    ['auditar', 'Auditar', 'fa-file-csv'],
     ['config', 'Configuración', 'fa-sliders']
 ];
 
@@ -74,8 +75,141 @@ export async function renderAuditoria(container) {
     container.innerHTML = '<p class="text-xs text-slate-400 p-6 text-center"><i class="fa-solid fa-spinner fa-spin"></i> Cargando auditoría de modelos…</p>';
     await cargar();
     if (state.currentTab !== 'auditoria') return;
+    if (pendienteVisor) {           // llegó desde el Visor 3D ("Llevar a auditoría")
+        const p = pendienteVisor; pendienteVisor = null;
+        vista = 'auditar';
+        await iniciarDesdeGlb(p.datos, p.archivo);
+        return;
+    }
     dibujar();
 }
+
+// ---------------------------------------------------------------------
+// Auditoría desde el modelo 3D (.glb de WebModelExport)
+// ---------------------------------------------------------------------
+let pendienteVisor = null;
+/**
+ * Lo llama el Visor 3D: datos = { extras, parametros, elementos:[{id, modelo, cat, fam, tipo, bic, params}] }.
+ * Se arma antes de salir del visor (al salir se libera la memoria de los modelos).
+ */
+export function auditarDesdeVisor(datos, archivo) {
+    pendienteVisor = { datos, archivo };
+    window.switchTab('auditoria');
+}
+
+/** Archivos de auditoría (gestión y COBie) a partir de los elementos de un .glb. */
+function archivosDesdeGlb(datos, archivo) {
+    const nombre = String(archivo || 'modelo.glb');
+    const t = GLB.tablasDesdeElementos(datos, nombre.replace(/\.glb$/i, ''));
+    const info = GLB.datosExport(datos.extras, nombre);
+    const fuente = { tipo: 'glb', ...info, elementos: t.elementos, excluidos: t.excluidos };
+    const fecha = GLB.fechaLima(info.fechaExportacion);
+    const out = [];
+    [['gestion', t.gestion, 'gestión'], ['cobie', t.cobie, 'COBie']].forEach(([tipo, tabla, txt]) => {
+        if (!tabla || !tabla.rows.length) return;
+        const texto = GLB.csvTexto(tabla);
+        out.push({ tipo, nombre: `${nombre} · ${txt}`, fecha, texto, csv: R.parseCSV(texto), fuente });
+    });
+    return out;
+}
+
+async function iniciarDesdeGlb(datos, archivo) {
+    if (!puedeAuditar()) { toast('Solo administradores, coordinadores y supervisores pueden auditar.'); dibujar(); return; }
+    ocupado = true;
+    try {
+        const archivos = archivosDesdeGlb(datos, archivo);
+        if (!archivos.length) { toast(`${archivo}: el .glb no trae parámetros CSII_ ni COBie.`); return; }
+        await cargar(true);
+        aud = nuevaAuditoria();
+        aud.archivos = archivos;
+        prepararModelo();
+        await guardarBorrador(true);
+        recalcular();
+        toast(`${archivo}: ${archivos[0].fuente.elementos.toLocaleString('es-PE')} elementos listos para auditar`);
+    } catch (e) {
+        console.error(e);
+        toast('No se pudo leer el .glb: ' + (e?.message || e));
+    } finally { ocupado = false; dibujar(); }
+}
+
+// Modelos del proyecto (nube del Visor 3D): se descargan con el mismo caché del navegador que usa el visor.
+const NUBE_CACHE = 'visor-modelos-v1';
+const urlCacheNube = (objeto) => `${location.origin}/__visor-modelos__/${objeto}`;
+window.audVerNube = async (on) => {
+    nube.abierta = on;
+    if (on && !nube.lista) {
+        nube.cargando = true; dibujar();
+        const { data, error } = await supabaseClient.from('visor_modelos').select('id, nombre, archivo_glb, objeto, peso, fecha_export, version_addin, elementos').order('nombre');
+        nube.cargando = false;
+        nube.error = error ? `No se pudo leer Modelos del proyecto: ${error.message}` : '';
+        nube.lista = data || [];
+    }
+    dibujar();
+};
+let nube = { abierta: false, lista: null, cargando: false, error: '', bajando: null };
+window.audAuditarNube = async (id) => {
+    const m = (nube.lista || []).find(x => x.id === id);
+    if (!m || ocupado || nube.bajando) return;
+    nube.bajando = id; dibujar();
+    try {
+        let buf = null;
+        if ('caches' in window) {
+            try { const r = await (await caches.open(NUBE_CACHE)).match(urlCacheNube(m.objeto)); if (r) buf = await r.arrayBuffer(); } catch { /* sin caché */ }
+        }
+        if (!buf) {
+            const { data, error } = await supabaseClient.functions.invoke('visor-modelos', { body: { accion: 'descargar', ids: [id] } });
+            if (error || data?.error) throw new Error(data?.error || error.message);
+            const e = (data?.enlaces || []).find(x => x.id === id);
+            if (!e) throw new Error('El modelo ya no existe. Actualiza la lista.');
+            const r = await fetch(e.url);
+            if (!r.ok) throw new Error(`R2 respondió ${r.status} al descargar.`);
+            buf = await r.arrayBuffer();
+            if ('caches' in window) {
+                try { await (await caches.open(NUBE_CACHE)).put(urlCacheNube(m.objeto), new Response(buf.slice(0), { headers: { 'Content-Type': 'model/gltf-binary' } })); } catch { /* sin caché */ }
+            }
+        }
+        const datos = GLB.elementosDeJson(GLB.leerJsonGlb(buf));
+        buf = null;
+        nube.bajando = null; nube.abierta = false;
+        await iniciarDesdeGlb(datos, m.archivo_glb || m.nombre);
+    } catch (e) {
+        console.error(e);
+        toast(`No se pudo abrir ${m.nombre}: ${e?.message || e}`);
+    } finally { nube.bajando = null; dibujar(); }
+};
+
+function htmlNubeAuditar() {
+    if (!nube.abierta) return '';
+    if (nube.cargando) return '<p class="text-xs text-slate-500 mt-3"><i class="fa-solid fa-spinner fa-spin"></i> Cargando modelos…</p>';
+    if (nube.error) return `<p class="text-xs text-red-600 mt-3">${escapeHtml(nube.error)}</p>`;
+    if (!nube.lista?.length) return '<p class="text-xs text-slate-400 mt-3">No hay modelos en Modelos del proyecto. Súbelos desde el Visor 3D.</p>';
+    const n = (x) => Number(x || 0).toLocaleString('es-PE');
+    return `<div class="mt-3 border rounded max-h-72 overflow-y-auto"><table class="w-full text-xs">
+        <thead class="sticky top-0 bg-white"><tr class="text-left text-slate-500"><th class="p-2">Modelo</th><th class="p-2">Exportado</th><th class="p-2 text-right">Elementos</th><th class="p-2 text-right">Peso</th><th class="p-2"></th></tr></thead>
+        <tbody>${nube.lista.map(m => `<tr class="border-t"><td class="p-2 break-all">${escapeHtml(m.nombre)}</td><td class="p-2 whitespace-nowrap">${fmtHora(m.fecha_export)}</td>
+            <td class="p-2 text-right">${n(m.elementos)}</td><td class="p-2 text-right whitespace-nowrap">${(Number(m.peso || 0) / 1048576).toFixed(1)} MB</td>
+            <td class="p-2 text-right"><button onclick="window.audAuditarNube(${m.id})" ${nube.bajando ? 'disabled' : ''} class="px-2 py-1 bg-sky-600 text-white hover:bg-sky-700 rounded disabled:opacity-50">${nube.bajando === m.id ? '<i class="fa-solid fa-spinner fa-spin"></i> Descargando…' : 'Auditar'}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/** Aviso de origen 3D: qué trae el .glb y si conviene volver a exportarlo. */
+function htmlAvisoGlb() {
+    const f = aud?.archivos.find(a => a.fuente)?.fuente;
+    if (!f) return '';
+    const n = (x) => Number(x || 0).toLocaleString('es-PE');
+    const ult = ultimoResultado(aud.modelo, aud.subcontrata);
+    const evaluados = aud.gest?.elementos ?? aud.cobie?.elementos ?? 0;
+    const pocos = ult?.elementos_gestion && evaluados < ult.elementos_gestion * 0.9;
+    const detalleBajo = f.nivelDetalle && !/^(fino|fine|alto|high)$/i.test(String(f.nivelDetalle).trim());
+    const naranja = pocos || detalleBajo;
+    const excl = Object.entries(f.excluidos || {}).map(([c, k]) => `${escapeHtml(c)} ${n(k)}`).join(', ');
+    return `<div class="mt-2 p-2 rounded border text-[11px] ${naranja ? 'border-orange-300 bg-orange-50 text-orange-900' : 'border-sky-200 bg-sky-50 text-slate-700'}">
+        <p><i class="fa-solid fa-cube mr-1"></i><b>Desde el modelo 3D</b> ${escapeHtml(f.archivo)} · exportado ${fmtHora(f.fechaExportacion)}${f.versionAddin ? ` · add-in ${escapeHtml(f.versionAddin)}` : ''}${f.vista ? ` · vista <b>${escapeHtml(f.vista)}</b>` : ''}${f.nivelDetalle ? ` · detalle ${escapeHtml(f.nivelDetalle)}` : ''} · ${n(f.elementos)} elementos${excl ? ` (fuera por no ser de modelo: ${excl})` : ''}.</p>
+        <p class="mt-0.5"><i class="fa-solid fa-${naranja ? 'triangle-exclamation' : 'circle-info'} mr-1"></i>El .glb solo trae lo visible en la vista exportada. Para auditar, <b>exporta desde una vista 3D con todo visible y nivel de detalle Fino</b>.
+        ${detalleBajo ? ' Este .glb no se exportó en detalle Fino: pueden faltar armaduras y otros elementos.' : ''}
+        ${pocos ? ` Se evalúan ${n(evaluados)} elementos y la última auditoría de este modelo y subcontrata (${sem(ult.semana)}) tuvo ${n(ult.elementos_gestion)}: revisa que la vista tenga todo visible.` : ''}</p>
+    </div>`;
+}
+
 
 function contenedor() { return document.getElementById('view-container'); }
 
@@ -505,12 +639,17 @@ function htmlInicioAuditoria() {
     return `
         <div class="card p-4 mb-4">
             <h4 class="font-bold text-sm text-slate-800 mb-1">Nueva auditoría</h4>
-            <p class="text-[11px] text-slate-500 mb-3">Sube el CSV de parámetros de gestión (Param-Gest-…), el de COBie (Param-COBie-…) o ambos del mismo modelo. La web reconoce cada uno por sus columnas y lee la fecha del nombre del archivo.</p>
-            <label class="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 text-white hover:bg-sky-700 rounded cursor-pointer text-xs">
-                <i class="fa-solid fa-file-csv"></i> Elegir CSV
-                <input type="file" accept=".csv,text/csv" multiple class="hidden" onchange="window.audSubirCSV(this.files)">
-            </label>
-            <span id="aud-cargando" class="text-xs text-slate-500 ml-2"></span>
+            <p class="text-[11px] text-slate-500 mb-3">Sube el CSV de parámetros de gestión (Param-Gest-…), el de COBie (Param-COBie-…) o ambos del mismo modelo, o el <b>.glb</b> del modelo 3D (trae gestión y COBie juntos). La web reconoce cada uno por sus columnas; la fecha sale del nombre del CSV o de la exportación del .glb.</p>
+            <div class="flex flex-wrap items-center gap-2">
+                <label class="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 text-white hover:bg-sky-700 rounded cursor-pointer text-xs">
+                    <i class="fa-solid fa-file-csv"></i> Elegir CSV o .glb
+                    <input type="file" accept=".csv,text/csv,.glb" multiple class="hidden" onchange="window.audSubirCSV(this.files)">
+                </label>
+                <button onclick="window.audVerNube(${nube.abierta ? 'false' : 'true'})" class="inline-flex items-center gap-2 px-4 py-2 border rounded hover:bg-slate-50 text-xs"><i class="fa-solid fa-cube"></i> ${nube.abierta ? 'Ocultar Modelos del proyecto' : 'Desde Modelos del proyecto (3D)'}</button>
+                <span id="aud-cargando" class="text-xs text-slate-500"></span>
+            </div>
+            ${htmlNubeAuditar()}
+            <p class="text-[10px] text-slate-500 mt-2">También puedes llevar un modelo abierto en el Visor 3D con el botón <i class="fa-solid fa-clipboard-check"></i> del árbol.</p>
         </div>
         <div class="card p-4">
             <h4 class="font-bold text-sm text-slate-800 mb-1">Auditorías en curso (borradores)</h4>
@@ -538,6 +677,15 @@ window.audSubirCSV = async (files) => {
     if (span) span.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Leyendo…';
     try {
         const nuevos = [];
+        const glbs = [...files].filter(f => /\.glb$/i.test(f.name));
+        if (glbs.length) {
+            if (glbs.length > 1 || files.length > 1) toast('Sube un solo .glb a la vez (trae gestión y COBie juntos).');
+            const f = glbs[0];
+            const datos = GLB.elementosDeJson(GLB.leerJsonGlb(await f.arrayBuffer()));
+            ocupado = false;
+            await iniciarDesdeGlb(datos, f.name);
+            return;
+        }
         for (const f of files) {
             const a = await leerArchivo(f);
             if (!a.tipo) { toast(`${f.name}: no tiene columnas CSII_ ni COBie. No se usó.`); continue; }
@@ -545,6 +693,7 @@ window.audSubirCSV = async (files) => {
         }
         if (!nuevos.length) return;
         if (!aud) { await cargar(true); aud = nuevaAuditoria(); }
+        if (aud.archivos.some(x => x.fuente)) aud.archivos = [];   // no se mezclan CSV con un .glb
         nuevos.forEach(a => { aud.archivos = aud.archivos.filter(x => x.tipo !== a.tipo); aud.archivos.push(a); });
         prepararModelo();
         await guardarBorrador(true);
@@ -717,16 +866,17 @@ function htmlAuditoriaEnCurso() {
             <div class="flex flex-wrap justify-between gap-2 items-start">
                 <div>
                     <h4 class="font-bold text-sm text-slate-800">Auditoría en curso · ${escapeHtml(aud.modelo || 'sin modelo')}</h4>
-                    <p class="text-[11px] text-slate-500">${aud.archivos.map(a => `<i class="fa-solid fa-file-csv"></i> ${escapeHtml(a.nombre)} (${a.tipo === 'gestion' ? 'gestión' : 'COBie'}, ${a.csv.rows.length.toLocaleString('es-PE')} elementos)`).join(' · ')}</p>
+                    <p class="text-[11px] text-slate-500">${aud.archivos.map(a => `<i class="fa-solid ${a.fuente ? 'fa-cube' : 'fa-file-csv'}"></i> ${escapeHtml(a.nombre)} (${a.tipo === 'gestion' ? 'gestión' : 'COBie'}, ${a.csv.rows.length.toLocaleString('es-PE')} elementos)`).join(' · ')}</p>
                 </div>
                 <div class="flex flex-wrap gap-2 text-xs">
-                    <label class="px-3 py-1.5 border rounded cursor-pointer hover:bg-slate-50"><i class="fa-solid fa-plus"></i> ${g && c ? 'Reemplazar CSV' : (g ? 'Agregar CSV de COBie' : 'Agregar CSV de gestión')}
-                        <input type="file" accept=".csv,text/csv" multiple class="hidden" onchange="window.audSubirCSV(this.files)"></label>
+                    <label class="px-3 py-1.5 border rounded cursor-pointer hover:bg-slate-50"><i class="fa-solid fa-plus"></i> ${aud.archivos.some(a => a.fuente) ? 'Reemplazar (CSV o .glb)' : (g && c ? 'Reemplazar CSV' : (g ? 'Agregar CSV de COBie' : 'Agregar CSV de gestión'))}
+                        <input type="file" accept=".csv,text/csv,.glb" multiple class="hidden" onchange="window.audSubirCSV(this.files)"></label>
                     <button onclick="window.audGuardarBorrador()" class="px-3 py-1.5 border rounded hover:bg-slate-50"><i class="fa-solid fa-floppy-disk"></i> Guardar borrador</button>
                     <button onclick="window.audSalir()" class="px-3 py-1.5 border rounded hover:bg-slate-50">Salir (queda el borrador)</button>
                     <button onclick="window.audDescartar(${aud.borradorId || 'null'})" class="px-3 py-1.5 border rounded text-red-600 hover:bg-red-50">Descartar</button>
                 </div>
             </div>
+            ${htmlAvisoGlb()}
         </div>
 
         <div class="grid lg:grid-cols-3 gap-4 mb-4">
@@ -738,7 +888,7 @@ function htmlAuditoriaEnCurso() {
                 <label class="block">Descripción<input value="${escapeHtml(aud.descripcion)}" onchange="window.audCampo('descripcion', this.value)" class="w-full border rounded px-2 py-1"></label>
                 ${htmlSubGuardar()}
                 <div class="pt-1 border-t space-y-1">${htmlSelectorSubcontrata(subs)}</div>
-                <p class="text-[10px] text-slate-500"><b>Fecha del archivo:</b> ${fa ? `${fmtDate(fa)} → ${sem(R.semanaDeFecha(fa))}` : 'el nombre no trae fecha (aammdd)'}</p>
+                <p class="text-[10px] text-slate-500"><b>${aud.archivos.some(a => a.fuente) ? 'Fecha de exportación del .glb' : 'Fecha del archivo'}:</b> ${fa ? `${fmtDate(fa)} → ${sem(R.semanaDeFecha(fa))}` : (aud.archivos.some(a => a.fuente) ? 'el .glb no trae fecha de exportación' : 'el nombre no trae fecha (aammdd)')}</p>
             </div>
 
             <div class="card p-4 text-xs space-y-2">
@@ -767,6 +917,7 @@ function htmlAuditoriaEnCurso() {
                         ${Array.from({ length: Math.max(maxSuf, aud.plantilla.sufijos_max) + 1 }, (_, i) => `<option value="${i}" ${i === aud.plantilla.sufijos_max ? 'selected' : ''}>${i === 0 ? '0 · solo el parámetro base' : `_${i}` + (i === 1 ? ' (base y _1)' : ` (base y _1 a _${i})`)}</option>`).join('')}
                     </select></label>
                 <p class="text-[10px] text-slate-500">Sufijos = procesos no modelados del mismo elemento (instalación, pruebas, pintura…). Misma regla y área que el base; vacío no cumple. n/a, N/C, No aplica y el formato del código se configuran por parámetro en la columna Criterios.</p>
+                <label class="flex items-center gap-2"><input type="checkbox" ${aud.plantilla.consistencia_wbs ? 'checked' : ''} onchange="window.audPlantilla('consistencia_wbs', this.checked)"> Consistencia código WBS → actividad <span class="text-[10px] text-slate-500">(solo alerta)</span></label>
                 <div class="flex gap-1"><input id="aud-nombre-plantilla" placeholder="Nombre / etiqueta (p. ej. Arquitectura - acabados)" class="flex-1 border rounded px-2 py-1">
                     <button onclick="window.audGuardarPlantilla()" class="px-2 py-1 bg-amber-400 text-slate-900 rounded font-semibold">Guardar plantilla</button></div>
                 <p class="text-[10px] text-slate-500">Al validar, la plantilla queda además como "última usada" de este modelo y subcontrata.</p>
@@ -1022,6 +1173,14 @@ const CONSIST = {
         colA: 'Protocolo', colB: 'Link de calidad', grupos: 'protocolo(s) sin link o con más de un link', thGrupos: 'Protocolos con problema',
         cuenta: 'con protocolo', archivo: 'consistencia_protocolo_link',
         regla: 'Todo elemento con protocolo debe tener link de calidad, y un mismo protocolo siempre el mismo link. Sin link (vacío, n/a, N/C o No aplica) = inconsistente. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
+    },
+    wbs: {
+        titulo: 'Consistencia código WBS → actividad',
+        datos: () => [aud.gest?.wbs || [], aud.gest?.wbsResumen],
+        par: (x) => `${x.colA} → ${x.colB}`,
+        colA: 'Código WBS', colB: 'Actividad', grupos: 'código(s) WBS con más de una actividad', thGrupos: 'Códigos con +1 actividad',
+        cuenta: 'con código WBS y actividad', archivo: 'consistencia_wbs_actividad',
+        regla: 'Un mismo código WBS debería tener siempre la misma actividad (se ignoran mayúsculas, tildes y espacios); en verde la actividad más repetida. Vacíos, n/a, N/C y No aplica quedan fuera.'
     }
 };
 window.audVerCorrelacion = (on) => {
@@ -1058,7 +1217,7 @@ function htmlTarjetaConsist(k) {
         ${htmlSinPar(r)}
     </div>`;
 }
-const htmlTarjetaCorrelacion = () => htmlTarjetaConsist('partida') + htmlTarjetaConsist('protocolo');
+const htmlTarjetaCorrelacion = () => htmlTarjetaConsist('partida') + htmlTarjetaConsist('protocolo') + (aud.plantilla.consistencia_wbs ? htmlTarjetaConsist('wbs') : '');
 function htmlAlertaCorrelacion() {
     const k = aud.verCorrelacion;
     if (!CONSIST[k]) return '';
@@ -1283,7 +1442,7 @@ async function guardarBorrador(silencioso = false) {
     const archivos = [];
     for (const a of aud.archivos) {
         const z = await comprimir(a.texto);
-        archivos.push({ tipo: a.tipo, nombre: a.nombre, fecha: a.fecha, b64: z.b64, gz: z.gz });
+        archivos.push({ tipo: a.tipo, nombre: a.nombre, fecha: a.fecha, b64: z.b64, gz: z.gz, ...(a.fuente ? { fuente: a.fuente } : {}) });
     }
     const estado = {
         archivos: aud.archivos.map(a => a.nombre), especialidad: aud.especialidad, descripcion: aud.descripcion, plantilla: aud.plantilla,
@@ -1321,7 +1480,7 @@ window.audContinuar = async (id) => {
         a.borradorId = data.id;
         for (const f of data.archivos || []) {
             const texto = await descomprimir(f);
-            a.archivos.push({ tipo: f.tipo, nombre: f.nombre, fecha: f.fecha, texto, csv: R.parseCSV(texto) });
+            a.archivos.push({ tipo: f.tipo, nombre: f.nombre, fecha: f.fecha, texto, csv: R.parseCSV(texto), ...(f.fuente ? { fuente: f.fuente } : {}) });
         }
         const e = data.estado || {};
         Object.assign(a, { modelo: data.modelo || '', subcontrata: data.subcontrata || '', especialidad: e.especialidad || '', descripcion: e.descripcion || '',
@@ -1353,14 +1512,14 @@ window.audValidar = async () => {
     const { fecha, semana } = semanaElegida();
     const sub = (aud.subcontrata || '').trim();
     const existe = cache.resultados.find(r => r.semana === semana && r.modelo === aud.modelo && r.subcontrata === sub);
-    if (!confirm(`Guardar el resultado de ${aud.modelo}${sub ? ' · ' + sub : ''} en ${sem(semana)}?${existe ? '\nReemplaza el resultado que ya existe en esa semana.' : ''}\nEl CSV se borrará.`)) return;
+    if (!confirm(`Guardar el resultado de ${aud.modelo}${sub ? ' · ' + sub : ''} en ${sem(semana)}?${existe ? '\nReemplaza el resultado que ya existe en esa semana.' : ''}\n${aud.archivos.some(a => a.fuente) ? 'La tabla del .glb' : 'El CSV'} se borrará.`)) return;
     ocupado = true;
     try {
         const base = R.armarResultado({ gest: aud.gest, cobie: aud.cobie, manual: valoresManuales(), pesos: cache.config?.pesos || {} });
         const fila = {
             ...base, semana, fecha, modelo: aud.modelo, subcontrata: sub,
             especialidad: aud.especialidad?.trim() || null, descripcion: aud.descripcion?.trim() || null,
-            pct_valorizado_acum: aud.valorizado, config: { ...aud.plantilla, sub_filtro: (aud.subFiltro || '').trim() }, observaciones: aud.observaciones?.trim() || null,
+            pct_valorizado_acum: aud.valorizado, config: { ...aud.plantilla, sub_filtro: (aud.subFiltro || '').trim(), ...(aud.archivos.find(a => a.fuente) ? { fuente: aud.archivos.find(a => a.fuente).fuente } : {}) }, observaciones: aud.observaciones?.trim() || null,
             origen: 'csv', auditado_por: state.currentUser?.id || null, auditado_en: new Date().toISOString()
         };
         const { error } = await supabaseClient.from('auditoria_resultados').upsert(fila, { onConflict: 'semana,modelo,subcontrata' });

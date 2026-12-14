@@ -55,6 +55,7 @@ import { state, supabaseClient } from './db.js';
 import { escapeHtml, toast, nombreFormateado } from './utils.js';
 import { colorTema } from './tema.js';
 import { normCodigo, normNombre, tipoEspecial } from './auditoria-reglas.js';
+import { auditarDesdeVisor } from './auditoria.js';
 
 const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/';
 const MAX_ELEMENTOS_LISTA = 300;     // elementos por categoría antes de "ver más"
@@ -126,7 +127,7 @@ function audVacia() {
         filtros: [],               // condiciones [{ p, op, valores:Set, texto, desde, hasta, buscar }]
         logica: 'y',               // y = cumplir todas · o = cualquiera
         colorUnico: '#2563eb',     // color de lo filtrado cuando no se colorea por parámetro
-        cons: { cod: false, prot: false },   // revisiones de consistencia marcadas
+        cons: { cod: false, prot: false, wbs: false },   // revisiones de consistencia marcadas
         consAlcance: 'modelo',     // modelo | conjunta
         consRes: null,             // resultado (null = recalcular)
         consEstado: new Map()      // elemento -> ok | mayoria | otro
@@ -629,6 +630,7 @@ function dibujarAuditoriaBase() {
                     <div class="font-semibold mb-1">7 · Consistencia <span class="font-normal text-slate-400">(solo alerta, resultado en la pestaña de abajo)</span></div>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-cod" ${a.cons.cod ? 'checked' : ''}> Código ↔ nombre de partida</label>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-prot" ${a.cons.prot ? 'checked' : ''}> Protocolo → link de calidad</label>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-wbs" ${a.cons.wbs ? 'checked' : ''}> Código WBS → actividad</label>
                     <label class="flex items-center gap-1 py-0.5">Alcance
                         <select id="vz-cons-alcance" class="inp text-xs" style="width:auto">
                             <option value="modelo" ${a.consAlcance === 'modelo' ? 'selected' : ''}>Por modelo</option>
@@ -1082,7 +1084,7 @@ function htmlPlantillas() {
         ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', hayConfigPlantilla())}`;
 }
 
-const hayConfigPlantilla = () => audActiva() || d.clash.abierta || d.aud.cons.cod || d.aud.cons.prot;
+const hayConfigPlantilla = () => audActiva() || d.clash.abierta || d.aud.cons.cod || d.aud.cons.prot || d.aud.cons.wbs;
 
 function configActual() {
     const a = d.aud;
@@ -1106,7 +1108,7 @@ function configActual() {
         filtros: a.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta })),
         logica: a.logica,
         color_unico: a.colorUnico,
-        consistencia: { cod: a.cons.cod, prot: a.cons.prot, alcance: a.consAlcance },
+        consistencia: { cod: a.cons.cod, prot: a.cons.prot, wbs: a.cons.wbs, alcance: a.consAlcance },
         ...(d.clash.abierta ? { choques: configChoques() } : {})
     };
 }
@@ -1144,7 +1146,7 @@ function aplicarPlantilla(p) {
     if (/^#[0-9a-f]{6}$/i.test(c.color_unico || '')) a.colorUnico = c.color_unico;
     if (c.choques) { aplicarConfigChoques(c.choques); dibujarClash(); dibujarBarra(); }
     if (c.consistencia && typeof c.consistencia === 'object') {
-        a.cons = { cod: !!c.consistencia.cod, prot: !!c.consistencia.prot };
+        a.cons = { cod: !!c.consistencia.cod, prot: !!c.consistencia.prot, wbs: !!c.consistencia.wbs };
         a.consAlcance = c.consistencia.alcance === 'conjunta' ? 'conjunta' : 'modelo';
         a.consRes = null;
     }
@@ -1296,9 +1298,9 @@ function clicAuditoria(acc, b, ev) {
 /** change en el panel de auditoría. Devuelve true si lo atendió. */
 function cambioAuditoria(t) {
     const a = d.aud;
-    if (t.id === 'vz-cons-cod' || t.id === 'vz-cons-prot' || t.id === 'vz-cons-alcance') {
+    if (t.id === 'vz-cons-cod' || t.id === 'vz-cons-prot' || t.id === 'vz-cons-wbs' || t.id === 'vz-cons-alcance') {
         if (t.id === 'vz-cons-alcance') a.consAlcance = t.value === 'conjunta' ? 'conjunta' : 'modelo';
-        else a.cons[t.id === 'vz-cons-cod' ? 'cod' : 'prot'] = t.checked;
+        else a.cons[t.id === 'vz-cons-cod' ? 'cod' : (t.id === 'vz-cons-wbs' ? 'wbs' : 'prot')] = t.checked;
         a.consRes = null;
         if (d.clashVista?.origen === 'cons') limpiarVistaChoque();
         if (t.checked !== false || t.id === 'vz-cons-alcance') mostrarAbajo('cons'); else dibujarConsistencia();
@@ -1650,7 +1652,8 @@ function limpiarVistaChoque(redibujar = false) {
 // =====================================================================
 const CONS_TIPOS = {
     cod: { a: 'COD_PARTIDA', b: 'NOMBRE_PARTIDA', clave: normCodigo, valor: normNombre, titulo: 'Código ↔ nombre de partida', ta: 'Código', tb: 'Nombre' },
-    prot: { a: 'PROTOCOLO', b: 'LINK_CALIDAD', clave: (s) => s, valor: (s) => s, titulo: 'Protocolo → link de calidad', ta: 'Protocolo', tb: 'Link' }
+    prot: { a: 'PROTOCOLO', b: 'LINK_CALIDAD', clave: (s) => s, valor: (s) => s, titulo: 'Protocolo → link de calidad', ta: 'Protocolo', tb: 'Link' },
+    wbs: { a: 'CODIGO_WBS', b: 'ACTIVIDAD', clave: (s) => s.trim().replace(/\s+/g, ' ').toUpperCase(), valor: normNombre, titulo: 'Código WBS → actividad', ta: 'Código WBS', tb: 'Actividad' }
 };
 const CONS_COLOR = { ok: '#16a34a', mayoria: '#f59e0b', otro: '#dc2626' };
 
@@ -1712,7 +1715,7 @@ function calcularConsistencia() {
 function htmlConsistencia() {
     const a = d.aud;
     if (!a.abierta) return '<p class="text-slate-400 p-2">Activa la <b>Auditoría</b> (panel derecho) y marca en "7 · Consistencia" qué revisar.</p>';
-    if (!a.cons.cod && !a.cons.prot) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida o protocolo → link de calidad.</p>';
+    if (!a.cons.cod && !a.cons.prot && !a.cons.wbs) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida, protocolo → link de calidad o código WBS → actividad.</p>';
     if (!a.consRes) calcularConsistencia();
     const pct = (x, t) => t ? `${(x * 100 / t).toLocaleString('es-PE', { maximumFractionDigits: 1 })} %` : '—';
     const viendo = d.clashVista?.origen === 'cons';
@@ -3176,6 +3179,7 @@ function expandirCompacto(group) {
             if (u.fam == null && t.fam != null) u.fam = t.fam;
             if (u.tipo == null && t.tipo != null) u.tipo = t.tipo;
             if (u.cat == null && t.cat != null) u.cat = t.cat;
+            if (u.bic == null && t.bic != null) u.bic = t.bic;
         }
         volcar(params, u.p);
         if (u.params && typeof u.params === 'object') Object.assign(params, u.params);
@@ -3270,6 +3274,21 @@ function registrarModelo(gltf, file, ms, extra = {}) {
     dibujarAuditoria();
     dibujarClash();
     dibujarNube();
+}
+
+const puedeAuditarModelos = () => !state.isVisitante && !!(state.isAdmin || state.isCoordinador || state.isSupervisor);
+
+/** "Llevar a auditoría": arma la tabla elemento × parámetro con lo que ya está en memoria y abre Auditoría de modelos. */
+function llevarAAuditoria(id) {
+    const m = d.modelos.find(x => x.id === id);
+    if (!m || !puedeAuditarModelos()) return;
+    const elementos = m.elementos.map(el => {
+        const u = el.obj.userData || {};
+        return { id: u.id, modelo: u.modelo ?? '', cat: u.cat ?? el.cat, fam: u.fam ?? '', tipo: u.tipo ?? '', bic: u.bic ?? '', params: u.params || {} };
+    });
+    const parametros = Array.isArray(m.extras.parametros) ? m.extras.parametros : [...new Set(elementos.flatMap(e => Object.keys(e.params)))];
+    if (!confirm(`Llevar ${m.archivo} a Auditoría de modelos?\nSe cierra el Visor 3D (los modelos quedan en este equipo si vienen de Modelos del proyecto).`)) return;
+    auditarDesdeVisor({ extras: { ...m.extras }, parametros, elementos }, m.archivo);
 }
 
 function quitarModelo(id) {
@@ -3396,6 +3415,7 @@ function dibujarArbolBase() {
         html += fila(0, km, m.archivo, m.elementos.length, {
             estado: estadoCasilla(m.elementos), claseTexto: 'font-semibold',
             extra: `<button type="button" class="text-slate-400 hover:text-sky-700 opacity-0 group-hover:opacity-100" title="Ver solo este modelo" data-acc="aislar-k" data-k="${km}"><i class="fa-solid fa-eye-low-vision"></i></button>
+                    ${puedeAuditarModelos() ? `<button type="button" class="text-slate-400 hover:text-sky-700" title="Llevar a auditoría de modelos (parámetros de gestión y COBie de este .glb)" data-acc="llevar-auditoria" data-id="${m.id}"><i class="fa-solid fa-clipboard-check"></i></button>` : ''}
                     <button type="button" class="text-slate-400 hover:text-red-600" title="Quitar modelo" data-acc="quitar" data-id="${m.id}"><i class="fa-solid fa-xmark"></i></button>`
         });
         if (!d.abiertos.has(km)) return;
@@ -3822,6 +3842,7 @@ function conectarEventos() {
             if (acc === 'aislar-k') { e.stopPropagation(); return aislar(elementosDe(b.dataset.k)); }
             if (acc === 'mostrar-todo') return mostrarTodo();
             if (acc === 'quitar') { e.stopPropagation(); return quitarModelo(Number(b.dataset.id)); }
+            if (acc === 'llevar-auditoria') { e.stopPropagation(); return llevarAAuditoria(Number(b.dataset.id)); }
             if (acc === 'toggle') {
                 const k = b.dataset.k;
                 d.abiertos.has(k) ? d.abiertos.delete(k) : d.abiertos.add(k);

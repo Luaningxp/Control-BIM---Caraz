@@ -115,6 +115,8 @@ export const PARAMS_GESTION = [
     { base: 'CSII_PLANIFICADO_F.INICIO',  area: 'PLANEAMIENTO', regla: 'fecha',         defecto: true },
     { base: 'CSII_PLANIFICADO_F.FIN',     area: 'PLANEAMIENTO', regla: 'fecha',         defecto: true },
     { base: 'CSII_SEMANA_PLANIFICADA',    area: 'PLANEAMIENTO', regla: 'entero',        defecto: false },
+    { base: 'CSII_CODIGO_WBS',            area: 'PLANEAMIENTO', regla: 'texto3',        defecto: false },
+    { base: 'CSII_ACTIVIDAD',             area: 'PLANEAMIENTO', regla: 'texto3',        defecto: false },
     { base: 'CSII_EJECUTADO',             area: 'PRODUCCIÓN',   regla: 'uno',           defecto: true },
     { base: 'CSII_EJECUTADO_F.INICIO',    area: 'PRODUCCIÓN',   regla: 'fecha',         defecto: true },
     { base: 'CSII_EJECUTADO_F.FIN',       area: 'PRODUCCIÓN',   regla: 'fecha',         defecto: true },
@@ -300,6 +302,7 @@ export const PLANTILLA_DEFECTO = Object.freeze({
     activar: [],        // parámetros base que no se evalúan por defecto y el auditor activó
     desactivar: [],     // columnas (exactas) que el auditor desmarcó
     forzar: [],         // columnas con sufijo vacías en todo el modelo que el auditor sí quiere evaluar
+    consistencia_wbs: false,      // alerta de consistencia CSII_CODIGO_WBS → CSII_ACTIVIDAD (apagada por defecto)
     formato_codigo: 'flexible',   // formato por defecto de CSII_COD_PARTIDA (y sufijos) si la columna no tiene uno propio
     especiales: {}      // { columna: { na, nc, noaplica: 'cumple'|'falla'|'fuera', formato: 'flexible'|'estricto' } } solo lo que difiere del defecto
 });
@@ -309,11 +312,13 @@ export function plantillaCompleta(cfg) {
     c.activar = [...(c.activar || [])]; c.desactivar = [...(c.desactivar || [])]; c.forzar = [...(c.forzar || [])];
     c.sufijos_max = Math.max(0, Math.min(9, parseInt(c.sufijos_max, 10) || 0));
     c.filtrar_subcontrata = !!c.filtrar_subcontrata;
+    c.consistencia_wbs = !!c.consistencia_wbs;
     c.formato_codigo = c.formato_codigo === 'estricto' ? 'estricto' : 'flexible';
     c.especiales = JSON.parse(JSON.stringify(c.especiales || {}));
     delete c.manual;        // los valores del bloque manual de una plantilla van aparte (no son reglas)
     delete c.subcontrata;   // la subcontrata guardada en una plantilla se aplica al campo, no es una regla
     delete c.sub_filtro;    // ídem: valor de CSII_SUBCONTRATISTA con el que se filtran los elementos
+    delete c.fuente;        // origen del resultado (.glb): dato informativo, no es una regla
     return c;
 }
 
@@ -451,8 +456,21 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         protocoloResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { protocoloResumen[k] += r[k]; });
     });
+    // Consistencia código WBS → actividad (solo alerta, apagada por defecto): un código WBS = una sola actividad.
+    const wbs = [];
+    let wbsResumen = null;
+    if (cfg.consistencia_wbs) {
+        const cW = columnasDe(h, 'CSII_CODIGO_WBS').find(c => c.sufijo === 0), cA = columnasDe(h, 'CSII_ACTIVIDAD').find(c => c.sufijo === 0);
+        wbsResumen = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, porSufijo: [], sinPar: [] };
+        if (cW && cA) {
+            const r = revisarCorrelacion({ cod: cW, nom: cA }, filas, wbs, { clave: (x) => norm(x), valor: normNombre });
+            r.colA = cW.col; r.colB = cA.col;
+            wbsResumen.porSufijo.push(r);
+            ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { wbsResumen[k] += r[k]; });
+        } else wbsResumen.sinPar.push(...[cW ? null : 'CSII_CODIGO_WBS', cA ? null : 'CSII_ACTIVIDAD'].filter(Boolean).map(x => `${x} (no está en el archivo)`));
+    }
     const elementosModelo = cfg.filtrar_subcontrata ? poblacion(csv, { modelo, filtrar: false }).length : filas.length;
-    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen };
+    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen, wbs, wbsResumen };
 }
 
 /**
