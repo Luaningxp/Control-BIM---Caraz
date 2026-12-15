@@ -494,11 +494,11 @@ function etiquetaRango(r) {
 // Pintar: selección (azafrán) > color de auditoría > color del material
 // ---------------------------------------------------------------------
 function colorEnLote(b, hex) {
+    // el material del lote es blanco (ver agruparModelo): el color de la instancia es el color final
     const cache = b.userData.coloresAud || (b.userData.coloresAud = new Map());
     if (cache.has(hex)) return cache.get(hex);
     const t = new T.Color(hex).multiplyScalar(1.4);   // compensa la sombra de la luz: se parece más a la muestra
-    const base = b.material.color || new T.Color(1, 1, 1);
-    const c = new T.Color(Math.min(t.r / Math.max(base.r, 0.05), 20), Math.min(t.g / Math.max(base.g, 0.05), 20), Math.min(t.b / Math.max(base.b, 0.05), 20));
+    const c = new T.Color(Math.min(t.r, 1), Math.min(t.g, 1), Math.min(t.b, 1));
     cache.set(hex, c);
     return c;
 }
@@ -507,7 +507,7 @@ let BLANCO = null;
 function pintar(el, sel) {
     if (!BLANCO) BLANCO = new T.Color(1, 1, 1);
     const hex = el.clashHex || el.audHex;
-    el.inst.forEach(({ b, id }) => b.setColorAt(id, sel ? b.userData.colorSel : hex ? colorEnLote(b, hex) : BLANCO));
+    el.inst.forEach(({ b, id }) => b.setColorAt(id, sel ? b.userData.colorSel : hex ? colorEnLote(b, hex) : (b.userData.colorBase || BLANCO)));
 }
 
 /** Copia translúcida de un lote (comparte geometría). Se crea la primera vez que hace falta. */
@@ -3078,12 +3078,14 @@ function agruparModelo(modelo, escena) {
             b.userData.elems[id] = el;
             if (el) el.inst.push({ b, id });
         });
-        // color de resaltado: instancia × material = azafrán
-        const base = mat.color || new T.Color(1, 1, 1);
-        b.userData.colorSel = new T.Color(
-            Math.min(v.colorSel.r / Math.max(base.r, 0.05), 20),
-            Math.min(v.colorSel.g / Math.max(base.g, 0.05), 20),
-            Math.min(v.colorSel.b / Math.max(base.b, 0.05), 20));
+        // El color del material pasa a cada instancia y el material queda en blanco:
+        // así auditoría, choques y selección pintan con el color exacto, aunque el
+        // material tenga un canal en 0 (rojo/azul puros de MEP) o sea muy oscuro.
+        const base = (mat.color || new T.Color(1, 1, 1)).clone();
+        if (mat.color) { mat.color.setRGB(1, 1, 1); mat.needsUpdate = true; }
+        b.userData.colorBase = base;
+        b.userData.colorSel = v.colorSel.clone();
+        for (let id = 0; id < mallas.length; id++) b.setColorAt(id, base);
         try { b.computeBoundsTree(-1); } catch (e) { console.warn('BVH', e); }
         b.matrixAutoUpdate = false;
         grupo.add(b);
