@@ -383,7 +383,7 @@ function htmlEditarResultado(r) {
     const bloques = BLOQUES_MAN().map(b => porBloque
         ? `<label class="flex items-center justify-between gap-2 mb-1"><span class="font-semibold text-slate-700">${escapeHtml(b.nombre)}</span>${inp(`data-rb="${b.campo}"`, r[b.campo])}</label>`
         : `<div><h5 class="font-semibold text-slate-700 mb-1">${escapeHtml(b.nombre)} <span class="text-slate-400 font-normal">${pctTxt(r[b.campo])}</span></h5>
-            ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}${it.binario ? ' <span class="text-slate-400">(0 o 100)</span>' : ''}</span>${inp(`data-ri="${it.id}"`, r.manual?.[it.id])}</label>`).join('')}</div>`).join('');
+            ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}${it.binario ? ' <span class="text-slate-400">(0 o 100)</span>' : ''} ${chipAddin(r.config?.addin?.items?.[it.id])}</span>${inp(`data-ri="${it.id}"`, r.manual?.[it.id])}</label>`).join('')}</div>`).join('');
     return `<tr class="bg-amber-50"><td colspan="12" class="p-3">
         <p class="font-semibold text-slate-800 mb-1"><i class="fa-solid fa-pen mr-1"></i>Valores manuales · ${escapeHtml(r.modelo)} · ${escapeHtml(r.subcontrata || 'sin subcontrata')} · ${sem(r.semana)}</p>
         <p class="text-[10px] text-slate-500 mb-2">En % (0 a 100). ${porBloque ? 'Resultado importado del Excel: solo tiene el % de cada bloque, se edita por bloque.' : 'Vacío = sin valor.'} Al guardar se recalculan los % de bloque y el total con los pesos vigentes; los % de parámetros (CSV) no cambian.</p>
@@ -425,6 +425,16 @@ window.audGuardarResultado = async (id) => {
         cambios.pct_parametros = R.redondear(tot.pct_parametros);
         cambios.pct_total = R.redondear(tot.pct_total);
         cambios.manual = manual;
+        // Ítems que vinieron del add-in y se cambiaron a mano → "editado".
+        const items = r.config?.addin?.items;
+        if (items) {
+            const nuevos = { ...items };
+            let toca = false;
+            Object.entries(items).forEach(([id, m]) => {
+                if (m.origen === 'addin' && R.redondear(manual[id] ?? null) !== R.redondear(r.manual?.[id] ?? null)) { nuevos[id] = { ...m, origen: 'editado' }; toca = true; }
+            });
+            if (toca) cambios.config = { ...r.config, addin: { ...r.config.addin, items: nuevos } };
+        }
     }
     const elV = document.querySelector('[data-rv]');
     if (elV) cambios.pct_valorizado_acum = R.redondear(leer(elV));
@@ -708,7 +718,8 @@ window.audSubirCSV = async (files) => {
 
 function nuevaAuditoria() {
     return { borradorId: null, archivos: [], modelo: '', subcontrata: '', subFiltro: null, especialidad: '', descripcion: '', plantilla: R.plantillaCompleta(), plantillaOrigen: 'Por defecto',
-             manual: null, valorizado: null, observaciones: '', semanaOpcion: 'archivo', sel: null, gest: null, cobie: null, tablaTipo: 'gestion' };
+             manual: null, valorizado: null, observaciones: '', semanaOpcion: 'archivo', sel: null, gest: null, cobie: null, tablaTipo: 'gestion',
+             addin: [], addinMarcas: {}, addinHermano: null };
 }
 
 const archivo = (tipo) => aud?.archivos.find(a => a.tipo === tipo) || null;
@@ -741,8 +752,150 @@ function completarDatosModelo() {
         aud.valorizado = ult?.pct_valorizado_acum ?? null;
         aud.manualOrigen = ult ? `copiado de ${sem(ult.semana)}` : '';
     }
+    copiarAddinHermano();
     if (!aud.plantillaTocada) aplicarUltimaPlantilla();
 }
+
+// ---- JSON del add-in ModelConformanceChecker ----
+/** Unión de los JSON cargados para el modelo auditado. */
+const addinUnion = () => R.unirAddin((aud?.addin || []).map(a => a.json), aud?.modelo);
+
+/** Escribe en el bloque manual los valores del JSON (el JSON manda: reemplaza lo escrito a mano). */
+function aplicarAddin() {
+    if (!aud) return;
+    if (!aud.addinMarcas) aud.addinMarcas = {};
+    // Las marcas de JSON anteriores se rehacen; los valores ya escritos se quedan.
+    Object.keys(aud.addinMarcas).forEach(id => { if (!aud.addinMarcas[id].copiadoDe) delete aud.addinMarcas[id]; });
+    if (!aud.addin?.length) return;
+    const u = addinUnion();
+    if (!u.encontrado) return;
+    aud.addinMarcas = {};
+    aud.addinHermano = null;
+    if (!aud.manual) aud.manual = {};
+    Object.entries(u.items).forEach(([id, it]) => {
+        if (it.pct == null) { aud.addinMarcas[id] = { origen: 'sinDatos', clave: it.clave, tipo: it.tipo, fecha: it.fecha }; return; }
+        aud.manual[id] = it.pct;
+        aud.addinMarcas[id] = { origen: 'addin', clave: it.clave, tipo: it.tipo, fecha: it.fecha, conformes: it.conformes, total: it.total };
+    });
+}
+
+/** Otra subcontrata del mismo modelo ya validada en la misma semana con datos del add-in: se copian (valen para todo el modelo). */
+function copiarAddinHermano() {
+    if (!aud?.modelo || aud.addin?.length) return;
+    if (!aud.addinMarcas) aud.addinMarcas = {};
+    if (Object.values(aud.addinMarcas).some(m => !m.copiadoDe)) return;
+    const { semana } = semanaElegida();
+    const h = cache.resultados
+        .filter(r => r.modelo === aud.modelo && r.semana === semana && (r.subcontrata || '') !== (aud.subcontrata || '') && r.config?.addin?.items)
+        .sort((a, b) => String(b.auditado_en).localeCompare(String(a.auditado_en)))[0];
+    aud.addinMarcas = {};
+    aud.addinHermano = null;
+    if (!h) return;
+    if (!aud.manual) aud.manual = {};
+    Object.entries(h.config.addin.items).forEach(([id, m]) => {
+        if (m.origen !== 'addin' || h.manual?.[id] == null) return;
+        aud.manual[id] = Number(h.manual[id]);
+        aud.addinMarcas[id] = { ...m, copiadoDe: h.subcontrata || 'sin subcontrata' };
+    });
+    if (Object.keys(aud.addinMarcas).length) aud.addinHermano = { subcontrata: h.subcontrata || '', semana: h.semana, archivos: h.config.addin.archivos || [], mc: h.config.addin.mc || null };
+}
+
+/** Lo que se guarda en config.addin del resultado (sin el archivo). */
+function addinParaGuardar() {
+    const items = {};
+    Object.entries(aud.addinMarcas || {}).forEach(([id, m]) => { if (m.origen === 'addin' || m.origen === 'editado') items[id] = m; });
+    if (!Object.keys(items).length) return null;
+    if (aud.addin?.length) {
+        const u = addinUnion();
+        return {
+            archivos: aud.addin.map(a => ({ nombre: a.nombre, tipo: a.json.tipo, fecha: a.json.fecha, version: a.json.addin?.version || '' })),
+            items,
+            ...(u.mc ? { mc: { conformes: u.mc.conformes, total: u.mc.total, pct: u.mc.pct, info: u.mc.info, noEjecutadas: u.mc.noEjecutadas, errores: u.mc.errores, configuracion: u.mc.configuracion,
+                               secciones: u.mcSecciones.map(x => ({ clave: x.clave, nombre: x.nombre, conformes: x.conformes, total: x.total, pct: x.pct })) } } : {})
+        };
+    }
+    return { archivos: aud.addinHermano?.archivos || [], items, ...(aud.addinHermano?.mc ? { mc: aud.addinHermano.mc } : {}), copiadoDe: aud.addinHermano?.subcontrata ?? '' };
+}
+
+const chipAddin = (m) => {
+    if (!m) return '';
+    const cuando = m.fecha ? fmtHora(m.fecha) : '';
+    if (m.origen === 'addin') return `<span class="text-[9px] px-1 rounded bg-sky-100 text-sky-800" title="Del JSON del add-in (${escapeHtml(R.ADDIN_TIPOS[m.tipo] || m.tipo || '')} · ${cuando})${m.total != null ? ` · ${m.conformes} de ${m.total}` : ''}${m.copiadoDe != null ? ` · copiado de ${escapeHtml(m.copiadoDe)}` : ''}">add-in</span>`;
+    if (m.origen === 'editado') return `<span class="text-[9px] px-1 rounded bg-amber-100 text-amber-800" title="Venía del add-in (${cuando}) y se cambió a mano">editado</span>`;
+    if (m.origen === 'sinDatos') return `<span class="text-[9px] px-1 rounded bg-slate-200 text-slate-600" title="El JSON no trae datos (${cuando}): se dejó el valor anterior">sin datos</span>`;
+    return '';
+};
+
+function htmlAddin() {
+    const { semana } = semanaElegida();
+    const avisos = [];
+    let detalleMC = '';
+    if (aud.addin?.length) {
+        const u = addinUnion();
+        if (!u.encontrado) {
+            const mods = [...new Set(aud.addin.flatMap(a => a.json.modelos.map(m => R.codigoModelo(m.modelo))))];
+            avisos.push(`<p class="text-red-700"><i class="fa-solid fa-triangle-exclamation"></i> Los JSON no traen el modelo <b>${escapeHtml(aud.modelo)}</b>${u.omitido ? `: el add-in lo omitió (${escapeHtml(u.omitido.motivo)})` : ''}. Modelos en los archivos: ${escapeHtml(mods.join(', ') || 'ninguno')}.</p>`);
+        } else {
+            u.archivos.forEach(a => {
+                const s = R.semanaDeFecha(GLB.fechaLima(a.fecha));
+                if (s !== semana) avisos.push(`<p class="text-orange-700"><i class="fa-solid fa-triangle-exclamation"></i> El JSON de ${R.ADDIN_TIPOS[a.tipo]} es de ${sem(s)} (${fmtHora(a.fecha)}) y la auditoría se guarda en ${sem(semana)}.</p>`);
+            });
+            u.avisos.forEach(t => avisos.push(`<p class="text-orange-700"><i class="fa-solid fa-circle-info"></i> Aviso del add-in · ${escapeHtml(t)}</p>`));
+            const sd = Object.values(u.items).filter(it => it.pct == null);
+            if (sd.length) avisos.push(`<p class="text-orange-700"><i class="fa-solid fa-circle-info"></i> Sin datos en el JSON: ${sd.map(it => escapeHtml(it.nombre)).join(', ')}. Se dejó el valor que había; revísalo.</p>`);
+            if (u.mc) detalleMC = htmlDetalleMC({ ...u.mc, secciones: u.mcSecciones });
+        }
+    } else if (aud.addinHermano) {
+        avisos.push(`<p class="text-sky-800"><i class="fa-solid fa-copy"></i> Valores del add-in copiados del resultado de <b>${escapeHtml(aud.addinHermano.subcontrata || 'sin subcontrata')}</b> (${sem(aud.addinHermano.semana)}) de este mismo modelo. Si cargas un JSON, manda el JSON.</p>`);
+        if (aud.addinHermano.mc) detalleMC = htmlDetalleMC(aud.addinHermano.mc);
+    }
+    return `
+        <div class="rounded-lg border border-sky-200 bg-sky-50/60 p-3 mb-3 text-xs space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+                <label class="px-3 py-1.5 bg-sky-600 text-white rounded font-semibold cursor-pointer hover:bg-sky-700"><i class="fa-solid fa-file-code mr-1"></i>Cargar JSON del add-in
+                    <input type="file" accept=".json,application/json" multiple class="hidden" onchange="window.audCargarJson(this)"></label>
+                <span class="text-[10px] text-slate-500">ModelConformanceChecker (Conformidad y/o Model Checker). Llena Views, Schedules, Sheets, Model Checker, Fase, Niveles PEB, No genéricos, Familia y Tipo; luego se pueden editar. Son valores del modelo completo, iguales para todas sus subcontratas. El archivo no se guarda.</span>
+            </div>
+            ${(aud.addin || []).map((a, i) => `<p class="text-slate-700"><i class="fa-solid fa-file-code text-sky-700"></i> ${escapeHtml(a.nombre)} · ${R.ADDIN_TIPOS[a.json.tipo]} · ${fmtHora(a.json.fecha)} · add-in ${escapeHtml(a.json.addin?.version || '?')}
+                <button title="Quitar este JSON" onclick="window.audQuitarJson(${i})" class="ml-1 text-red-600 hover:text-red-800"><i class="fa-solid fa-xmark"></i></button></p>`).join('')}
+            ${avisos.join('')}
+            ${detalleMC}
+        </div>`;
+}
+
+function htmlDetalleMC(mc) {
+    const fila = (n, c, t, p) => `<tr class="border-t"><td class="pr-3 py-0.5">${escapeHtml(n)}</td><td class="pr-3 text-right">${c ?? '–'} / ${t ?? '–'}</td><td class="text-right">${pctTxt(p)}</td></tr>`;
+    return `<details class="mt-1"><summary class="cursor-pointer text-sky-800">Model Checker por sección${mc.configuracion ? ` · ${escapeHtml(mc.configuracion)}` : ''}</summary>
+        <p class="text-[10px] text-slate-500 mt-1">Info: ${mc.info ?? '–'} · No ejecutadas: ${mc.noEjecutadas ?? '–'} · Errores: ${mc.errores ?? '–'} (no cuentan en el %)</p>
+        <table class="mt-1"><tbody>${fila('Total', mc.conformes, mc.total, mc.pct)}${(mc.secciones || []).map(x => fila(x.nombre, x.conformes, x.total, x.pct)).join('')}</tbody></table></details>`;
+}
+
+window.audCargarJson = async (input) => {
+    const files = [...(input.files || [])];
+    input.value = '';
+    if (!aud || !files.length) return;
+    const errores = [];
+    for (const f of files) {
+        try {
+            const json = R.leerJsonAddin(await f.text());
+            aud.addin = (aud.addin || []).filter(a => a.nombre !== f.name);
+            aud.addin.push({ nombre: f.name, json });
+        } catch (e) { errores.push(`${f.name}: ${e.message}`); }
+    }
+    if (errores.length) toast('No se pudo leer: ' + errores.join(' · '));
+    aplicarAddin();
+    const u = addinUnion();
+    if (aud.addin.length && u.encontrado) toast(`Valores del add-in aplicados a ${aud.modelo}`);
+    dibujar();
+};
+
+window.audQuitarJson = (i) => {
+    if (!aud?.addin) return;
+    aud.addin.splice(i, 1);
+    aplicarAddin();
+    if (!aud.addin.length) { aud.addinMarcas = {}; copiarAddinHermano(); }
+    dibujar();
+};
 
 function ultimoResultado(modelo, sub) {
     return cache.resultados
@@ -957,10 +1110,11 @@ function htmlAuditoriaEnCurso() {
         <div class="card p-4 mb-4">
             <h4 class="font-bold text-sm text-slate-800 mb-1">4 · Bloque manual</h4>
             <p class="text-[10px] text-slate-500 mb-3">En % (0 a 100). ${aud.manualOrigen ? `Valores ${escapeHtml(aud.manualOrigen)}: revísalos.` : ''} Los ítems "0 o 100" son cumple / no cumple.</p>
+            ${htmlAddin()}
             <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
                 ${R.BLOQUES.filter(b => b.id !== 'parametros').map(b => `
                     <div><h5 class="font-semibold text-slate-700 mb-1">${escapeHtml(b.nombre)} <span class="text-slate-400 font-normal">${pctTxt(tot[b.campo])}</span></h5>
-                    ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}${it.binario ? ' <span class="text-slate-400">(0 o 100)</span>' : ''}</span>
+                    ${b.items.map(it => `<label class="flex items-center justify-between gap-2 mb-1"><span class="text-slate-600">${escapeHtml(it.nombre)}${it.binario ? ' <span class="text-slate-400">(0 o 100)</span>' : ''} ${chipAddin(aud.addinMarcas?.[it.id])}</span>
                         <input type="number" min="0" max="100" step="0.1" value="${aud.manual?.[it.id] == null ? '' : +(aud.manual[it.id] * 100).toFixed(2)}" onchange="window.audManual('${it.id}', this.value)" class="w-20 border rounded px-1 py-0.5 text-right"></label>
                         ${it.id === 'categorias_no_asignadas' && aud.nc?.total ? `<p class="text-[10px] text-slate-500 mb-1">Según N/C del CSV: ${pctTxt(aud.nc.sugerencia)} <button class="text-sky-700 underline" onclick="window.audManual('categorias_no_asignadas', ${(aud.nc.sugerencia * 100).toFixed(2)})">usar</button></p>` : ''}`).join('')}</div>`).join('')}
             </div>
@@ -1399,15 +1553,17 @@ window.audActualizarPlantilla = async (id) => {
 window.audCampo = (k, v) => {
     if (k === 'valorizado') aud.valorizado = v === '' ? null : Math.max(0, Math.min(100, Number(v))) / 100;
     else aud[k] = v;
-    if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; aud.subFiltro = null; prepararModelo(); }
+    if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; aud.subFiltro = null; aud.addinMarcas = {}; aud.addinHermano = null; prepararModelo(); aplicarAddin(); }
     if (k === 'subcontrata') {
         // Mismo nombre que uno del historial con otra escritura → se usa el del historial (evita duplicados).
         aud.subcontrata = subHistorial(v) ?? String(v || '').trim();
         if (!aud.subcontrata || subHistorial(aud.subcontrata)) aud.subEscribir = false;
         const enCsv = subEnCsv(aud.subcontrata);
         if (enCsv != null) aud.subFiltro = enCsv;
+        if (!aud.addin?.length && aud.addinHermano) { aud.addinMarcas = {}; aud.addinHermano = null; }
         completarDatosModelo(); if (!aud.plantillaTocada) aplicarUltimaPlantilla();
     }
+    if (k === 'semanaOpcion' && !aud.addin?.length && (aud.addinHermano || !Object.keys(aud.addinMarcas || {}).length)) { aud.addinMarcas = {}; copiarAddinHermano(); }
     if (['modelo', 'subcontrata', 'subFiltro'].includes(k)) recalcular();
     dibujar();
 };
@@ -1415,6 +1571,9 @@ window.audCampo = (k, v) => {
 window.audManual = (id, v) => {
     if (!aud.manual) aud.manual = {};
     aud.manualTocado = true;
+    const m = aud.addinMarcas?.[id];
+    if (m?.origen === 'addin') aud.addinMarcas[id] = { ...m, origen: 'editado' };
+    else if (m?.origen === 'sinDatos') delete aud.addinMarcas[id];
     if (v === '' || v == null) delete aud.manual[id];
     else aud.manual[id] = Math.max(0, Math.min(100, Number(v))) / 100;
     dibujar();
@@ -1447,7 +1606,8 @@ async function guardarBorrador(silencioso = false) {
     const estado = {
         archivos: aud.archivos.map(a => a.nombre), especialidad: aud.especialidad, descripcion: aud.descripcion, plantilla: aud.plantilla,
         plantillaOrigen: aud.plantillaOrigen, plantillaTocada: !!aud.plantillaTocada, manual: aud.manual, manualTocado: !!aud.manualTocado, manualOrigen: aud.manualOrigen,
-        valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion, subFiltro: aud.subFiltro ?? ''
+        valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion, subFiltro: aud.subFiltro ?? '',
+        addin: aud.addin || [], addinMarcas: aud.addinMarcas || {}, addinHermano: aud.addinHermano || null
     };
     const fila = { modelo: aud.modelo, subcontrata: aud.subcontrata, archivos, estado, actualizado_en: new Date().toISOString() };
     let res;
@@ -1486,7 +1646,7 @@ window.audContinuar = async (id) => {
         Object.assign(a, { modelo: data.modelo || '', subcontrata: data.subcontrata || '', especialidad: e.especialidad || '', descripcion: e.descripcion || '',
             plantilla: R.plantillaCompleta(e.plantilla), plantillaOrigen: e.plantillaOrigen || 'Por defecto', plantillaTocada: e.plantillaTocada ?? true,
             manual: e.manual ?? null, manualTocado: !!e.manualTocado, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo',
-            subFiltro: e.subFiltro ?? data.subcontrata ?? null });
+            subFiltro: e.subFiltro ?? data.subcontrata ?? null, addin: e.addin || [], addinMarcas: e.addinMarcas || {}, addinHermano: e.addinHermano || null });
         aud = a;
         prepararModelo();
         recalcular();
@@ -1519,7 +1679,7 @@ window.audValidar = async () => {
         const fila = {
             ...base, semana, fecha, modelo: aud.modelo, subcontrata: sub,
             especialidad: aud.especialidad?.trim() || null, descripcion: aud.descripcion?.trim() || null,
-            pct_valorizado_acum: aud.valorizado, config: { ...aud.plantilla, sub_filtro: (aud.subFiltro || '').trim(), ...(aud.archivos.find(a => a.fuente) ? { fuente: aud.archivos.find(a => a.fuente).fuente } : {}) }, observaciones: aud.observaciones?.trim() || null,
+            pct_valorizado_acum: aud.valorizado, config: { ...aud.plantilla, sub_filtro: (aud.subFiltro || '').trim(), ...(aud.archivos.find(a => a.fuente) ? { fuente: aud.archivos.find(a => a.fuente).fuente } : {}), ...(addinParaGuardar() ? { addin: addinParaGuardar() } : {}) }, observaciones: aud.observaciones?.trim() || null,
             origen: 'csv', auditado_por: state.currentUser?.id || null, auditado_en: new Date().toISOString()
         };
         const { error } = await supabaseClient.from('auditoria_resultados').upsert(fila, { onConflict: 'semana,modelo,subcontrata' });

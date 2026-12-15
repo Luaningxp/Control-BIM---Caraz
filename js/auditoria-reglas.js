@@ -183,7 +183,7 @@ export const BLOQUES = [
         { id: 'georreferenciacion', nombre: 'Georreferenciación PEB', binario: true },
         { id: 'categorias_no_asignadas', nombre: 'Categorías no asignadas en los parámetros' },
         { id: 'fase_proyecto', nombre: 'Fase de proyecto (solo 1 fase)' },
-        { id: 'niveles_peb', nombre: 'Niveles PEB', binario: true },
+        { id: 'niveles_peb', nombre: 'Niveles PEB' },   // % real del add-in (niveles conformes / total)
         { id: 'no_genericos', nombre: 'No modelos genéricos', binario: true }] },
     { id: 'nomenclatura', nombre: 'Nomenclatura', campo: 'pct_nomenclatura', items: [
         { id: 'familia', nombre: 'Familia' },
@@ -198,6 +198,64 @@ export function manualDefinido(m) {
     const r = {};
     ITEMS_MANUALES.forEach(it => { const v = m?.[it.id]; if (v != null && v !== '' && !isNaN(v)) r[it.id] = Math.max(0, Math.min(1, Number(v))); });
     return r;
+}
+
+// ---------------------------------------------------------------------
+// JSON del add-in ModelConformanceChecker (formato ZENTRYC-AUDIT v1)
+// ---------------------------------------------------------------------
+/** clave del JSON → ítem del bloque manual. Las claves "mc:<Sección>" solo son detalle. */
+export const ADDIN_ITEMS = {
+    vistas: 'views', tablas: 'schedules', planos: 'sheets',
+    modelChecker: 'model_checker', fases: 'fase_proyecto', niveles: 'niveles_peb', modelosGenericos: 'no_genericos',
+    nomenclaturaFamilias: 'familia', nomenclaturaTipos: 'tipo'
+};
+export const ADDIN_TIPOS = { conformidad: 'Conformidad', modelChecker: 'Model Checker' };
+
+/** Lee y valida un JSON del add-in. Lanza Error con el motivo si no sirve. */
+export function leerJsonAddin(texto) {
+    let j;
+    try { j = JSON.parse(String(texto || '').replace(/^\uFEFF/, '')); } catch { throw new Error('no es un JSON válido'); }
+    if (!j || j.formato !== 'ZENTRYC-AUDIT') throw new Error('no es un archivo ZENTRYC-AUDIT del add-in');
+    if (Number(j.versionFormato) !== 1) throw new Error(`versión de formato ${j.versionFormato ?? '?'} no soportada (se espera la 1)`);
+    if (!ADDIN_TIPOS[j.tipo]) throw new Error(`tipo "${j.tipo}" desconocido`);
+    if (!Array.isArray(j.modelos)) throw new Error('no trae la lista de modelos');
+    if (isNaN(Date.parse(j.fecha))) throw new Error('fecha inválida');
+    return j;
+}
+
+/**
+ * Une los JSON cargados para un modelo. Por cada clave manda el archivo con la fecha más reciente
+ * (las secciones de Model Checker se toman completas del último archivo de ese tipo).
+ * items: { idItem: { clave, nombre, conformes, total, pct (0-1 | null), estado, detalle, tipo, fecha } }
+ */
+export function unirAddin(jsons, modelo) {
+    const cod = codigoModelo(modelo).toUpperCase();
+    const out = { encontrado: false, items: {}, mc: null, mcSecciones: [], avisos: [], omitido: null, archivos: [] };
+    const orden = [...(jsons || [])].sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha));
+    orden.forEach(j => {
+        const m = j.modelos.find(x => codigoModelo(x?.modelo).toUpperCase() === cod);
+        if (!m) {
+            const om = (j.omitidos || []).find(x => codigoModelo(x?.modelo).toUpperCase() === cod);
+            if (om) out.omitido = { tipo: j.tipo, fecha: j.fecha, motivo: om.motivo || '' };
+            return;
+        }
+        out.encontrado = true;
+        out.archivos.push({ tipo: j.tipo, fecha: j.fecha });
+        if (j.tipo === 'modelChecker') out.mcSecciones = [];
+        (m.avisos || []).forEach(a => out.avisos.push(`${ADDIN_TIPOS[j.tipo]}: ${a}`));
+        (m.resultados || []).forEach(r => {
+            if (!r || typeof r !== 'object' || !r.clave) return;
+            const n = r.porcentaje == null || r.porcentaje === '' || isNaN(r.porcentaje) ? null : Math.max(0, Math.min(100, Number(r.porcentaje))) / 100;
+            const info = { clave: r.clave, nombre: r.nombre || r.clave, conformes: r.conformes ?? null, total: r.total ?? null, pct: n,
+                           estado: n == null ? 'sinDatos' : (r.estado || ''), detalle: r.detalle || '', tipo: j.tipo, fecha: j.fecha };
+            const id = ADDIN_ITEMS[r.clave];
+            if (id && (n != null || !out.items[id])) out.items[id] = info;   // un "sin datos" nuevo no borra un valor real
+            if (r.clave === 'modelChecker') out.mc = { ...info, info: r.info ?? null, noEjecutadas: r.noEjecutadas ?? null, errores: r.errores ?? null, configuracion: m.configuracion || '' };
+            else if (String(r.clave).startsWith('mc:')) out.mcSecciones.push(info);
+        });
+    });
+    if (out.encontrado && out.omitido && out.archivos.some(a => Date.parse(a.fecha) >= Date.parse(out.omitido.fecha))) out.omitido = null;
+    return out;
 }
 
 // ---------------------------------------------------------------------
@@ -336,6 +394,7 @@ export function plantillaCompleta(cfg) {
     delete c.subcontrata;   // la subcontrata guardada en una plantilla se aplica al campo, no es una regla
     delete c.sub_filtro;    // ídem: valor de CSII_SUBCONTRATISTA con el que se filtran los elementos
     delete c.fuente;        // origen del resultado (.glb): dato informativo, no es una regla
+    delete c.addin;         // ítems del bloque manual que vinieron del JSON del add-in: informativo
     return c;
 }
 
