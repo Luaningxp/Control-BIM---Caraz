@@ -5,6 +5,7 @@ import {
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
     confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, fechaEnRango, msgFechaFueraRango, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
 import { ESTADO_ESPERA, puedeCambiarEstado, llenarSelectMotivo, ultimaCausaEspera, nombreCausaPorId } from './espera.js';
+import { puedeImportarMatriz } from './matriz-restricciones.js';
 import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, fijarLineaBasePlanificacion, badgeReprogramada } from './reprogramaciones.js';
 
 
@@ -722,6 +723,7 @@ export function renderTabla(container) {
                 </div>
                 ${puedeCambioMasivo() ? `<button onclick="window.toggleModoMasivo()" class="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${modoMasivo ? 'bg-sky-600 text-white' : 'border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}" title="Solo administradores"><i class="fa-solid fa-layer-group"></i> ${modoMasivo ? 'Terminar edición de grupos' : 'Editar grupos masivamente'}</button>` : ''}
                 ${canRestore() ? `<button onclick="window.toggleVerArchivadas()" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5" title="Actividades eliminadas (solo administradores)"><i class="fa-solid fa-box-archive"></i> Archivadas (${(state.tasksTodasCache || []).filter(t => t.archivada_en).length})</button>` : ''}
+                ${puedeImportarMatriz() ? `<button onclick="window.importarMatrizRestricciones()" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5" title="Crea o actualiza actividades desde el Excel de la matriz de restricciones (Área BIM, no cumplidas)"><i class="fa-solid fa-file-excel text-green-600"></i> Importar matriz</button>` : ''}
                 <button onclick="window.fetchAll().then(window.renderView)" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-lg text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-600 transition"><i class="fa-solid fa-rotate-right mr-1"></i> Refrescar</button>
             </div>
         </div>
