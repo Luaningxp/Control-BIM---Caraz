@@ -644,3 +644,27 @@ function mostrarResultado(r) {
         toast(`Matriz importada · ${lineas.join(' · ')}`);
     }
 }
+
+// ---------- distinguir las actividades que vienen de la matriz ----------
+export const esDeMatriz = (t) => !!(t && t.matriz_numero && t.matriz_clasificacion);
+
+const textoMatriz = (t) => `Matriz de restricciones · ${t.matriz_clasificacion} · N° ${t.matriz_numero}`;
+
+// Etiqueta "MR" (Tabla, Kanban). En el Gantt (SVG) se usa el prefijo de texto PREFIJO_GANTT.
+export function badgeMatriz(t) {
+    if (!esDeMatriz(t)) return '';
+    return `<span class="inline-block shrink-0 px-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 font-sans font-bold text-[9px] leading-4" title="${escapeHtml(textoMatriz(t))}">MR</span>`;
+}
+export const PREFIJO_GANTT = '[MR] ';
+
+// Línea de solo lectura en la ficha de edición
+export function mostrarInfoMatriz(t) {
+    const el = document.getElementById('task-matriz-info');
+    if (!el) return;
+    if (!esDeMatriz(t)) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    const cuando = t.matriz_importado_en
+        ? new Date(t.matriz_importado_en).toLocaleString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '—';
+    el.innerHTML = `${badgeMatriz(t)} <span>De la matriz de restricciones: <b>${escapeHtml(t.matriz_clasificacion)} · N° ${escapeHtml(t.matriz_numero)}</b> · última importación ${escapeHtml(cuando)}</span>`;
+    el.classList.remove('hidden');
+}

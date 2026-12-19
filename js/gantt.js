@@ -1,3 +1,4 @@
+import { esDeMatriz, badgeMatriz, PREFIJO_GANTT } from './matriz-restricciones.js';
 import { state } from './db.js';
 import { escapeHtml, fmtDate, nombreFormateado, semaforo, getCriticidad, getIniciales, colorAvatar, today, hoyLima, isoLocal, toast } from './utils.js';
 import { canEdit, canDelete } from './tabla.js';
@@ -292,7 +293,7 @@ function inicializarGantt(tareas) {
         const nRep = getReprogramaciones(t.id).length;
         return {
             id: String(t.id),
-            name: `${nRep ? `↻×${nRep} ` : ''}${t.codigo_contenedor || ''} ${t.actividad}`,
+            name: `${nRep ? `↻×${nRep} ` : ''}${esDeMatriz(t) ? PREFIJO_GANTT : ''}${t.codigo_contenedor || ''} ${t.actividad}`,
             start: t.fecha_inicio_programado,
             end: t.fecha_fin,
             progress: t.estado === 'Cerrado' ? 100 : t.estado === 'En proceso' ? 50 : 0,
@@ -338,7 +339,7 @@ function inicializarGantt(tareas) {
                     <div class="p-3 bg-white rounded-lg shadow-lg border border-slate-200 text-xs min-w-[240px]">
                         <div class="flex items-center gap-2 mb-1">
                             <div class="w-2.5 h-2.5 rounded-full" style="background: ${color};"></div>
-                            <p class="font-bold text-slate-800">${escapeHtml(original.codigo_contenedor || '')}</p>
+                            <p class="font-bold text-slate-800 flex items-center gap-1">${escapeHtml(original.codigo_contenedor || '')}${badgeMatriz(original)}</p>
                         </div>
                         <p class="text-slate-700 mb-2 leading-snug">${escapeHtml(original.actividad)}</p>
                         <div class="text-[11px] text-slate-500 space-y-0.5 pt-2 border-t border-slate-100">
@@ -1440,7 +1441,7 @@ function inicializarGanttParaPDF(tasksData) {
             id: String(t.id),
             name: t._isPhantom ? '' : (() => {
                 const nRep = getReprogramaciones(t.id).length;
-                return `${nRep ? `↻×${nRep} ` : ''}${t.codigo_contenedor || ''} ${t.actividad || ''}`;
+                return `${nRep ? `↻×${nRep} ` : ''}${esDeMatriz(t) ? PREFIJO_GANTT : ''}${t.codigo_contenedor || ''} ${t.actividad || ''}`;
             })(),
             start: t.start || t.fecha_inicio_programado,
             end: t.end || t.fecha_fin,

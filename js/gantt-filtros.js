@@ -9,11 +9,12 @@ import { escapeHtml, nombreFormateado, semaforo, getCriticidad, hoyLima, sumarDi
 import { esDiaLaborable } from './roster.js';
 import { calcularEstancadas, umbralEstancada } from './flujo.js';
 import { TIPOS_REPROGRAMACION } from './reprogramaciones.js';
+import { esDeMatriz } from './matriz-restricciones.js';
 
 export const ESTADOS = ['No iniciado', 'En proceso', 'En espera', 'Cerrado'];
 
 export const filtrosVacios = () => ({
-    grupos: [], especialidades: [], criticidades: [],
+    grupos: [], especialidades: [], criticidades: [], origen: '',
     responsables: [], recursos: [], misActividades: false, sinResponsable: false,
     asignacion: '', nRecursos: [],
     reprog: '', reprogMin: '', reprogTipos: [], reprogCausas: [], reprogCuando: '', reprogDesde: '', reprogHasta: '', desvioMin: '',
@@ -100,6 +101,7 @@ function reprogRelevantes(t, f, ctx) {
 const CRITERIOS = [
     { id: 'grupos', keys: ['grupos'], test: (t, f) => f.grupos.includes(t.grupo || '__sin__') },
     { id: 'especialidades', keys: ['especialidades'], test: (t, f) => f.especialidades.includes(String(t.especialidad_id)) },
+    { id: 'origen', keys: ['origen'], test: (t, f) => f.origen === 'matriz' ? esDeMatriz(t) : !esDeMatriz(t) },
     { id: 'criticidades', keys: ['criticidades'], test: (t, f) => f.criticidades.includes(getCriticidad(t)) },
     { id: 'responsables', keys: ['responsables'], test: (t, f) => f.responsables.includes(t.responsable_id) },
     { id: 'recursos', keys: ['recursos'], test: (t, f, c) => { const s = c.recursosPor.get(String(t.id)); return !!s && f.recursos.some(u => s.has(u)); } },
@@ -210,6 +212,7 @@ export function fichasActivas(f, ops) {
     if (f.reprogMin) out.push({ key: 'reprogMin', texto: `Reprogramadas ≥ ${f.reprogMin} veces` });
     if (f.reprogCuando) out.push({ key: 'reprogCuando', texto: `Reprogramadas: ${f.reprogCuando === 'rango' ? `${f.reprogDesde ? fmtDate(f.reprogDesde) : '…'} – ${f.reprogHasta ? fmtDate(f.reprogHasta) : '…'}` : CUANDO_REPROG[f.reprogCuando]}` });
     if (f.desvioMin) out.push({ key: 'desvioMin', texto: `Desvío línea base ≥ ${f.desvioMin} d` });
+    if (f.origen) out.push({ key: 'origen', texto: f.origen === 'matriz' ? 'Origen: matriz (MR)' : 'Origen: creadas en la app' });
     if (f.estancadas) out.push({ key: 'estancadas', texto: 'Estancadas' });
     if (f.fechaAtajo) out.push({ key: 'fechaAtajo', texto: ATAJOS_FECHA[f.fechaAtajo] });
     if (f.iniDesde) out.push({ key: 'iniDesde', texto: `Inicio ≥ ${fmtDate(f.iniDesde)}` });
@@ -255,7 +258,7 @@ Las reprogramaciones migradas no cuentan.`,
 <li><b>Semáforo</b>: vencida, por vencer (7 días o menos) o a tiempo.</li>
 <li><b>Estancadas</b>: misma regla de Restricciones (sin horas en Manpower los últimos días laborables).</li>
 <li><b>En espera por motivo</b>: solo actividades En espera con ese motivo.</li></ul>`,
-    'Clasificación': `Filtra por <b>grupo</b>, <b>especialidad</b> o <b>criticidad</b>. Marca varias opciones para ver cualquiera de ellas.`
+    'Clasificación': `Filtra por <b>grupo</b>, <b>especialidad</b>, <b>criticidad</b> u <b>origen</b> (MR = vino de la matriz de restricciones). Marca varias opciones para ver cualquiera de ellas.`
 };
 
 // ---------------- Panel ----------------
@@ -366,7 +369,8 @@ export function htmlPanel(f, tareasBase, ctx, abierto) {
                 <div>${etq('Grupo')}${lista('grupos', { alto: true })}</div>
                 <div>${etq('Especialidad')}${lista('especialidades', { alto: true })}</div>
                 <div>${etq('Criticidad')}${lista('criticidades')}</div>
-            `, ['grupos', 'especialidades', 'criticidades'])}
+                <div>${etq('Origen')}${radios('origen', [['', 'Todas'], ['matriz', 'Matriz (MR)'], ['app', 'Creadas en la app']])}</div>
+            `, ['grupos', 'especialidades', 'criticidades', 'origen'])}
             <div class="border-t border-slate-200 pt-4">
                 <button onclick="window.clearGanttFilters()" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-eraser mr-1"></i> Limpiar filtros</button>
             </div>

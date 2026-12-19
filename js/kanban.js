@@ -1,3 +1,4 @@
+import { badgeMatriz } from './matriz-restricciones.js';
 import { ESTADO_ESPERA, pedirMotivoEspera, nombreCausaPorId } from './espera.js';
 import { supabaseClient, state, fetchAll } from './db.js';
 import { 
@@ -182,6 +183,7 @@ export function renderKanban(container) {
                                             <span class="flex items-center gap-1.5">
                                             <span class="font-mono text-[10px] text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">${t.codigo_contenedor || '–'}</span>
                                             ${badgeReprogramada(t.id)}
+                                            ${badgeMatriz(t)}
                                         </span>
                                         ${cdeBadge(t.estado_cde, t.codigo_aptitud)}
                                     </div>
