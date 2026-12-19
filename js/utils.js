@@ -161,6 +161,16 @@ export const ESTADO_REAPERTURA_DEFAULT = 'En proceso';
 export const esArchivada = (t) => !!(t && t.archivada_en);
 
 /**
+ * Rango de años aceptado para cualquier fecha de una actividad (igual que el CHECK
+ * de sql/029_fechas_rango_valido.sql). Evita años mal digitados como 0206 o 20026.
+ */
+export const FECHA_MIN = '2020-01-01';
+export const FECHA_MAX = '2035-12-31';
+export const fechaEnRango = (f) => !f || (/^\d{4}-\d{2}-\d{2}$/.test(f) && f >= FECHA_MIN && f <= FECHA_MAX);
+export const msgFechaFueraRango = (etiqueta, f) =>
+    `${etiqueta}: el año ${String(f || '').slice(0, 4) || '?'} no es válido. Usa una fecha entre 2020 y 2035.`;
+
+/**
  * Valida la fecha de cierre real. Devuelve null si es válida o el mensaje de error.
  * - Nunca futura: como máximo hoy en hora de Lima.
  * - No anterior a la fecha de inicio programada.

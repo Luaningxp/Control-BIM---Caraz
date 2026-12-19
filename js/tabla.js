@@ -3,7 +3,7 @@ import { marcarAperturaModalTask } from './esc-modal.js';
 import { 
     escapeHtml, fmtDate, cdeBadge, nombreResponsable, toast, 
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
-    confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
+    confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, fechaEnRango, msgFechaFueraRango, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
 import { ESTADO_ESPERA, puedeCambiarEstado, llenarSelectMotivo, ultimaCausaEspera, nombreCausaPorId } from './espera.js';
 import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, fijarLineaBasePlanificacion, badgeReprogramada } from './reprogramaciones.js';
 
@@ -1558,6 +1558,17 @@ export async function saveTask(e) {
         fechaCierre: document.getElementById('task-fecha-cierre').value,
         previa: previaTarea
     });
+    // Años fuera de rango (p. ej. 0206 en vez de 2026) inflan la latencia y el PPC
+    for (const [idCampo, etiqueta] of [['task-fecha-inicio', 'Inicio Prog.'], ['task-fecha-fin', 'Fin Prog.'], ['task-fecha-cierre', 'Fecha de cierre']]) {
+        const el = document.getElementById(idCampo);
+        if (el && el.value && !fechaEnRango(el.value)) {
+            toast(msgFechaFueraRango(etiqueta, el.value));
+            el.focus();
+            if (btn) { btn.disabled = false; btn.innerHTML = 'Guardar'; }
+            return;
+        }
+    }
+
     const errFechaCierre = validarFechaCierre({
         fechaCierre,
         fechaInicio: document.getElementById('task-fecha-inicio')?.value || previaTarea?.fecha_inicio_programado || null
