@@ -661,10 +661,10 @@ export function badgeMatriz(t) {
 export const prefijoGantt = (t) => esDeMatriz(t) ? `[${codigoMatriz(t)}] ` : '';
 
 // ---------- búsqueda por código de la matriz ----------
-// "MR-212", "mr 212", "MR212" -> solo esa(s) de la matriz; "MR" -> todas las de la matriz.
+// "MR-212", "mr 212", "MR212" -> solo esa(s) de la matriz; "MR" o "MR-" -> todas las de la matriz.
 // Solo el número ("212") -> las de N° 212 exacto, además de lo que ya encuentra el buscador.
 export function consultaMatriz(q) {
-    const m = String(q || '').trim().toLowerCase().match(/^mr(?:[\s\-]*(\d+))?$/);
+    const m = String(q || '').trim().toLowerCase().match(/^mr[\s\-]*(\d+)?$/);
     return m ? { numero: m[1] || null } : null;
 }
 export function coincideConsultaMatriz(t, cm) {
