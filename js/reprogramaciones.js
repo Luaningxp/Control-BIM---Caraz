@@ -48,7 +48,7 @@ export function detectarReprogramacion(previa, payload) {
 
 // Muestra el modal y devuelve { causa_id, comentario }, { planificacion: true }
 // (solo admins: "Es planificación, no registrar") o null si se cancela
-export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } = {}) {
+export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false, actividad = '', textoCancelar = 'Cancelar' } = {}) {
     return new Promise(resolve => {
         const causas = (state.causasCache || []).filter(c => c.activo !== false);
         const linea = (label, ant, nuevo) => (!ant || !nuevo || ant === nuevo) ? '' : `
@@ -65,6 +65,7 @@ export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } =
                 <h3 class="font-bold text-sm text-slate-800 dark:text-white">
                     <i class="fa-solid fa-calendar-plus text-purple-600 mr-1"></i> Reprogramación de actividad
                 </h3>
+                ${actividad ? `<p class="text-xs text-slate-600 dark:text-slate-300 line-clamp-3" title="${escapeHtml(actividad)}">${escapeHtml(actividad)}</p>` : ''}
                 <div class="text-xs bg-slate-50 dark:bg-slate-900 rounded-lg p-3 space-y-1">
                     ${linea('Inicio', r.iniAnt, r.iniNuevo)}
                     ${linea('Fin', r.finAnt, r.finNuevo)}
@@ -93,7 +94,7 @@ export function pedirMotivoReprogramacion(r, { permitirPlanificacion = false } =
                         <p class="text-[10px] text-slate-500 dark:text-slate-400">Guarda las fechas sin contarlo como reprogramación. La fecha original pasa a ser la nueva.</p>
                     </div>` : ''}
                     <div class="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
-                        <button type="button" id="rp-cancelar" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300">Cancelar</button>
+                        <button type="button" id="rp-cancelar" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300">${escapeHtml(textoCancelar)}</button>
                         <button type="submit" class="px-4 py-1.5 bg-sky-600 text-white font-semibold rounded hover:bg-sky-700">Confirmar reprogramación</button>
                     </div>
                 </form>

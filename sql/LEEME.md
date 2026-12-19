@@ -41,6 +41,10 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 024 | `024_auditoria_modelos.sql` | Auditoría de modelos: resultados semanales por modelo y subcontrata (CSV de LinkParamExtract + bloque manual + historial importado del Excel Resumen general), pesos y listas de validación (solo admin), plantillas de auditoría y borradores temporales (se borran a los 7 días con pg_cron). Suben y auditan admin y supervisores; todos ven |
 | 025 | `025_auditoria_nc_categorias.sql` | Auditoría de modelos: tabla de parámetros no definidos (N/C) por categoría |
 | 026 | `026_eliminar_reprogramaciones.sql` | eliminar reprogramaciones (solo admin, desde el historial ×N): las fechas actuales no cambian, se recalculan la línea base y las fotos del PPC afectadas; copia en `reprogramaciones_eliminadas` (solo admin la lee). Nadie borra directo en la tabla. Requiere 015 y 018 |
+| 027 | `027_visor_plantillas.sql` | Visor 3D: plantillas de auditoría |
+| 028 | `028_visor_modelos.sql` | Visor 3D: modelos del proyecto (Cloudflare R2) |
+| 029 | `029_fechas_rango_valido.sql` | fechas de actividades con año entre 2020 y 2035 |
+| 030 | `030_matriz_restricciones.sql` | Tabla > Importar matriz: guarda en la actividad la clave de la matriz de restricciones (Clasificación + N°) y la última descripción importada |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (línea base: 018, 026; Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.

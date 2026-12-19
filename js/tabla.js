@@ -5,6 +5,7 @@ import {
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
     confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, fechaEnRango, msgFechaFueraRango, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
 import { ESTADO_ESPERA, puedeCambiarEstado, llenarSelectMotivo, ultimaCausaEspera, nombreCausaPorId } from './espera.js';
+import { puedeImportarMatriz, esDeMatriz, badgeMatriz, mostrarInfoMatriz, consultaMatriz, coincideConsultaMatriz, coincideNumeroMatriz } from './matriz-restricciones.js';
 import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, fijarLineaBasePlanificacion, badgeReprogramada } from './reprogramaciones.js';
 
 
@@ -395,7 +396,8 @@ let tableState = {
         iniDesde: '', iniHasta: '', finDesde: '', finHasta: '',
         cierreDesde: '', cierreHasta: '',
         soloVencidas: false, soloPorVencer: false, soloSinFecha: false,
-        soloAsignadosAMi: true
+        soloAsignadosAMi: true,
+        origen: ''
     },
     colWidths: {
         codigo: 100, actividad: 280, grupo: 120, especialidad: 100, responsable: 140, recursos: 130, planos: 130,
@@ -519,7 +521,9 @@ function getProcessedTasks() {
     let result = [...state.tasksCache];
         if (tableState.filters.search) {
         const q = tableState.filters.search.toLowerCase().trim();
+        const cm = consultaMatriz(q);
         result = result.filter(t => {
+            if (cm) return coincideConsultaMatriz(t, cm); // MR, MR-212, mr 212
             // 1. Nombre del responsable
             const nombreResp = (nombreResponsable(t, state.perfilesTodosCache) || '').toLowerCase();
             
@@ -536,7 +540,8 @@ function getProcessedTasks() {
             return (t.actividad || '').toLowerCase().includes(q) || 
                    (t.codigo_contenedor || '').toLowerCase().includes(q) ||
                    nombreResp.includes(q) ||
-                   nombresRecursos.includes(q);
+                   nombresRecursos.includes(q) ||
+                   coincideNumeroMatriz(t, q);
         });
     }
     if (tableState.filters.grupo === SIN_GRUPO) result = result.filter(t => !t.grupo);
@@ -562,6 +567,8 @@ function getProcessedTasks() {
     if (tableState.filters.soloAsignadosAMi) {
         result = result.filter(esMia);
     }
+    if (tableState.filters.origen === 'matriz') result = result.filter(esDeMatriz);
+    else if (tableState.filters.origen === 'app') result = result.filter(t => !esDeMatriz(t));
     if (tableState.filters.soloPorVencer) result = result.filter(t => semaforo(t) === 'Por vencer');
     if (tableState.filters.soloSinFecha) result = result.filter(t => semaforo(t) === 'Sin fecha');
 
@@ -722,6 +729,7 @@ export function renderTabla(container) {
                 </div>
                 ${puedeCambioMasivo() ? `<button onclick="window.toggleModoMasivo()" class="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${modoMasivo ? 'bg-sky-600 text-white' : 'border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}" title="Solo administradores"><i class="fa-solid fa-layer-group"></i> ${modoMasivo ? 'Terminar edición de grupos' : 'Editar grupos masivamente'}</button>` : ''}
                 ${canRestore() ? `<button onclick="window.toggleVerArchivadas()" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5" title="Actividades eliminadas (solo administradores)"><i class="fa-solid fa-box-archive"></i> Archivadas (${(state.tasksTodasCache || []).filter(t => t.archivada_en).length})</button>` : ''}
+                ${puedeImportarMatriz() ? `<button onclick="window.importarMatrizRestricciones()" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5" title="Crea o actualiza actividades desde el Excel de la matriz de restricciones (Área BIM, no cumplidas)"><i class="fa-solid fa-file-excel text-green-600"></i> Importar matriz</button>` : ''}
                 <button onclick="window.fetchAll().then(window.renderView)" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-lg text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-600 transition"><i class="fa-solid fa-rotate-right mr-1"></i> Refrescar</button>
             </div>
         </div>
@@ -792,7 +800,7 @@ export function renderTabla(container) {
                                     
                                     let contenido = '';
                                     switch(col) {
-                                        case 'codigo': contenido = `<td data-col="codigo" class="p-3 font-mono text-[10px] text-slate-400 truncate ${stickyClass}" style="${colStyle('codigo')} ${stickyStyle}">${t.codigo_contenedor || '–'}</td>`; break;
+                                        case 'codigo': contenido = `<td data-col="codigo" class="p-3 font-mono text-[10px] text-slate-400 truncate ${stickyClass}" style="${colStyle('codigo')} ${stickyStyle}"><span class="inline-flex items-center gap-1">${t.codigo_contenedor || '–'}${badgeMatriz(t)}</span></td>`; break;
                                         case 'actividad': contenido = `<td data-col="actividad" class="p-3 truncate ${stickyClass}" style="${colStyle('actividad')} ${stickyStyle}" title="${escapeHtml(t.actividad)}"><div class="font-medium text-slate-900 dark:text-slate-100 text-[12px] flex items-center gap-1.5"><span class="truncate">${escapeHtml(t.actividad)}</span>${badgeReprogramada(t.id)}</div>${t.nota ? `<div class="text-[10px] text-slate-400 italic mt-0.5 line-clamp-1">${escapeHtml(t.nota)}</div>` : ''}</td>`; break;
                                         case 'especialidad': contenido = `<td data-col="especialidad" class="p-3 text-slate-500 dark:text-slate-400 text-[11px] truncate" style="${colStyle('especialidad')}">${escapeHtml(nombreEspecialidad(t.especialidad_id))}</td>`; break;
                                         case 'grupo': contenido = `<td data-col="grupo" class="p-3 text-slate-500 dark:text-slate-400 text-[11px] truncate" style="${colStyle('grupo')}">${escapeHtml(t.grupo || '-')}</td>`; break;
@@ -884,6 +892,14 @@ window.toggleFilterDrawer = function() {
                             <option value="">Todos</option>
                             <option value="${SIN_GRUPO}" ${tableState.filters.grupo === SIN_GRUPO ? 'selected' : ''}>— SIN GRUPO —</option>
                             ${[...new Set([...state.gruposCache.map(g => g.nombre), ...gruposOpts])].sort().map(g => `<option value="${escapeHtml(g)}" ${tableState.filters.grupo === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Origen</label>
+                        <select class="inp" onchange="window.applyTableFilter('origen', this.value)">
+                            <option value="">Todas</option>
+                            <option value="matriz" ${tableState.filters.origen === 'matriz' ? 'selected' : ''}>Solo de la matriz de restricciones (MR)</option>
+                            <option value="app" ${tableState.filters.origen === 'app' ? 'selected' : ''}>Solo creadas en la app</option>
                         </select>
                     </div>
                     <div>
@@ -980,7 +996,8 @@ window.clearTableFilters = function() {
         iniDesde: '', iniHasta: '', finDesde: '', finHasta: '',
         cierreDesde: '', cierreHasta: '',
         soloVencidas: false, soloPorVencer: false, soloSinFecha: false,
-        soloAsignadosAMi: true
+        soloAsignadosAMi: true,
+        origen: ''
     };
     
     // ▼ Añadir esta línea ▼
@@ -1003,7 +1020,7 @@ function esResponsableValido(p) {
 
 export function openModal() {
     if (!state.isAdmin && !state.isCoordinador && !state.isSupervisor) return;
-    document.getElementById('modal-title').innerText = "Nueva Actividad";
+    document.getElementById('modal-title').innerText = "Nueva Actividad"; mostrarInfoMatriz(null);
     document.getElementById('historial-estados-container')?.classList.add('hidden');
     
             ['task-id','task-actividad','task-fecha-inicio','task-fecha-fin','task-fecha-cierre','task-nota'].forEach(id => {
@@ -1062,7 +1079,7 @@ export function editTask(id) {
     // Visitante: abre la ficha completa en solo lectura (sin Guardar)
     if (!t || (!canEdit(t) && !state.isVisitante)) return;
     
-    document.getElementById('modal-title').innerText = "Editar Actividad";
+    document.getElementById('modal-title').innerText = "Editar Actividad"; mostrarInfoMatriz(t);
     document.getElementById('task-id').value = t.id;
     document.getElementById('task-actividad').value = t.actividad || '';
     
@@ -1147,7 +1164,7 @@ export function duplicateTask(id) {
         return;
     }
 
-    document.getElementById('modal-title').innerText = "Duplicar Actividad";
+    document.getElementById('modal-title').innerText = "Duplicar Actividad"; mostrarInfoMatriz(null);
     document.getElementById('task-id').value = '';
     document.getElementById('task-actividad').value = `${t.actividad} (copia)`;
 
