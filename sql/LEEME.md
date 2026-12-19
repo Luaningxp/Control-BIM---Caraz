@@ -45,6 +45,7 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 028 | `028_visor_modelos.sql` | Visor 3D: modelos del proyecto (Cloudflare R2) |
 | 029 | `029_fechas_rango_valido.sql` | fechas de actividades con año entre 2020 y 2035 |
 | 030 | `030_matriz_restricciones.sql` | Tabla > Importar matriz: guarda en la actividad la clave de la matriz de restricciones (Clasificación + N°) y la última descripción importada |
+| 031 | `031_coordinador_permisos_maximos.sql` | el coordinador cambia contraseñas (también la del BIM Manager) y pasa contenedores del CDE a Archived, igual que el admin |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (línea base: 018, 026; Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.
