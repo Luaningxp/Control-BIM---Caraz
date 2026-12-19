@@ -1,5 +1,5 @@
 import { state, tareaPorId } from './db.js';
-import { toast, fmtDate, escapeHtml, nombreFormateado, getIniciales, colorAvatar, today, hoyLima, isoLocal, sumarDias, lunesDeSemana, domingoDeSemana, latenciaPromedio } from './utils.js';
+import { toast, fmtDate, escapeHtml, nombreFormateado, getIniciales, colorAvatar, today, hoyLima, isoLocal, sumarDias, lunesDeSemana, domingoDeSemana, latenciaPromedio, tarjetaKPI } from './utils.js';
 import { esDiaLaborable, tipoDia } from './roster.js';
 import { armarReporteModeladores, exportarPDFModeladores, PERIODOS_REPORTE } from './reporte-modeladores.js';
 
@@ -369,26 +369,10 @@ export function renderRecursos(container) {
         </div>
 
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-            <div class="card kpi-card p-3 border-l-4 border-sky-500">
-                <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Ocupación registrada</p>
-                <p class="text-2xl font-bold mt-1 text-sky-700">${ocupacionSemana === null ? '—' : ocupacionSemana + '%'}</p>
-                <p class="text-[10px] text-slate-400">${horasSemanaModeladores.toFixed(1)} h de ${capacidadSemana.toFixed(1)} h disponibles (roster, ${textoRango})</p>
-            </div>
-            <div class="card kpi-card p-3 border-l-4 border-teal-500">
-                <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Horas del periodo</p>
-                <p class="text-2xl font-bold mt-1 text-teal-700">${horasPeriodo.toFixed(1)} h</p>
-                <p class="text-[10px] text-slate-400">Todo el equipo · ${textoRango}</p>
-            </div>
-            <div class="card kpi-card p-3 border-l-4 ${modeladoresPendientesHoy > 0 ? 'border-red-500' : 'border-emerald-500'}">
-                <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Pendientes Hoy ${TAG_FIJO}</p>
-                <p class="text-2xl font-bold mt-1 ${modeladoresPendientesHoy > 0 ? 'text-red-700' : 'text-emerald-700'}">${modeladoresPendientesHoy}</p>
-                <p class="text-[10px] text-slate-400">De ${laboranHoy.length} que laboran hoy</p>
-            </div>
-            <div class="card kpi-card p-3 border-l-4 ${modeladoresPendientesAyer > 0 ? 'border-red-500' : 'border-emerald-500'}">
-                <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Pendientes Ayer ${TAG_FIJO}</p>
-                <p class="text-2xl font-bold mt-1 ${modeladoresPendientesAyer > 0 ? 'text-red-700' : 'text-emerald-700'}">${modeladoresPendientesAyer}</p>
-                <p class="text-[10px] text-slate-400">Su último día laborable < 100%</p>
-            </div>
+            ${tarjetaKPI({ label: 'Ocupación registrada', value: ocupacionSemana === null ? '—' : ocupacionSemana + '%', sub: `${horasSemanaModeladores.toFixed(1)} h de ${capacidadSemana.toFixed(1)} h disponibles (roster, ${textoRango})` })}
+            ${tarjetaKPI({ label: 'Horas del periodo', value: horasPeriodo.toFixed(1) + ' h', sub: `Todo el equipo · ${textoRango}` })}
+            ${tarjetaKPI({ label: `Pendientes hoy ${TAG_FIJO}`, value: modeladoresPendientesHoy, sub: `De ${laboranHoy.length} que laboran hoy`, tono: modeladoresPendientesHoy > 0 ? 'bad' : 'ok' })}
+            ${tarjetaKPI({ label: `Pendientes ayer ${TAG_FIJO}`, value: modeladoresPendientesAyer, sub: 'Su último día laborable &lt; 100%', tono: modeladoresPendientesAyer > 0 ? 'bad' : 'ok' })}
         </div>
 
         <div class="grid lg:grid-cols-2 gap-3 mb-4">

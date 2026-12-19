@@ -1,7 +1,7 @@
 import { colorTema } from './tema.js';
 import { state } from './db.js';
 import { esDiaLaborable } from './roster.js';
-import { WEIGHT, DAY, today, daysToDeadline, isCerrado, semaforo, escapeHtml, getCriticidad, fmtDate, nombreFormateado, isoLocal, hoyLima, sumarDias, lunesDeSemana, TZ_PROYECTO, latenciaPromedio, cerradaTarde, esAdminManpower } from './utils.js';
+import { WEIGHT, DAY, today, daysToDeadline, isCerrado, semaforo, escapeHtml, getCriticidad, fmtDate, nombreFormateado, isoLocal, hoyLima, sumarDias, lunesDeSemana, TZ_PROYECTO, latenciaPromedio, cerradaTarde, esAdminManpower, tarjetaKPI } from './utils.js';
 import { puedeVerLogros } from './reporte-logros.js';
 import { calcularEstancadas, calcularFlujo, umbralEstancada } from './flujo.js';
 
@@ -93,12 +93,7 @@ function seccionPortafolio() {
                 </div>
             </div>
             <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 mb-4">
-                ${tarjetas.map(x => `
-                    <div class="rounded-lg bg-${x.color}-50 border border-${x.color}-100 p-3">
-                        <p class="text-[10px] font-semibold uppercase tracking-wider text-${x.color}-800">${x.label}</p>
-                        <p class="text-3xl font-bold text-${x.color}-700 leading-tight">${x.value}</p>
-                        <p class="text-[10px] text-slate-500">${x.sub}</p>
-                    </div>`).join('')}
+                ${tarjetas.map(x => tarjetaKPI(x)).join('')}
             </div>
             ${d.n ? `<div class="chart-box" style="height: ${Math.min(80 + filas * 34, 520)}px;"><canvas id="chart-portafolio"></canvas></div>`
                   : '<p class="text-[11px] text-slate-400 italic text-center py-6">Sin actividades.</p>'}
@@ -533,12 +528,7 @@ function seccionBloqueos() {
             <p class="text-[11px] text-slate-500 mb-2">Bloqueos con su motivo (catálogo de causas de incumplimiento). Días laborables según el roster del responsable. Usa los mismos filtros del Pareto de causas.</p>
             ${d.sinTabla ? '<p class="text-[11px] text-amber-700 mb-2">Aún no hay historial de bloqueos: ejecuta sql/009_espera_bloqueos_ppc_responsable.sql en Supabase.</p>' : ''}
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
-                ${tarjetas.map(x => `
-                    <div class="card p-3 border-l-4 border-${x.color}-500">
-                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${x.label}</p>
-                        <p class="text-xl font-bold mt-1 text-${x.color}-700">${x.value}</p>
-                        <p class="text-[10px] text-slate-400">${x.sub}</p>
-                    </div>`).join('')}
+                ${tarjetas.map(x => tarjetaKPI(x)).join('')}
             </div>
             <div class="grid lg:grid-cols-5 gap-3">
                 <div class="lg:col-span-3 card overflow-x-auto">
@@ -612,12 +602,7 @@ function seccionEstancadas() {
             <h4 class="font-semibold text-sm text-slate-800">Restricciones · actividades estancadas</h4>
             <p class="text-[11px] text-slate-500 mb-2">En proceso (o no iniciadas con inicio ya pasado) sin horas registradas por su responsable ni sus recursos en los últimos ${n} días laborables según el Roster. Hoy no cuenta hasta que termina el día. Acción: registrar horas, pasarla a En espera con motivo, reprogramarla o cerrarla.</p>
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
-                ${tarjetas.map(x => `
-                    <div class="card p-3 border-l-4 border-${x.color}-500">
-                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${x.label}</p>
-                        <p class="text-xl font-bold mt-1 text-${x.color}-700">${x.value}</p>
-                        <p class="text-[10px] text-slate-400">${x.sub}</p>
-                    </div>`).join('')}
+                ${tarjetas.map(x => tarjetaKPI(x)).join('')}
             </div>
             <div class="card overflow-x-auto" ${modoPDF ? '' : 'style="max-height: 420px; overflow-y: auto;"'}>
                 <table class="w-full text-left text-xs">
@@ -705,12 +690,7 @@ function seccionFlujo(por = flujoState.por, canvasId = 'chart-flujo') {
                 ${modoPDF ? '' : `<div class="flex gap-1 text-[11px]">${btn('grupo', 'Por grupo')}${btn('especialidad', 'Por especialidad')}</div>`}
             </div>
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
-                ${tarjetas.map(x => `
-                    <div class="card p-3 border-l-4 border-${x.color}-500">
-                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${x.label}</p>
-                        <p class="text-xl font-bold mt-1 text-${x.color}-700">${x.value}</p>
-                        <p class="text-[10px] text-slate-400">${x.sub}</p>
-                    </div>`).join('')}
+                ${tarjetas.map(x => tarjetaKPI(x)).join('')}
             </div>
             <div class="grid lg:grid-cols-5 gap-3">
                 <div class="lg:col-span-2 card p-4">
@@ -776,6 +756,36 @@ function nombreResponsableDash(t) {
 }
 
 // ------------------------------------------------------------------
+// PPC DE LA SEMANA: dato principal del Dashboard (Last Planner).
+// Número grande, barra de avance con la meta marcada y comparación con la
+// semana anterior. Verde si alcanza la meta, rojo si no.
+// ------------------------------------------------------------------
+function tarjetaPPC(sa, prev, meta) {
+    const hay = sa && sa.ppc !== null && sa.ppc !== undefined;
+    const ppc = hay ? Number(sa.ppc) : null;
+    const tono = !hay ? '' : (ppc >= meta ? ' kpi-ok' : ' kpi-bad');
+    const ad = sa ? Number(sa.adelantadas || 0) : 0;
+    const prevPpc = prev && prev.ppc !== null && prev.ppc !== undefined ? Number(prev.ppc) : null;
+    const delta = hay && prevPpc !== null ? deltaSemana(ppc, prevPpc, 1) : '';
+    const relleno = hay ? Math.max(0, Math.min(ppc, 100)) : 0;
+    const detalle = !sa ? 'Aún no hay datos de esta semana.'
+        : `${sa.cumplidas} de ${sa.comprometidas} cumplidas${ad ? `, +${ad} adelantadas` : ''}`;
+    return `
+        <div class="kpi kpi-ppc col-span-2">
+            <div class="kpi-ppc-cab">
+                <p class="kpi-label">PPC de la semana</p>
+                ${delta ? `<p class="kpi-sub">${prevPpc === ppc ? 'Igual que la semana anterior' : `${delta} pts vs. semana anterior`}</p>` : ''}
+            </div>
+            <p class="kpi-valor${tono}">${hay ? ppc + '%' : '—'}</p>
+            <div class="kpi-ppc-barra" role="img" aria-label="PPC ${hay ? ppc : 0}% frente a meta ${meta}%">
+                <span class="kpi-ppc-relleno${tono ? ' ' + tono.trim() + '-bg' : ''}" style="width:${relleno}%"></span>
+                <span class="kpi-ppc-meta" style="left:${Math.min(meta, 100)}%"></span>
+            </div>
+            <p class="kpi-sub">${detalle} · meta ${meta}%</p>
+        </div>`;
+}
+
+// ------------------------------------------------------------------
 // VISTA
 // Orden de reporte: 1 Portafolio · 2 Operación de la semana (+ Flujo) · 3 Causas
 // · 4 Restricciones (En espera + Estancadas) · 5 Equipo. Cada cifra aparece una sola vez.
@@ -804,20 +814,10 @@ function dibujarDashboard(container, opciones) {
     const meta = metaPPC();
 
     const KPI = [
-        (() => {
-            if (!sa) return { label: 'PPC de la semana', value: '—', sub: 'sin datos', color: 'teal', icon: 'fa-chart-line' };
-            const ad = Number(sa.adelantadas || 0);
-            return {
-                label: 'PPC de la semana',
-                value: sa.ppc !== null && sa.ppc !== undefined ? sa.ppc + '%' : '—',
-                sub: `${sa.cumplidas}/${sa.comprometidas} cumplidas${ad ? ` · +${ad} adelantadas` : ''} · meta ${meta}%`,
-                color: sa.ppc !== null && sa.ppc !== undefined && Number(sa.ppc) < meta ? 'red' : 'teal', icon: 'fa-chart-line'
-            };
-        })(),
-        { label: 'Cerradas esta semana', value: cerradasEstaSemana.length, sub: `${cerradasTardeSemana} con atraso vs. fin original`, color: 'emerald', icon: 'fa-circle-check' },
-        { label: 'Reprogramadas', value: reprogramadasEstaSemana, sub: 'reprogramaciones esta semana', color: 'violet', icon: 'fa-calendar-plus' },
-        { label: 'No planificadas', value: sa ? Number(sa.no_planificadas || 0) : '—', sub: sa ? `${Number(sa.horas_no_planificadas || 0).toFixed(1)} h esta semana` : 'sin datos', color: 'amber', icon: 'fa-bolt' },
-        { label: 'Latencia', value: latencia.toFixed(1) + ' d', sub: 'atraso promedio vs. fin original · 8 sem', color: 'orange', icon: 'fa-hourglass-half' }
+        { label: 'Cerradas esta semana', value: cerradasEstaSemana.length, sub: `${cerradasTardeSemana} con atraso vs. fin original`, color: 'emerald' },
+        { label: 'Reprogramadas', value: reprogramadasEstaSemana, sub: 'reprogramaciones esta semana', color: 'violet' },
+        { label: 'No planificadas', value: sa ? Number(sa.no_planificadas || 0) : '—', sub: sa ? `${Number(sa.horas_no_planificadas || 0).toFixed(1)} h esta semana` : 'sin datos', color: 'amber' },
+        { label: 'Latencia', value: latencia.toFixed(1) + ' d', sub: 'atraso promedio vs. fin original · 8 sem', color: 'orange' }
     ];
 
     container.innerHTML = `
@@ -838,17 +838,9 @@ function dibujarDashboard(container, opciones) {
         ${seccionPortafolio()}
 
         <h4 class="font-semibold text-sm text-slate-800 mb-2">Operación de la semana · ${fmtDate(lunes)} al ${fmtDate(domingo)}</h4>
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
-            ${KPI.map(x => `
-                <div class="card kpi-card p-3 border-l-4 border-${x.color}-500">
-                    <div class="flex items-center justify-between">
-                        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${x.label}</p>
-                        <i class="fa-solid ${x.icon} text-${x.color}-500 text-xs"></i>
-                    </div>
-                    <p class="text-2xl font-bold mt-1 text-${x.color}-700">${x.value}</p>
-                    <p class="text-[10px] text-slate-400">${x.sub}</p>
-                </div>
-            `).join('')}
+        <div class="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-4">
+            ${tarjetaPPC(sa, (state.semanasDashboard || [])[1] || null, meta)}
+            ${KPI.map(x => tarjetaKPI(x)).join('')}
         </div>
 
         <div class="card p-4 mb-4">

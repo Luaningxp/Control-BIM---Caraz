@@ -61,7 +61,7 @@ export function renderConfig(container) {
                         <tbody id="props-table" class="divide-y divide-slate-100">
                             ${state.propDefsCache.map(pd => `
                                 <tr class="hover:bg-slate-50">
-                                    <td class="py-2"><b>${escapeHtml(pd.nombre)}</b> <span class="text-[10px] text-slate-400 bg-slate-100 px-1 rounded uppercase">${pd.tipo}</span></td>
+                                    <td class="py-2"><b>${escapeHtml(pd.nombre)}</b> <span class="text-[10px] text-slate-400 bg-slate-100 px-1 rounded mayus">${pd.tipo}</span></td>
                                     <td class="py-2 text-right">
                                         <button onclick="window.openPropModal(${pd.id})" class="text-sky-600 mr-2 hover:text-sky-800"><i class="fa-solid fa-pen"></i></button>
                                         <button onclick="window.deleteProp(${pd.id})" class="text-red-500 hover:text-red-700"><i class="fa-solid fa-trash"></i></button>
