@@ -353,16 +353,16 @@ begin
                 -- 52-53: sql/026_eliminar_reprogramaciones.sql
                 (52, 'Eliminar una reprogramación (línea base = fecha actual, copia en auditoría)',
                  $q$update public.pendientes_bim set fecha_inicio_programado = {HOY} + 10, fecha_fin = {HOY} + 15 where id = {X};
-                    insert into public.reprogramaciones_bim (pendiente_id, inicio_anterior, inicio_nuevo, fin_anterior, fin_nuevo, comentario, usuario_id)
-                    values ({X}, {HOY}, {HOY} + 10, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO})$q$,
+                    insert into public.reprogramaciones_bim (pendiente_id, inicio_anterior, inicio_nuevo, fin_anterior, fin_nuevo, comentario, usuario_id, causa_id)
+                    values ({X}, {HOY}, {HOY} + 10, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO}, {CAUSA})$q$,
                  $q$select public.eliminar_reprogramacion((select max(id) from public.reprogramaciones_bim where pendiente_id = {X} and comentario = 'ZZ PRUEBA DE ROL'), 'ZZ PRUEBA DE ROL')$q$,
                  $q$select p.fecha_inicio_original = {HOY} + 10 and p.fecha_fin_original = {HOY} + 15
                        and not exists (select 1 from public.reprogramaciones_bim where pendiente_id = {X} and comentario = 'ZZ PRUEBA DE ROL')
                        and exists (select 1 from public.reprogramaciones_eliminadas where pendiente_id = {X} and motivo = 'ZZ PRUEBA DE ROL')
                     from public.pendientes_bim p where p.id = {X}$q$, 'SSNNN'),
                 (53, 'Borrar una reprogramación directamente (sin la opción eliminar)',
-                 $q$insert into public.reprogramaciones_bim (pendiente_id, fin_anterior, fin_nuevo, comentario, usuario_id)
-                    values ({X}, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO})$q$,
+                 $q$insert into public.reprogramaciones_bim (pendiente_id, fin_anterior, fin_nuevo, comentario, usuario_id, causa_id)
+                    values ({X}, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO}, {CAUSA})$q$,
                  $q$delete from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL'$q$,
                  $q$select not exists (select 1 from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN'),
                 -- 54-56: sql/031_coordinador_permisos_maximos.sql
