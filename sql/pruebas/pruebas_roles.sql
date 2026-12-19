@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026)
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026; 54-56: sql/031)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -364,7 +364,20 @@ begin
                  $q$insert into public.reprogramaciones_bim (pendiente_id, fin_anterior, fin_nuevo, comentario, usuario_id)
                     values ({X}, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO})$q$,
                  $q$delete from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL'$q$,
-                 $q$select not exists (select 1 from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN')
+                 $q$select not exists (select 1 from public.reprogramaciones_bim where comentario = 'ZZ PRUEBA DE ROL')$q$, 'NNNNN'),
+                -- 54-56: sql/031_coordinador_permisos_maximos.sql
+                (54, 'Cambiar la contraseña de otro usuario (Configuración > Usuarios)', null,
+                 $q$select coalesce((public.admin_update_password({OTRO}, 'zzprueba123')->>'ok')::boolean, false)$q$,
+                 $q$select encrypted_password is not null and encrypted_password = extensions.crypt('zzprueba123', encrypted_password)
+                    from auth.users where id = {OTRO}$q$, 'SSNNN'),
+                (55, 'Cambiar la contraseña del administrador (BIM Manager)', null,
+                 $q$select coalesce((public.admin_update_password({ADMIN}, 'zzprueba123')->>'ok')::boolean, false)$q$,
+                 $q$select encrypted_password is not null and encrypted_password = extensions.crypt('zzprueba123', encrypted_password)
+                    from auth.users where id = {ADMIN}$q$, '-SNNN'),
+                (56, 'Pasar un contenedor del CDE a Archived',
+                 $q$update public.pendientes_bim set estado_cde = 'Shared' where id = {X}$q$,
+                 $q$select coalesce((public.transicionar_cde({X}, 'Archived', null, null)->>'ok')::boolean, false)$q$,
+                 $q$select estado_cde = 'Archived' from public.pendientes_bim where id = {X}$q$, 'SSNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..5 loop
@@ -398,7 +411,8 @@ begin
                         'HOY', quote_literal(v_hoy::text) || '::date',
                         'FUTURO', quote_literal((v_hoy + 3)::text) || '::date',
                         'PLANO', v_plano::text,
-                        'PROP', v_prop::text);
+                        'PROP', v_prop::text,
+                        'ADMIN', coalesce(quote_literal(v_uid[1]::text) || '::uuid', 'null'));
                     v_obt := public.prueba_como(v_uid[i],
                         public.prueba_sustituir(t.pre, v_vars),
                         public.prueba_sustituir(t.accion, v_vars),
