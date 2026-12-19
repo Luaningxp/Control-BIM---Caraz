@@ -356,10 +356,16 @@ begin
                     insert into public.reprogramaciones_bim (pendiente_id, inicio_anterior, inicio_nuevo, fin_anterior, fin_nuevo, comentario, usuario_id, causa_id)
                     values ({X}, {HOY}, {HOY} + 10, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO}, {CAUSA})$q$,
                  $q$select public.eliminar_reprogramacion((select max(id) from public.reprogramaciones_bim where pendiente_id = {X} and comentario = 'ZZ PRUEBA DE ROL'), 'ZZ PRUEBA DE ROL')$q$,
-                 $q$select p.fecha_inicio_original = {HOY} + 10 and p.fecha_fin_original = {HOY} + 15
+                 $q$select p.fecha_inicio_original = coalesce(b.inicio_anterior, {HOY} + 10)
+                       and p.fecha_fin_original = coalesce(b.fin_anterior, {HOY} + 15)
                        and not exists (select 1 from public.reprogramaciones_bim where pendiente_id = {X} and comentario = 'ZZ PRUEBA DE ROL')
                        and exists (select 1 from public.reprogramaciones_eliminadas where pendiente_id = {X} and motivo = 'ZZ PRUEBA DE ROL')
-                    from public.pendientes_bim p where p.id = {X}$q$, 'SSNNN'),
+                    from public.pendientes_bim p
+                    -- Línea base esperada: la reprogramación real más antigua que quede, o la fecha actual si no queda ninguna
+                    left join lateral (select r.inicio_anterior, r.fin_anterior from public.reprogramaciones_bim r
+                                       where r.pendiente_id = p.id and not coalesce(r.es_migrada, false)
+                                       order by r.created_at, r.id limit 1) b on true
+                    where p.id = {X}$q$, 'SSNNN'),
                 (53, 'Borrar una reprogramación directamente (sin la opción eliminar)',
                  $q$insert into public.reprogramaciones_bim (pendiente_id, fin_anterior, fin_nuevo, comentario, usuario_id, causa_id)
                     values ({X}, {HOY} + 5, {HOY} + 15, 'ZZ PRUEBA DE ROL', {YO}, {CAUSA})$q$,
