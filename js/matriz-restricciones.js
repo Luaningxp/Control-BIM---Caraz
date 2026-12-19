@@ -650,12 +650,36 @@ export const esDeMatriz = (t) => !!(t && t.matriz_numero && t.matriz_clasificaci
 
 const textoMatriz = (t) => `Matriz de restricciones · ${t.matriz_clasificacion} · N° ${t.matriz_numero}`;
 
-// Etiqueta "MR" (Tabla, Kanban). En el Gantt (SVG) se usa el prefijo de texto PREFIJO_GANTT.
+// Código visible: MR-<N°> (el N° solo puede repetirse entre clasificaciones)
+export const codigoMatriz = (t) => esDeMatriz(t) ? `MR-${String(t.matriz_numero).trim()}` : '';
+
+// Etiqueta "MR-212" (Tabla, Kanban, fichas). En el Gantt (SVG) va como texto: prefijoGantt(t).
 export function badgeMatriz(t) {
     if (!esDeMatriz(t)) return '';
-    return `<span class="inline-block shrink-0 px-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 font-sans font-bold text-[9px] leading-4" title="${escapeHtml(textoMatriz(t))}">MR</span>`;
+    return `<span class="inline-block shrink-0 px-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 font-sans font-bold text-[9px] leading-4 whitespace-nowrap" title="${escapeHtml(textoMatriz(t))}">${escapeHtml(codigoMatriz(t))}</span>`;
 }
-export const PREFIJO_GANTT = '[MR] ';
+export const prefijoGantt = (t) => esDeMatriz(t) ? `[${codigoMatriz(t)}] ` : '';
+
+// ---------- búsqueda por código de la matriz ----------
+// "MR-212", "mr 212", "MR212" -> solo esa(s) de la matriz; "MR" -> todas las de la matriz.
+// Solo el número ("212") -> las de N° 212 exacto, además de lo que ya encuentra el buscador.
+export function consultaMatriz(q) {
+    const m = String(q || '').trim().toLowerCase().match(/^mr(?:[\s\-]*(\d+))?$/);
+    return m ? { numero: m[1] || null } : null;
+}
+export function coincideConsultaMatriz(t, cm) {
+    return esDeMatriz(t) && (!cm.numero || String(t.matriz_numero).trim() === cm.numero);
+}
+export function coincideNumeroMatriz(t, q) {
+    const n = String(q || '').trim();
+    return /^\d+$/.test(n) && esDeMatriz(t) && String(t.matriz_numero).trim() === n;
+}
+// Gantt (búsqueda por palabras): texto extra de la actividad y consulta adaptada.
+// "¦" marca el fin del número para que MR-21 no encuentre MR-212.
+export const textoBusquedaMatriz = (t) => esDeMatriz(t) ? ` mr-${String(t.matriz_numero).trim().toLowerCase()}¦ ` : '';
+export const adaptarConsultaMatriz = (q) => String(q || '')
+    .replace(/(^|\s)mr[\s\-]*(\d+)(?=\s|$)/gi, '$1mr-$2¦')
+    .replace(/(^|\s)mr(?=\s|$)/gi, '$1mr-');
 
 // Línea de solo lectura en la ficha de edición
 export function mostrarInfoMatriz(t) {

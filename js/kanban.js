@@ -1,4 +1,4 @@
-import { badgeMatriz } from './matriz-restricciones.js';
+import { badgeMatriz, consultaMatriz, coincideConsultaMatriz, coincideNumeroMatriz } from './matriz-restricciones.js';
 import { ESTADO_ESPERA, pedirMotivoEspera, nombreCausaPorId } from './espera.js';
 import { supabaseClient, state, fetchAll } from './db.js';
 import { 
@@ -77,11 +77,13 @@ export function renderKanban(container) {
             .join(' '); // Los unimos en un solo string para buscar fácil
 
         // 3. Evaluar si el texto coincide con actividad, código, responsable o recursos
-        const matchSearch = !searchLower || 
+        const cm = consultaMatriz(searchLower);
+        const matchSearch = !searchLower || (cm ? coincideConsultaMatriz(t, cm) : (
             (t.actividad || '').toLowerCase().includes(searchLower) ||
             (t.codigo_contenedor || '').toLowerCase().includes(searchLower) ||
             nombreResp.includes(searchLower) ||
-            nombresRecursos.includes(searchLower);
+            nombresRecursos.includes(searchLower) ||
+            coincideNumeroMatriz(t, searchLower)));
         const matchGrupo = !kanbanState.filterGrupo || t.grupo === kanbanState.filterGrupo;
         const matchResp = !kanbanState.filterResp || t.responsable_id === kanbanState.filterResp;
         const matchRecursos = !kanbanState.filterRecursos || state.actividadRecursosCache.some(r => 

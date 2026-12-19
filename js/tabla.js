@@ -5,7 +5,7 @@ import {
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
     confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, fechaEnRango, msgFechaFueraRango, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
 import { ESTADO_ESPERA, puedeCambiarEstado, llenarSelectMotivo, ultimaCausaEspera, nombreCausaPorId } from './espera.js';
-import { puedeImportarMatriz, esDeMatriz, badgeMatriz, mostrarInfoMatriz } from './matriz-restricciones.js';
+import { puedeImportarMatriz, esDeMatriz, badgeMatriz, mostrarInfoMatriz, consultaMatriz, coincideConsultaMatriz, coincideNumeroMatriz } from './matriz-restricciones.js';
 import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, fijarLineaBasePlanificacion, badgeReprogramada } from './reprogramaciones.js';
 
 
@@ -521,7 +521,9 @@ function getProcessedTasks() {
     let result = [...state.tasksCache];
         if (tableState.filters.search) {
         const q = tableState.filters.search.toLowerCase().trim();
+        const cm = consultaMatriz(q);
         result = result.filter(t => {
+            if (cm) return coincideConsultaMatriz(t, cm); // MR, MR-212, mr 212
             // 1. Nombre del responsable
             const nombreResp = (nombreResponsable(t, state.perfilesTodosCache) || '').toLowerCase();
             
@@ -538,7 +540,8 @@ function getProcessedTasks() {
             return (t.actividad || '').toLowerCase().includes(q) || 
                    (t.codigo_contenedor || '').toLowerCase().includes(q) ||
                    nombreResp.includes(q) ||
-                   nombresRecursos.includes(q);
+                   nombresRecursos.includes(q) ||
+                   coincideNumeroMatriz(t, q);
         });
     }
     if (tableState.filters.grupo === SIN_GRUPO) result = result.filter(t => !t.grupo);
