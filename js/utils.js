@@ -366,3 +366,40 @@ window.executeConfirm = function() {
     
     if (confirmCallback) { confirmCallback(true); confirmCallback = null; }
 };
+
+// ------------------------------------------------------------------
+// Tarjeta KPI neutra: el color solo aparece en el número cuando indica
+// un estado (ok = verde, bad = rojo, warn = naranja). Un valor 0 nunca
+// se pinta en rojo o naranja. Estilos en css/styles.css (.kpi*).
+// x = { label, value, sub, tono?: 'ok'|'bad'|'warn'|null, color?: nombre tailwind }
+// ------------------------------------------------------------------
+const TONO_POR_COLOR = { emerald: 'ok', green: 'ok', teal: 'ok', red: 'bad', rose: 'bad', amber: 'warn', orange: 'warn' };
+export function tarjetaKPI(x, { grande = false } = {}) {
+    let tono = x.tono !== undefined ? x.tono : (TONO_POR_COLOR[x.color] || null);
+    const num = parseFloat(String(x.value ?? '').replace(',', '.'));
+    if ((tono === 'bad' || tono === 'warn') && num === 0) tono = null;
+    return `
+        <div class="kpi${grande ? ' kpi-grande' : ''}">
+            <p class="kpi-label">${x.label}</p>
+            <p class="kpi-valor${tono ? ' kpi-' + tono : ''}">${x.value}</p>
+            ${x.sub ? `<p class="kpi-sub">${x.sub}</p>` : ''}
+        </div>`;
+}
+
+// ------------------------------------------------------------------
+// Mensaje de error para el usuario: qué pasó y qué hacer, en vez del texto
+// técnico de la base de datos.
+// ------------------------------------------------------------------
+export function mensajeError(error) {
+    const msg = String(error?.message || error || '');
+    const code = error?.code || '';
+    if (code === '42501' || /row-level security|permission denied/i.test(msg))
+        return 'No tienes permiso para hacer este cambio. Pídeselo a un administrador.';
+    if (/failed to fetch|networkerror|network request failed/i.test(msg))
+        return 'No hay conexión con el servidor. Revisa tu internet y vuelve a intentarlo.';
+    if (code === '23505' || /duplicate key/i.test(msg))
+        return 'Ya existe un registro igual. Cambia el nombre o edita el existente.';
+    if (code === '23503' || /foreign key/i.test(msg))
+        return 'No se puede borrar porque otros registros lo usan. Desactívalo en su lugar.';
+    return 'No se guardó el cambio: ' + msg;
+}

@@ -3,7 +3,7 @@ import { marcarAperturaModalTask } from './esc-modal.js';
 import { 
     escapeHtml, fmtDate, cdeBadge, nombreResponsable, toast, 
     getCriticidad, critColor, nombreFormateado, getIniciales, colorAvatar, 
-    confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, fechaEnRango, msgFechaFueraRango, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO } from './utils.js';
+    confirmDelete, semaforo, hoyLima, resolverCierre, validarFechaCierre, fechaEnRango, msgFechaFueraRango, ESTADO_REAPERTURA_DEFAULT, esAdminManpower, TZ_PROYECTO, mensajeError } from './utils.js';
 import { ESTADO_ESPERA, puedeCambiarEstado, llenarSelectMotivo, ultimaCausaEspera, nombreCausaPorId } from './espera.js';
 import { puedeImportarMatriz, esDeMatriz, badgeMatriz, mostrarInfoMatriz, consultaMatriz, coincideConsultaMatriz, coincideNumeroMatriz } from './matriz-restricciones.js';
 import { detectarReprogramacion, pedirMotivoReprogramacion, registrarReprogramacion, fijarLineaBasePlanificacion, badgeReprogramada } from './reprogramaciones.js';
@@ -509,7 +509,7 @@ window.aplicarCambioMasivoGrupo = async function() {
     if (!confirm(`Vas a pasar ${cambian.length} actividad${cambian.length === 1 ? '' : 'es'} a "${destino || 'SIN GRUPO'}":\n\n${resumen}${yaEstan ? `\n\n(${yaEstan} ya estaban en ese grupo y no cambian.)` : ''}\n\n¿Continuar?`)) return;
 
     const { data, error } = await supabaseClient.rpc('cambiar_grupo_masivo', { p_ids: cambian.map(t => t.id), p_grupo: destino });
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     seleccionMasiva.clear();
     destinoMasivo = '';
     await fetchAll();
@@ -657,7 +657,7 @@ function renderArchivadas(container) {
         <div class="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm overflow-x-auto">
             <table class="w-full text-left text-xs">
                 <thead class="bg-slate-50 dark:bg-slate-800 text-[10px] font-bold tracking-wider text-slate-500 dark:text-slate-300">
-                    <tr><th class="p-3">Código</th><th class="p-3">Actividad</th><th class="p-3">Grupo</th><th class="p-3">Estado</th><th class="p-3">Fin Prog.</th><th class="p-3">Eliminada el</th><th class="p-3">Eliminada por</th><th class="p-3 text-center">Acción</th></tr>
+                    <tr><th class="p-3">Código</th><th class="p-3">Actividad</th><th class="p-3">Grupo</th><th class="p-3">Estado</th><th class="p-3">Fin prog.</th><th class="p-3">Eliminada el</th><th class="p-3">Eliminada por</th><th class="p-3 text-center">Acción</th></tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
                     ${archivadas.length === 0 ? '<tr><td colspan="8" class="p-6 text-center text-slate-400 italic">No hay actividades archivadas.</td></tr>' : archivadas.map(t => `
@@ -778,7 +778,7 @@ export function renderTabla(container) {
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
-                        ${tasks.length === 0 ? '<tr><td colspan="15" class="text-center text-slate-400 py-8">No hay resultados con los filtros actuales</td></tr>' : ''}
+                        ${tasks.length === 0 ? '<tr><td colspan="15" class="text-center text-slate-400 py-8">No hay actividades con estos filtros. Quita alguno o usa Limpiar filtros para ver todas.</td></tr>' : ''}
                         ${tasks.map(t => {
                             const crit = getCriticidad(t); 
                             return `
@@ -882,7 +882,7 @@ window.toggleFilterDrawer = function() {
             <div id="table-filter-drawer-overlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm hidden z-40" onclick="window.toggleFilterDrawer()"></div>
             <div id="table-filter-drawer" class="fixed top-0 right-0 h-full w-80 bg-white dark:bg-slate-800 shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-y-auto">
                 <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center bg-slate-50 dark:bg-slate-900">
-                    <h3 class="font-bold text-sm text-slate-800 dark:text-white">Filtros de Actividades</h3>
+                    <h3 class="font-bold text-sm text-slate-800 dark:text-white">Filtros de actividades</h3>
                     <button onclick="window.toggleFilterDrawer()" class="text-slate-400 hover:text-slate-700 dark:hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
                 </div>
                 <div class="p-4 space-y-4 text-xs">
@@ -928,21 +928,21 @@ window.toggleFilterDrawer = function() {
                         </div>
                     </div>
                     <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
-                        <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-2">Fecha Inicio Prog.</h4>
+                        <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-2">Fecha inicio prog.</h4>
                         <div class="grid grid-cols-2 gap-2">
                             <input type="date" class="inp" value="${tableState.filters.iniDesde || ''}" onchange="window.applyTableFilter('iniDesde', this.value)">
                             <input type="date" class="inp" value="${tableState.filters.iniHasta || ''}" onchange="window.applyTableFilter('iniHasta', this.value)">
                         </div>
                     </div>
                     <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
-                        <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-2">Fecha Fin Prog.</h4>
+                        <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-2">Fecha fin prog.</h4>
                         <div class="grid grid-cols-2 gap-2">
                             <input type="date" class="inp" value="${tableState.filters.finDesde || ''}" onchange="window.applyTableFilter('finDesde', this.value)">
                             <input type="date" class="inp" value="${tableState.filters.finHasta || ''}" onchange="window.applyTableFilter('finHasta', this.value)">
                         </div>
                     </div>
                     <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
-                        <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-2">Fecha Cierre Real</h4>
+                        <h4 class="font-bold text-slate-700 dark:text-slate-300 mb-2">Fecha de cierre real</h4>
                         <div class="grid grid-cols-2 gap-2">
                             <input type="date" class="inp" value="${tableState.filters.cierreDesde || ''}" onchange="window.applyTableFilter('cierreDesde', this.value)">
                             <input type="date" class="inp" value="${tableState.filters.cierreHasta || ''}" onchange="window.applyTableFilter('cierreHasta', this.value)">
@@ -1020,7 +1020,7 @@ function esResponsableValido(p) {
 
 export function openModal() {
     if (!state.isAdmin && !state.isCoordinador && !state.isSupervisor) return;
-    document.getElementById('modal-title').innerText = "Nueva Actividad"; mostrarInfoMatriz(null);
+    document.getElementById('modal-title').innerText = "Nueva actividad"; mostrarInfoMatriz(null);
     document.getElementById('historial-estados-container')?.classList.add('hidden');
     
             ['task-id','task-actividad','task-fecha-inicio','task-fecha-fin','task-fecha-cierre','task-nota'].forEach(id => {
@@ -1693,7 +1693,7 @@ export async function saveTask(e) {
     if (id) {
         const { error } = await supabaseClient.from('pendientes_bim').update(payload).eq('id', id);
         if (error) { 
-            toast('Error: ' + error.message); 
+            toast(mensajeError(error)); 
             if (btn) { btn.disabled = false; btn.innerHTML = 'Guardar'; }
             return; 
         }
@@ -1708,7 +1708,7 @@ export async function saveTask(e) {
         payload.estado_cde = 'WIP'; payload.codigo_aptitud = 'S0'; payload.user_id = state.currentUser.id;
         const { data, error } = await supabaseClient.from('pendientes_bim').insert([payload]).select();
         if (error) { 
-            toast('Error: ' + error.message); 
+            toast(mensajeError(error)); 
             if (btn) { btn.disabled = false; btn.innerHTML = 'Guardar'; }
             return; 
         }
@@ -1815,14 +1815,14 @@ export async function deleteTask(id) {
     if (!confirmado) return;
     
     const { error } = await supabaseClient.rpc('archivar_actividad', { p_id: id });
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Actividad eliminada (archivada)');
 }
 
 export async function restaurarTask(id) {
     if (!canRestore()) return;
     const { error } = await supabaseClient.rpc('restaurar_actividad', { p_id: id });
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Actividad restaurada');
 }
 

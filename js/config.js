@@ -1,4 +1,4 @@
-import { escapeHtml, toast, confirmDelete, hoyLima, fechaEnRango } from './utils.js';
+import { escapeHtml, toast, confirmDelete, hoyLima, fechaEnRango, mensajeError } from './utils.js';
 import { supabaseClient, state, fetchAll, fetchParametros } from './db.js';
 import { renderTarjetaBaseDatos, cargarEstadoBaseDatos } from './basedatos.js';
 import { renderTarjetaRevizto, cargarTarjetaRevizto } from './revizto.js';
@@ -8,7 +8,7 @@ export function renderConfig(container) {
         <div class="card p-4 mb-4">
             <div class="flex justify-between items-center mb-3">
                 <div>
-                    <h3 class="font-bold text-sm text-slate-800">Gestión de Datos</h3>
+                    <h3 class="font-bold text-sm text-slate-800">Gestión de datos</h3>
                     <p class="text-[11px] text-slate-500">Importa desde Excel (.xlsx) o descarga tu base actual.</p>
                 </div>
                 <div class="flex gap-2">
@@ -53,7 +53,7 @@ export function renderConfig(container) {
             <!-- 2. PROPIEDADES PERSONALIZADAS -->
             <div class="card p-4">
                 <div class="flex justify-between items-center mb-3">
-                    <h3 class="font-bold text-sm text-slate-800">Parámetros Personalizados</h3>
+                    <h3 class="font-bold text-sm text-slate-800">Parámetros personalizados</h3>
                     <button onclick="window.openPropModal()" class="px-2 py-1 bg-sky-600 text-white text-xs rounded hover:bg-sky-700">+ Añadir</button>
                 </div>
                 <div class="overflow-y-auto max-h-64">
@@ -61,7 +61,7 @@ export function renderConfig(container) {
                         <tbody id="props-table" class="divide-y divide-slate-100">
                             ${state.propDefsCache.map(pd => `
                                 <tr class="hover:bg-slate-50">
-                                    <td class="py-2"><b>${escapeHtml(pd.nombre)}</b> <span class="text-[10px] text-slate-400 bg-slate-100 px-1 rounded uppercase">${pd.tipo}</span></td>
+                                    <td class="py-2"><b>${escapeHtml(pd.nombre)}</b> <span class="text-[10px] text-slate-400 bg-slate-100 px-1 rounded mayus">${pd.tipo}</span></td>
                                     <td class="py-2 text-right">
                                         <button onclick="window.openPropModal(${pd.id})" class="text-sky-600 mr-2 hover:text-sky-800"><i class="fa-solid fa-pen"></i></button>
                                         <button onclick="window.deleteProp(${pd.id})" class="text-red-500 hover:text-red-700"><i class="fa-solid fa-trash"></i></button>
@@ -119,7 +119,7 @@ export function renderConfig(container) {
             <!-- 4. CAUSAS DE INCUMPLIMIENTO -->
             <div class="card p-4">
                 <div class="flex justify-between items-center mb-3">
-                    <h3 class="font-bold text-sm text-slate-800">Causas de Incumplimiento</h3>
+                    <h3 class="font-bold text-sm text-slate-800">Causas de incumplimiento</h3>
                     <button onclick="window.openCausaModal()" class="px-2 py-1 bg-sky-600 text-white text-xs rounded hover:bg-sky-700">+ Añadir</button>
                 </div>
                 <div class="overflow-y-auto max-h-64">
@@ -498,7 +498,7 @@ function renderModales() {
 
         <div id="modal-prop" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-40">
             <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
-                <h3 class="font-bold text-sm text-slate-800" id="prop-modal-title">Nuevo Parámetro</h3>
+                <h3 class="font-bold text-sm text-slate-800" id="prop-modal-title">Nuevo parámetro</h3>
                 <form onsubmit="window.saveProp(event)" class="space-y-3 text-xs">
                     <input type="hidden" id="prop-id">
                     <div><label class="block font-semibold text-slate-600 mb-1">Nombre del parámetro *</label><input type="text" id="prop-nombre" required class="inp" placeholder="Ej: Plano vinculado"></div>
@@ -615,7 +615,7 @@ export async function saveGrupo(e) {
     const payload = { nombre: document.getElementById('grupo-nombre').value.trim().replace(/\s+/g, ' ').toUpperCase(), activo: document.getElementById('grupo-activo').checked };
     if (!payload.nombre) { toast('Nombre requerido'); return; }
     const { error } = id ? await supabaseClient.from('grupos_bim').update(payload).eq('id', id) : await supabaseClient.from('grupos_bim').insert([payload]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     closeGrupoModal(); await fetchAll(); window.renderView(); toast('Grupo guardado');
 }
 export async function deleteGrupo(id) {
@@ -630,7 +630,7 @@ export async function deleteGrupo(id) {
     if (!confirmado) return;
     
     const { error } = await supabaseClient.from('grupos_bim').delete().eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); 
     window.renderView();
     toast('Grupo eliminado');
@@ -655,7 +655,7 @@ export async function saveProp(e) {
     const opciones = (tipo === 'seleccion' && opcionesStr) ? opcionesStr.split(',').map(s=>s.trim()).filter(Boolean) : null;
     const payload = { nombre: document.getElementById('prop-nombre').value, tipo: tipo, opciones: opciones, activo: true };
     const { error } = id ? await supabaseClient.from('propiedades_def').update(payload).eq('id', id) : await supabaseClient.from('propiedades_def').insert([payload]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     closePropModal(); await fetchAll(); window.renderView(); toast('Parámetro guardado');
 }
 export async function deleteProp(id) {
@@ -670,7 +670,7 @@ export async function deleteProp(id) {
     if (!confirmado) return;
     
     const { error } = await supabaseClient.from('propiedades_def').delete().eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); 
     window.renderView();
     toast('Parámetro eliminado');
@@ -690,7 +690,7 @@ export async function saveCargo(e) {
     const id = document.getElementById('cargo-user-id').value;
     const cargo = document.getElementById('cargo-value').value || null;
     const { error } = await supabaseClient.from('perfiles').update({ cargo }).eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     closeCargoModal(); await fetchAll(); window.renderView(); toast('Cargo actualizado');
 }
 export function openCausaModal(id) {
@@ -710,7 +710,7 @@ export async function saveCausa(e) {
     const { error } = id
         ? await supabaseClient.from('causas_incumplimiento').update({ nombre }).eq('id', id)
         : await supabaseClient.from('causas_incumplimiento').insert([{ nombre, activo: true }]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     closeCausaModal(); await fetchAll(); window.renderView(); toast('Causa guardada');
 }
 export async function deleteCausa(id) {
@@ -729,7 +729,7 @@ export async function deleteCausa(id) {
         // Con historial: se desactiva (reversible), no se borra
         const { data, error } = await supabaseClient
             .from('causas_incumplimiento').update({ activo: false }).eq('id', id).select('id');
-        if (error) { toast('Error: ' + error.message); return; }
+        if (error) { toast(mensajeError(error)); return; }
         if (!data || data.length === 0) { toast('No se pudo desactivar: la base de datos no te lo permite.'); return; }
         await fetchAll(); window.renderView();
         toast(`Causa desactivada (tiene ${usos} registro${usos === 1 ? '' : 's'}). Se conserva en el historial.`);
@@ -741,7 +741,7 @@ export async function deleteCausa(id) {
     if (!confirmado) return;
     const { data, error } = await supabaseClient
         .from('causas_incumplimiento').delete().eq('id', id).select('id');
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     if (!data || data.length === 0) { toast('No se pudo eliminar: la base de datos no te lo permite.'); return; }
     await fetchAll(); window.renderView(); toast('Causa eliminada');
 }
@@ -749,7 +749,7 @@ export async function deleteCausa(id) {
 export async function reactivarCausa(id) {
     const { data, error } = await supabaseClient
         .from('causas_incumplimiento').update({ activo: true }).eq('id', id).select('id');
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     if (!data || data.length === 0) { toast('No se pudo reactivar: la base de datos no te lo permite.'); return; }
     await fetchAll(); window.renderView(); toast('Causa reactivada');
 }
@@ -788,7 +788,7 @@ window.saveEspecialidad = async function(ev) {
     const { error } = id
         ? await supabaseClient.from('especialidades').update({ nombre }).eq('id', id)
         : await supabaseClient.from('especialidades').insert([{ nombre, activo: true, orden }]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     window.closeEspecialidadModal(); await fetchAll(); window.renderView(); toast('Especialidad guardada');
 };
 window.deleteEspecialidad = async function(id) {
@@ -797,7 +797,7 @@ window.deleteEspecialidad = async function(id) {
     const usos = (state.tasksCache || []).filter(t => String(t.especialidad_id) === String(id)).length;
     if (usos > 0) {
         const { data, error } = await supabaseClient.from('especialidades').update({ activo: false }).eq('id', id).select('id');
-        if (error) { toast('Error: ' + error.message); return; }
+        if (error) { toast(mensajeError(error)); return; }
         if (!data || data.length === 0) { toast('No se pudo desactivar: la base de datos no te lo permite.'); return; }
         await fetchAll(); window.renderView();
         toast(`Especialidad desactivada (la usan ${usos} actividad${usos === 1 ? '' : 'es'}). Se conserva en el historial.`);
@@ -806,13 +806,13 @@ window.deleteEspecialidad = async function(id) {
     const confirmado = await confirmDelete({ title: 'Eliminar especialidad', message: `Vas a eliminar "${e.nombre}". Ninguna actividad la usa.` });
     if (!confirmado) return;
     const { data, error } = await supabaseClient.from('especialidades').delete().eq('id', id).select('id');
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     if (!data || data.length === 0) { toast('No se pudo eliminar: la base de datos no te lo permite.'); return; }
     await fetchAll(); window.renderView(); toast('Especialidad eliminada');
 };
 window.reactivarEspecialidad = async function(id) {
     const { data, error } = await supabaseClient.from('especialidades').update({ activo: true }).eq('id', id).select('id');
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     if (!data || data.length === 0) { toast('No se pudo reactivar: la base de datos no te lo permite.'); return; }
     await fetchAll(); window.renderView(); toast('Especialidad reactivada');
 };
@@ -851,7 +851,7 @@ window.savePassword = async function(e) {
         new_password: newPassword
     });
     
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     if (!data || !data.ok) { toast('Error: ' + (data?.error || 'desconocido')); return; }
     
     toast('Contraseña actualizada correctamente');
@@ -876,7 +876,7 @@ export async function saveSubcontrata(e) {
     const { error } = id
         ? await supabaseClient.from('subcontratas').update(payload).eq('id', id)
         : await supabaseClient.from('subcontratas').insert([payload]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     closeSubcontrataModal(); await fetchAll(); window.renderView(); toast('Subcontrata guardada');
 }
 export async function deleteSubcontrata(id) {
@@ -885,7 +885,7 @@ export async function deleteSubcontrata(id) {
     const confirmado = await confirmDelete({ title: 'Eliminar subcontrata', message: `Vas a eliminar "${s.nombre}". Las tareas que la usaban quedarán sin subcontrata.` });
     if (!confirmado) return;
     const { error } = await supabaseClient.from('subcontratas').delete().eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Subcontrata eliminada');
 }
 window.openSubcontrataModal = openSubcontrataModal;
@@ -973,7 +973,7 @@ window.cambiarRolUsuario = async function(userId, sel) {
     });
     if (!ok) { sel.value = anterior; return; }
     const { error } = await supabaseClient.rpc('admin_cambiar_rol', { p_usuario: userId, p_rol: nuevo });
-    if (error) { sel.value = anterior; toast('Error: ' + error.message); return; }
+    if (error) { sel.value = anterior; toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Rol actualizado');
 };
 
@@ -1006,7 +1006,7 @@ window.saveUsuario = async function(e) {
         p_email: email, p_password: password, p_rol: rol, p_cargo: cargo
     });
     if (btn) btn.disabled = false;
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     window.closeUsuarioModal();
     await fetchAll(); window.renderView();
     toast(`Usuario ${email} creado`);
@@ -1027,14 +1027,14 @@ window.darDeBajaUsuario = async function(userId) {
     });
     if (!ok) return;
     const { error } = await supabaseClient.rpc('admin_dar_de_baja', { p_usuario: userId });
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Usuario dado de baja');
 };
 
 window.reactivarUsuario = async function(userId) {
     if (!state.isAdmin) { toast('Solo los administradores pueden reactivar usuarios.'); return; }
     const { error } = await supabaseClient.rpc('admin_reactivar_usuario', { p_usuario: userId });
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Usuario reactivado');
 };
 
@@ -1042,7 +1042,7 @@ window.eliminarUsuario = async function(userId) {
     if (!state.isAdmin) { toast('Solo los administradores pueden eliminar usuarios.'); return; }
     const p = perfilPorId(userId);
     const { data: r, error: e1 } = await supabaseClient.rpc('admin_resumen_eliminar', { p_usuario: userId });
-    if (e1) { toast('Error: ' + e1.message); return; }
+    if (e1) { toast(mensajeError(e1)); return; }
     const n = (k) => Number(r?.[k] || 0);
     const li = (txt) => `<li>${txt}</li>`;
     const borra = [
@@ -1069,6 +1069,6 @@ window.eliminarUsuario = async function(userId) {
     });
     if (!ok) return;
     const { error } = await supabaseClient.rpc('admin_eliminar_usuario', { p_usuario: userId });
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     await fetchAll(); window.renderView(); toast('Usuario eliminado');
 };

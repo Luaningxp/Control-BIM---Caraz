@@ -13,7 +13,10 @@ export function aplicarTemaCharts() {
     const d = window.Chart.defaults;
     d.color = colorTema('--chart-text');
     d.borderColor = colorTema('--chart-grid', 'rgba(15,29,48,.08)');
-    d.font.family = "'Inter', system-ui, sans-serif";
+    d.font.family = "'Barlow', system-ui, sans-serif";
+    d.font.size = 12;
+    // Movimiento reducido: sin animaciones en las gráficas
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) d.animation = false;
     if (d.plugins?.tooltip) {
         d.plugins.tooltip.backgroundColor = colorTema('--struct', '#0F1D30');
         d.plugins.tooltip.titleColor = '#FFFFFF';
