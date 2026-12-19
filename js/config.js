@@ -1,4 +1,4 @@
-import { escapeHtml, toast, confirmDelete, hoyLima } from './utils.js';
+import { escapeHtml, toast, confirmDelete, hoyLima, fechaEnRango } from './utils.js';
 import { supabaseClient, state, fetchAll, fetchParametros } from './db.js';
 import { renderTarjetaBaseDatos, cargarEstadoBaseDatos } from './basedatos.js';
 import { renderTarjetaRevizto, cargarTarjetaRevizto } from './revizto.js';
@@ -374,6 +374,14 @@ window.handleFileUpload = (e) => {
                 return nombre || null;
             };
 
+            // Fechas con año fuera de 2020–2035 (p. ej. 0206): se rechaza la importación
+            const fechasInvalidas = [];
+            const fechaRevisada = (val, fila, etiqueta) => {
+                const f = parseDate(val);
+                if (f && !fechaEnRango(f)) fechasInvalidas.push(`Fila ${fila + 1}, ${etiqueta}: ${String(val).trim()} (${f})`);
+                return f;
+            };
+
             const inserts = [];
             for (let i = 1; i < json.length; i++) {
                 const row = json[i];
@@ -405,9 +413,9 @@ window.handleFileUpload = (e) => {
                     importancia: colImp !== -1 ? parseNivel(row[colImp]) : 'Medio',
                     urgencia: colUrg !== -1 ? parseNivel(row[colUrg]) : 'Medio',
                     estado: colEstado !== -1 && row[colEstado] ? String(row[colEstado]).trim() : 'No iniciado',
-                    fecha_inicio_programado: colIni !== -1 ? parseDate(row[colIni]) : null,
-                    fecha_fin: colFin !== -1 ? parseDate(row[colFin]) : null,
-                    fecha_cierre: colCierre !== -1 ? parseDate(row[colCierre]) : null,
+                    fecha_inicio_programado: colIni !== -1 ? fechaRevisada(row[colIni], i, 'Inicio') : null,
+                    fecha_fin: colFin !== -1 ? fechaRevisada(row[colFin], i, 'Fin') : null,
+                    fecha_cierre: colCierre !== -1 ? fechaRevisada(row[colCierre], i, 'Cierre') : null,
                     nota: colNota !== -1 && row[colNota] ? String(row[colNota]).trim() : null,
                     estado_cde: 'WIP',
                     codigo_aptitud: 'S0',
@@ -416,6 +424,10 @@ window.handleFileUpload = (e) => {
             }
 
             if (inserts.length === 0) { toast('No se encontraron datos válidos.'); return; }
+            if (fechasInvalidas.length) {
+                alert(`No se importó nada: estas fechas tienen un año fuera de 2020–2035. Corrígelas en el Excel y vuelve a importar.\n\n- ${fechasInvalidas.slice(0, 20).join('\n- ')}${fechasInvalidas.length > 20 ? `\n… y ${fechasInvalidas.length - 20} más` : ''}`);
+                return;
+            }
 
             // Reemplazar = archivar las actividades vigentes (nunca se borran: se conservan sus HH)
             const { error: delError } = await supabaseClient.rpc('archivar_todas_actividades');
