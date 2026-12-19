@@ -243,7 +243,7 @@ function bloquePareto(id, titulo, subtitulo, pareto) {
             <h4 class="font-semibold text-sm text-slate-800">${titulo}</h4>
             <p class="text-[11px] text-slate-500 mb-2">${subtitulo} · ${pareto.total} evento${pareto.total === 1 ? '' : 's'}</p>
             ${pareto.total === 0
-                ? '<p class="text-[11px] text-slate-400 italic py-10 text-center">Sin registros en el periodo.</p>'
+                ? '<p class="text-[11px] text-slate-400 italic py-10 text-center">No hay registros en este periodo. Amplía el filtro de semanas para ver más.</p>'
                 : `<div class="chart-box" style="height: 260px;"><canvas id="${id}"></canvas></div>
                    <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mt-3 mb-1">Pocas vitales (${vitales.length} de ${pareto.filas.length} causas ≈ ${vitales.length ? vitales[vitales.length - 1].pctAcum : 0}%)</p>
                    <ul class="text-[11px] text-slate-700 space-y-0.5">
@@ -1048,7 +1048,7 @@ function seccionDesempeno() {
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                    ${filas || `<tr><td colspan="${8 + semanas.length}" class="text-center py-4 text-slate-400">Sin datos</td></tr>`}
+                    ${filas || `<tr><td colspan="${8 + semanas.length}" class="text-center py-4 text-slate-400">Aún no hay semanas con fotos de PPC.</td></tr>`}
                 </tbody>
             </table>
         </div>`;

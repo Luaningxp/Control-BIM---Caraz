@@ -173,8 +173,7 @@ tr:hover { background-color: var(--row-hover); }
     background-color: var(--bg-card);
     border-color: var(--border-card);
 }
-.kb-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,.08); transform: translateY(-1px); }
-.dark .kb-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+.kb-card:hover { border-color: var(--border-input); }
 .kb-card.dragging { opacity: .45; cursor: grabbing; transform: rotate(1.5deg) scale(.98); }
 
 .kb-body { overflow-y: auto; padding: 0 .5rem .5rem .5rem; flex: 1; }
@@ -838,4 +837,45 @@ html .tracking-wide, html .tracking-wider, html .tracking-widest, html .tracking
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
     }
+}
+
+
+/* Párrafos descriptivos bajo un título: líneas de ~80 caracteres como máximo
+   (el texto sigue completo, solo baja de línea antes). */
+h3 + p, h4 + p, h5 + p, .texto-desc { max-width: 80ch; }
+
+/* Texto recortado (…): al pasar el mouse se muestra completo (js/texto-completo.js) */
+.texto-completo-tip {
+    position: fixed; z-index: 95; max-width: min(480px, calc(100vw - 24px));
+    background: var(--struct); color: var(--on-struct); padding: 6px 9px; border-radius: 6px;
+    font-size: var(--fs-sm); line-height: 1.4; box-shadow: 0 4px 12px rgba(0,0,0,.25);
+    pointer-events: none; white-space: normal; overflow-wrap: anywhere;
+}
+
+/* --- Mi trabajo: lista compacta agrupada por urgencia --- */
+.mt-grupo-titulo { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: 700; margin-bottom: 6px; color: var(--text-strong); }
+.mt-grupo-titulo span { font-size: var(--fs-min); font-weight: 600; padding: 0 7px; border-radius: 9px; background: var(--bg-chip); color: var(--text-muted); }
+.mt-grupo-bad { color: var(--bad); }
+.mt-grupo-warn { color: var(--warn); }
+.mt-grupo-ok { color: var(--ok); }
+.mt-lista { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.mt-fila { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-top: 1px solid var(--border-card); box-shadow: inset 3px 0 var(--border-input); }
+.mt-fila:first-child { border-top: 0; }
+.mt-fila-bad { box-shadow: inset 3px 0 var(--bad); }
+.mt-fila-warn { box-shadow: inset 3px 0 var(--warn); }
+.mt-fila-ok { box-shadow: inset 3px 0 var(--ok); }
+.mt-nombre { font-size: var(--fs-sm); font-weight: 600; color: var(--text-body); line-height: 1.35; }
+.mt-codigo { font-weight: 500; color: var(--text-muted); margin-right: 6px; }
+.mt-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: var(--fs-min); color: var(--text-muted); margin-top: 2px; }
+.mt-estancada { color: var(--warn); font-weight: 600; }
+.mt-equipo { display: flex; gap: 2px; flex-shrink: 0; }
+.mt-registrar {
+    flex-shrink: 0; font-size: var(--fs-min); font-weight: 600; white-space: nowrap;
+    padding: 5px 10px; border-radius: 6px; border: 1px solid var(--accent); color: var(--text-body); background: transparent;
+}
+.mt-registrar:hover { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 640px) {
+    .mt-fila { flex-wrap: wrap; }
+    .mt-equipo { order: 3; }
+    .mt-registrar { order: 4; margin-left: auto; }
 }

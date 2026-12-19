@@ -4,7 +4,7 @@ import {
     getIniciales, colorAvatar, confirmDelete, nombreResponsable, hoyLima, isoLocal,
     esAdminManpower, semanaCerrada, cerradaVisibleHoy, limiteVisibleCerrada,
     clasificarRegistroManpower, bloqueoRegistroExistente, esMotivoSoloAdmin,
-    MSG_REG_SEMANA_CERRADA, sumarDias, lunesDeSemana } from './utils.js';
+    MSG_REG_SEMANA_CERRADA, sumarDias, lunesDeSemana, daysToDeadline, mensajeError } from './utils.js';
 import { esDiaLaborable, tipoDia } from './roster.js';
 import { calcularEstancadas, umbralEstancada } from './flujo.js';
 
@@ -78,55 +78,79 @@ export function renderMiTrabajo(container) {
 
         ${htmlDiasIncompletos(diasIncompletos)}
 
-        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200 shadow-sm mb-4">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-3">
             <div>
-                <h3 class="font-bold text-sm text-slate-800">Mi Trabajo Pendiente</h3>
-                <p class="text-[11px] text-slate-500">Registra tu % del día para cada actividad.</p>
+                <h3 class="font-bold text-sm text-slate-800">Mi trabajo</h3>
+                <p class="text-[11px] text-slate-500">Actividades donde participas, ordenadas por urgencia. Registra el % de tu día en cada una.</p>
             </div>
             <div class="flex gap-2">
-                <button onclick="window.openInformeModal()" class="text-xs bg-sky-600 text-white px-4 py-2 rounded-lg font-bold shadow hover:bg-sky-700 transition flex items-center gap-2">
-                    <i class="fa-solid fa-file-word"></i> Generar Informe Word
+                <button onclick="window.openInformeModal()" class="text-xs border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg font-semibold hover:bg-slate-100 flex items-center gap-2">
+                    <i class="fa-solid fa-file-word"></i> Generar informe Word
                 </button>
-                <button onclick="window.openManpowerModal()" class="text-xs bg-slate-800 text-white px-3 py-1.5 rounded hover:bg-slate-700"><i class="fa-solid fa-plus mr-1"></i> Registrar %</button>
+                <button onclick="window.openManpowerModal()" class="text-xs bg-sky-600 text-white px-3 py-1.5 rounded-lg font-semibold hover:bg-sky-700"><i class="fa-solid fa-plus mr-1"></i> Registrar %</button>
             </div>
         </div>
-        <div class="grid gap-3">
-            ${misTareas.length === 0 ? '<div class="card p-6 text-center text-slate-500 text-sm">No tienes actividades pendientes.</div>' : ''}
-            ${misTareas.map(t => {
-                const equipo = state.actividadRecursosCache.filter(r => r.pendiente_id === t.id);
-                const totalUsuarioTarea = state.manpowerCache
-                    .filter(m => m.usuario_id === state.currentUser.id && m.pendiente_id === t.id)
-                    .reduce((s, r) => s + parseFloat(r.porcentaje_dia || 0), 0);
-
-                return `
-                <div class="card p-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-                    <div class="flex-1">
-                        <div class="flex items-center gap-2 mb-1 flex-wrap">
-                            <span class="font-mono text-[10px] text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">${t.codigo_contenedor || '–'}</span>
-                            <span class="text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded">${semaforo(t)}</span>
-                            ${estDe.has(String(t.id)) ? `<span class="text-[10px] font-bold bg-orange-100 text-orange-800 px-2 py-0.5 rounded" title="Sin horas del equipo en los últimos días laborables">Estancada · ${estDe.get(String(t.id)).dias}${estDe.get(String(t.id)).tope ? '+' : ''} d</span>` : ''}
-                            ${t.estado === 'Cerrado' ? `<span class="text-[10px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-semibold" title="Puedes registrar horas hasta fechas iguales o anteriores al cierre">Cerrada el ${fmtDate(t.fecha_cierre)} · registra hasta el ${fmtDate(limiteVisibleCerrada(t.fecha_cierre))}</span>` : ''}
-                            ${totalUsuarioTarea > 0 ? `<span class="text-[10px] bg-sky-100 text-sky-800 px-2 py-0.5 rounded font-bold">Acumulado: ${totalUsuarioTarea.toFixed(1)}% · ${pctAHoras(totalUsuarioTarea).toFixed(2)} h</span>` : ''}
-                        </div>
-                        <h4 class="font-bold text-slate-800 text-sm">${escapeHtml(t.actividad)}</h4>
-                        <p class="text-xs text-slate-500 mt-1">${escapeHtml(t.grupo || '-')} · Vence: ${fmtDate(t.fecha_fin)}</p>
-                        <div class="flex items-center gap-1 mt-2">
-                            <span class="text-[10px] text-slate-400 mr-1">Equipo:</span>
-                            ${equipo.map(r => {
-                                const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
-                                if (!p) return '';
-                                return `<div class="w-5 h-5 rounded-full ${colorAvatar(p.id)} text-white text-[8px] font-bold flex items-center justify-center ring-1 ring-white" title="${escapeHtml(nombreFormateado(p))}">${getIniciales(nombreFormateado(p)).toUpperCase()}</div>`;
-                            }).join('') || '<span class="text-[10px] text-slate-300 italic">Sin recursos</span>'}
-                        </div>
-                    </div>
-                    <div class="text-right flex md:flex-col gap-2">
-                        <button onclick="window.openManpowerModal(${t.id})" class="text-xs bg-slate-800 text-white px-3 py-1.5 rounded hover:bg-slate-700 whitespace-nowrap">＋ Registrar %</button>
-                    </div>
-                </div>
-                `;
-            }).join('')}
-        </div>
+        ${misTareas.length === 0
+            ? '<div class="card p-6 text-center text-slate-500 text-sm">No tienes actividades asignadas. Cuando te agreguen como responsable o recurso de una actividad, aparecerá aquí.</div>'
+            : gruposMiTrabajo(misTareas).map(g => `
+                <section class="mt-trabajo-grupo mb-4" aria-label="${g.titulo}">
+                    <h4 class="mt-grupo-titulo mt-grupo-${g.tono}">${g.titulo} <span>${g.items.length}</span></h4>
+                    <ul class="card mt-lista">
+                        ${g.items.map(t => filaMiTrabajo(t, g.tono, estDe)).join('')}
+                    </ul>
+                </section>`).join('')}
     `;
+}
+
+// Grupos de Mi trabajo, en orden de urgencia. Dentro de cada grupo, por fecha fin.
+const GRUPOS_MI_TRABAJO = [
+    { clave: 'Vencida', titulo: 'Vencidas', tono: 'bad' },
+    { clave: 'Por vencer', titulo: 'Por vencer (7 días o menos)', tono: 'warn' },
+    { clave: 'En plazo', titulo: 'En plazo', tono: 'ok' },
+    { clave: 'Sin fecha', titulo: 'Sin fecha fin', tono: 'neutro' },
+    { clave: 'Cerrado', titulo: 'Cerradas recientemente', tono: 'neutro' }
+];
+
+function gruposMiTrabajo(tareas) {
+    const porFecha = (a, b) => (a.fecha_fin || '9999').localeCompare(b.fecha_fin || '9999');
+    return GRUPOS_MI_TRABAJO
+        .map(g => ({ ...g, items: tareas.filter(t => semaforo(t) === g.clave).sort(porFecha) }))
+        .filter(g => g.items.length);
+}
+
+function textoPlazo(t) {
+    if (t.estado === 'Cerrado') return `Cerrada el ${fmtDate(t.fecha_cierre)} · puedes registrar hasta el ${fmtDate(limiteVisibleCerrada(t.fecha_cierre))}`;
+    if (!t.fecha_fin) return 'Sin fecha fin';
+    const d = daysToDeadline(t);
+    const rel = d < 0 ? `venció hace ${-d} ${d === -1 ? 'día' : 'días'}` : d === 0 ? 'vence hoy' : `vence en ${d} ${d === 1 ? 'día' : 'días'}`;
+    return `Fin ${fmtDate(t.fecha_fin)} · ${rel}`;
+}
+
+function filaMiTrabajo(t, tono, estDe) {
+    const equipo = state.actividadRecursosCache.filter(r => r.pendiente_id === t.id);
+    const totalUsuarioTarea = state.manpowerCache
+        .filter(m => m.usuario_id === state.currentUser.id && m.pendiente_id === t.id)
+        .reduce((s, r) => s + parseFloat(r.porcentaje_dia || 0), 0);
+    const est = estDe.get(String(t.id));
+    const avatares = equipo.map(r => {
+        const p = state.perfilesTodosCache.find(x => x.id === r.usuario_id);
+        if (!p) return '';
+        return `<span class="w-5 h-5 rounded-full ${colorAvatar(p.id)} text-white text-[8px] font-bold inline-flex items-center justify-center ring-1 ring-white" title="${escapeHtml(nombreFormateado(p))}">${getIniciales(nombreFormateado(p)).toUpperCase()}</span>`;
+    }).join('');
+    return `
+        <li class="mt-fila mt-fila-${tono}">
+            <div class="min-w-0 flex-1">
+                <p class="mt-nombre">${t.codigo_contenedor ? `<span class="mt-codigo">${escapeHtml(t.codigo_contenedor)}</span>` : ''}${escapeHtml(t.actividad)}</p>
+                <p class="mt-meta">
+                    <span>${textoPlazo(t)}</span>
+                    ${t.grupo ? `<span>${escapeHtml(t.grupo)}</span>` : ''}
+                    ${totalUsuarioTarea > 0 ? `<span>Tu acumulado: ${totalUsuarioTarea.toFixed(1)}% (${pctAHoras(totalUsuarioTarea).toFixed(2)} h)</span>` : ''}
+                    ${est ? `<span class="mt-estancada" title="Sin horas del equipo en los últimos días laborables">Estancada, ${est.dias}${est.tope ? '+' : ''} días sin horas</span>` : ''}
+                </p>
+            </div>
+            <div class="mt-equipo" title="Equipo">${avatares || '<span class="text-[10px] text-slate-400 italic">Sin recursos</span>'}</div>
+            <button onclick="window.openManpowerModal(${t.id})" class="mt-registrar">Registrar %</button>
+        </li>`;
 }
 
 // ============================================================
@@ -223,7 +247,7 @@ window.openInformeModal = function() {
             <div id="modal-informe" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
                 <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-5 space-y-4">
                     <div class="flex justify-between items-center border-b pb-2">
-                        <h3 class="font-bold text-sm text-slate-800">Generar Informe de Actividades</h3>
+                        <h3 class="font-bold text-sm text-slate-800">Generar informe de actividades</h3>
                         <button onclick="document.getElementById('modal-informe').classList.add('hidden')" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                     <div class="space-y-3 text-xs">
@@ -233,11 +257,11 @@ window.openInformeModal = function() {
                         </div>
                         <div class="grid grid-cols-2 gap-3">
                             <div>
-                                <label class="block font-semibold text-slate-600 mb-1">Fecha de Inicio</label>
+                                <label class="block font-semibold text-slate-600 mb-1">Fecha de inicio</label>
                                 <input type="date" id="inf-fecha-inicio" class="inp">
                             </div>
                             <div>
-                                <label class="block font-semibold text-slate-600 mb-1">Fecha de Fin</label>
+                                <label class="block font-semibold text-slate-600 mb-1">Fecha de fin</label>
                                 <input type="date" id="inf-fecha-fin" class="inp">
                             </div>
                         </div>
@@ -532,7 +556,7 @@ export function renderManpower(container) {
             </div>
             <div class="flex items-center gap-3">
                 <div class="text-right hidden md:block">
-                    <p class="text-[10px] text-slate-500 uppercase font-bold">Total Horas</p>
+                    <p class="text-[10px] text-slate-500 uppercase font-bold">Total de horas</p>
                     <p class="text-lg font-bold text-sky-700">${totalHoras.toFixed(2)} h</p>
                 </div>
                 <button onclick="window.openManpowerModal()" class="text-xs bg-sky-600 text-white px-3 py-1.5 rounded hover:bg-sky-700">+ Registrar %</button>
@@ -577,7 +601,7 @@ export function renderManpower(container) {
                                 ` : (puedeGestionarManpower(r) ? `<i class="fa-solid fa-lock text-slate-400" title="${escapeHtml(registroBloqueadoPara(r))} Pide la corrección a un administrador."></i>` : '')}
                             </td>
                         </tr>`;
-                    }).join('') || `<tr><td colspan="7" class="text-center py-6 text-slate-400">No hay registros con los filtros actuales.</td></tr>`}
+                    }).join('') || `<tr><td colspan="7" class="text-center py-6 text-slate-400">No hay registros con estos filtros. Amplía el rango de fechas o quita filtros.</td></tr>`}
                 </tbody>
                 ${registros.length > 0 ? `
                     <tfoot class="bg-slate-50 border-t-2 border-slate-200">
@@ -805,7 +829,7 @@ function renderItemsActividades() {
     }).join('');
     const hayActividades = C.grupos.some(g => g.items.length);
     cont.innerHTML = html || (hayActividades
-        ? '<p class="mp-lista-vacia">Ninguna actividad coincide con la búsqueda.</p>'
+        ? '<p class="mp-lista-vacia">Ninguna actividad coincide. Prueba con otra palabra o con el código.</p>'
         : '<p class="mp-lista-vacia">No tienes actividades asignadas que admitan registros en esta fecha. Pide que te asignen como responsable o recurso.</p>');
 
     if (elegida) {
@@ -1326,11 +1350,11 @@ export async function saveManpower(e) {
         if (editId) {
             const { usuario_id, ...cambios } = payload; // al editar no se cambia el dueño
             const { data, error } = await supabaseClient.from('manpower_registros').update(cambios).eq('id', editId).select('id');
-            if (error) { toast('Error: ' + error.message); return; }
+            if (error) { toast(mensajeError(error)); return; }
             if (!data || data.length === 0) { toast('No se pudo editar: la base de datos no te lo permite (falta política UPDATE).'); return; }
         } else {
             const { error } = await supabaseClient.from('manpower_registros').insert([payload]);
-            if (error) { toast('Error: ' + error.message); return; }
+            if (error) { toast(mensajeError(error)); return; }
         }
 
         closeManpowerModal(true);
@@ -1386,7 +1410,7 @@ window.deleteManpower = async function(id) {
         const { data: ok, error: rpcError } = await supabaseClient.rpc('eliminar_manpower_justificado', {
             p_id: id, p_justificacion: justificacion
         });
-        if (rpcError) { toast('Error: ' + rpcError.message); return; }
+        if (rpcError) { toast(mensajeError(rpcError)); return; }
         if (!ok) { toast('No se eliminó: la base de datos no te permite borrar este registro.'); return; }
         toast('Registro eliminado (corrección auditada)');
         await fetchAll();
@@ -1400,7 +1424,7 @@ window.deleteManpower = async function(id) {
         .eq('id', id)
         .select('id');
 
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     if (!data || data.length === 0) {
         toast('No se eliminó: la base de datos no te permite borrar este registro (falta política DELETE).');
         return;

@@ -176,7 +176,7 @@ export function renderGantt(container) {
         ${tareas.length === 0 ? `
             <div class="card p-8 text-center text-slate-500">
                 <i class="fa-solid fa-calendar-days text-3xl text-slate-300 mb-3"></i>
-                <p class="text-sm font-semibold mb-1">No hay actividades para mostrar</p>
+                <p class="text-sm font-semibold mb-1">No hay actividades con fechas para estos filtros. Revisa los filtros o asigna fecha de inicio y fin a las actividades.</p>
                 <p class="text-xs">${tareasConFechas.length ? 'Ningún resultado con los filtros actuales. Quita alguna ficha o limpia los filtros.' : 'Las tareas necesitan tener Fecha Inicio y Fin Prog.'}</p>
             </div>
         ` : `
@@ -1188,7 +1188,7 @@ window.openExportModal = function() {
                             <select id="exp-calidad" class="inp">
                                 <option value="1">Normal (Rápido)</option>
                                 <option value="2" selected>Alta (Recomendado)</option>
-                                <option value="3">Muy Alta (Pesado)</option>
+                                <option value="3">Muy alta (pesado)</option>
                             </select>
                         </div>
                         <div>

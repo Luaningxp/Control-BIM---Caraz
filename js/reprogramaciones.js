@@ -1,5 +1,5 @@
 import { supabaseClient, state, fetchSemanasDashboard } from './db.js';
-import { escapeHtml, fmtDate, nombreFormateado, toast } from './utils.js';
+import { escapeHtml, fmtDate, nombreFormateado, toast, mensajeError } from './utils.js';
 
 export const TIPOS_REPROGRAMACION = {
     desplazamiento: 'Desplazamiento',
@@ -285,7 +285,7 @@ window.editarMotivoReprogramacion = function(eventoId, pendienteId) {
         };
         const { data, error } = await supabaseClient.from('reprogramaciones_bim')
             .update(cambios).eq('id', eventoId).select('id');
-        if (error) { toast('Error: ' + error.message); btn.disabled = false; return; }
+        if (error) { toast(mensajeError(error)); btn.disabled = false; return; }
         if (!data || data.length === 0) { toast('No se pudo editar: la base de datos no te lo permite (falta política UPDATE).'); btn.disabled = false; return; }
 
         Object.assign(r, cambios);

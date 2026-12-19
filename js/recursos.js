@@ -354,7 +354,7 @@ export function renderRecursos(container) {
     container.innerHTML = `
         <div class="flex justify-between items-center mb-4">
             <div>
-                <h3 class="font-bold text-sm text-slate-800">Monitoreo de Horas Hombre</h3>
+                <h3 class="font-bold text-sm text-slate-800">Monitoreo de horas hombre</h3>
                 <p class="text-[11px] text-slate-500">Análisis en horas (100% = ${HORAS_POR_100} h). Periodo: <b>${escapeHtml(nombrePeriodo)}</b> (${textoRango}).</p>
             </div>
             <div class="flex items-center gap-3">
@@ -394,7 +394,7 @@ export function renderRecursos(container) {
                 <div class="chart-box" style="height: 240px;"><canvas id="chart-planif"></canvas></div>
             </div>
             <div class="card p-4">
-                <h4 class="font-semibold text-sm text-slate-800 dark:text-white mb-2">Distribución de Modeladores ${TAG_FIJO}</h4>
+                <h4 class="font-semibold text-sm text-slate-800 dark:text-white mb-2">Distribución de modeladores ${TAG_FIJO}</h4>
                 <p class="text-[11px] text-slate-500 mb-2">Estimada: se asigna a cada modelador el jefe que es responsable de la mayoría de sus actividades abiertas.</p>
                 <div class="chart-box" style="height: 300px;"><canvas id="chart-equipos"></canvas></div>
             </div>
@@ -495,8 +495,8 @@ export function renderRecursos(container) {
                         <th class="p-3 text-center">Días transcurridos</th>
                         <th class="p-3 text-center">Días al 100%</th>
                         <th class="p-3 text-center">Días con registro</th>
-                        <th class="p-3 text-center">Días Restantes</th>
-                        <th class="p-3">Horas Totales</th>
+                        <th class="p-3 text-center">Días restantes</th>
+                        <th class="p-3">Horas totales</th>
                         <th class="p-3">Cumplimiento a la fecha</th>
                     </tr>
                 </thead>

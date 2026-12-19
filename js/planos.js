@@ -266,7 +266,7 @@ export function renderLogPlanos(container) {
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
-                        ${planosFiltrados.length === 0 ? `<tr><td colspan="13" class="text-center py-8 text-slate-400">No hay planos que coincidan.</td></tr>` : ''}
+                        ${planosFiltrados.length === 0 ? `<tr><td colspan="13" class="text-center py-8 text-slate-400">No hay planos con estos filtros. Quita alguno para ver más.</td></tr>` : ''}
                        ${planosPaginados.map(p => `
                             <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition">
                                 ${planosState.visibleCols.codigo ? `<td data-col="codigo" style="${colStyle('codigo')}" class="p-3 font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate" title="${escapeHtml(p.codigo)}">${escapeHtml(p.codigo)}</td>` : ''}
@@ -323,7 +323,7 @@ export function renderLogPlanos(container) {
             <div id="planos-filter-drawer-overlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm hidden z-40" onclick="window.togglePlanosFilterDrawer()"></div>
             <div id="planos-filter-drawer" class="fixed top-0 right-0 h-full w-80 bg-white dark:bg-slate-800 shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-y-auto">
                 <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center bg-slate-50 dark:bg-slate-900">
-                    <h3 class="font-bold text-sm text-slate-800 dark:text-white">Filtros de Planos</h3>
+                    <h3 class="font-bold text-sm text-slate-800 dark:text-white">Filtros de planos</h3>
                     <button onclick="window.togglePlanosFilterDrawer()" class="text-slate-400 hover:text-slate-700 dark:hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
                 </div>
                 <div class="p-4 space-y-4 text-xs">

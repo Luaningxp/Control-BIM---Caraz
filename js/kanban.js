@@ -281,7 +281,7 @@ export function renderKanban(container) {
 </div>
 
                     <div class="border-t border-slate-200 pt-4">
-                        <h4 class="font-bold text-slate-700 mb-2">Fecha Inicio Prog.</h4>
+                        <h4 class="font-bold text-slate-700 mb-2">Fecha inicio prog.</h4>
                         <div class="grid grid-cols-2 gap-2">
                             <div>
                                 <label class="block text-[10px] text-slate-500 mb-1">Desde</label>
@@ -295,7 +295,7 @@ export function renderKanban(container) {
                     </div>
 
                     <div class="border-t border-slate-200 pt-4">
-                        <h4 class="font-bold text-slate-700 mb-2">Fecha Fin Prog.</h4>
+                        <h4 class="font-bold text-slate-700 mb-2">Fecha fin prog.</h4>
                         <div class="grid grid-cols-2 gap-2">
                             <div>
                                 <label class="block text-[10px] text-slate-500 mb-1">Desde</label>

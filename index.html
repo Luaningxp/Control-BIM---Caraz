@@ -69,7 +69,7 @@
                 
                 <form id="login-form" class="space-y-5">
                     <div>
-                        <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5 uppercase tracking-wide">Correo Electrónico</label>
+                        <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5 uppercase tracking-wide">Correo electrónico</label>
                         <div class="relative">
                             <i class="fa-solid fa-envelope absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
                             <input type="email" id="login-email" required 
@@ -126,13 +126,13 @@
                 </div>
                 <div class="flex items-center gap-2">
                     <button id="btn-new-task" onclick="window.openModal()" class="hidden px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg shadow-sm transition">
-                        + Nueva Actividad
+                        + Nueva actividad
                     </button>
                     <button onclick="window.toggleDarkMode()" id="btn-dark-mode" class="p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 rounded-lg transition" title="Cambiar tema">
                         <i class="fa-solid fa-moon text-sm" id="dark-mode-icon"></i>
                     </button>
                     <button id="btn-logout" class="px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition text-slate-600 dark:text-slate-300">
-                        Cerrar Sesión
+                        Cerrar sesión
                     </button>
                 </div>
             </div>
@@ -181,7 +181,7 @@
     <!-- MODAL TASK -->
     <div id="modal-task" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-40">
         <div class="bg-white dark:bg-slate-800 rounded-xl shadow-xl max-w-lg w-full p-5 space-y-3 max-h-[92vh] overflow-y-auto border border-slate-200 dark:border-slate-700">
-            <h3 class="font-bold text-sm text-slate-800 dark:text-white" id="modal-title">Nueva Actividad</h3>
+            <h3 class="font-bold text-sm text-slate-800 dark:text-white" id="modal-title">Nueva actividad</h3>
             <div id="task-matriz-info" class="hidden flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2 py-1.5"></div>
             <form onsubmit="window.saveTask(event)" class="space-y-3 text-xs">
                 <input type="hidden" id="task-id">
@@ -215,7 +215,7 @@
                 </div>
 
                 <div class="relative">
-                    <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Planos Asociados</label>
+                    <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Planos asociados</label>
                     <div id="planos-chips" class="relative z-10 flex flex-wrap gap-1.5 mb-1.5 min-h-[32px] p-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900"></div>
                     <div class="relative">
                         <input type="text" id="planos-search" placeholder="Escribe código o título de plano..." 
@@ -257,7 +257,7 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Cierre Real</label>
+                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Cierre real</label>
                         <input type="date" id="task-fecha-cierre" class="inp" min="2020-01-01" max="2035-12-31">
                     </div>
                 </div>
@@ -281,11 +281,11 @@
 
                 <div class="grid grid-cols-2 gap-2">
                     <div>
-                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Inicio Prog.</label>
+                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Inicio prog.</label>
                         <input type="date" id="task-fecha-inicio" class="inp" min="2020-01-01" max="2035-12-31">
                     </div>
                     <div>
-                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Fin Prog.</label>
+                        <label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Fin prog.</label>
                         <input type="date" id="task-fecha-fin" class="inp" min="2020-01-01" max="2035-12-31">
                     </div>
                 </div>
@@ -311,7 +311,7 @@
                 </div>
 
                 <div id="custom-props-container" class="border-t border-slate-200 dark:border-slate-700 pt-3 mt-3 hidden">
-                    <p class="text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-2">Propiedades Personalizadas</p>
+                    <p class="text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-2">Propiedades personalizadas</p>
                     <div id="custom-props-inputs" class="space-y-2"></div>
                 </div>
 

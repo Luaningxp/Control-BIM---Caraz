@@ -1,5 +1,5 @@
 import { supabaseClient, state, fetchAll } from './db.js';
-import { escapeHtml, nombreFormateado, getIniciales, colorAvatar, toast, confirmDelete, today } from './utils.js';
+import { escapeHtml, nombreFormateado, getIniciales, colorAvatar, toast, confirmDelete, today, mensajeError } from './utils.js';
 
 const DIAS_SEMANA = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'];
 const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
@@ -113,7 +113,7 @@ export function renderRoster(container) {
                 ${esAdmin ? `
                     <button onclick="window.openDescansoModal()" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-semibold hover:bg-red-700"><i class="fa-solid fa-umbrella-beach mr-1"></i> Descanso</button>
                     <button onclick="window.openFeriadoModal()" class="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-semibold hover:bg-amber-600"><i class="fa-solid fa-star mr-1"></i> Feriado</button>
-                    <button onclick="window.openDescansoMedicoModal()" class="px-3 py-1.5 bg-orange-500 text-white rounded-lg text-xs font-semibold hover:bg-orange-600"><i class="fa-solid fa-notes-medical mr-1"></i> Descanso Médico</button>
+                    <button onclick="window.openDescansoMedicoModal()" class="px-3 py-1.5 bg-orange-500 text-white rounded-lg text-xs font-semibold hover:bg-orange-600"><i class="fa-solid fa-notes-medical mr-1"></i> Descanso médico</button>
                     <button onclick="window.openTrabajoExtraModal()" class="px-3 py-1.5 bg-teal-600 text-white rounded-lg text-xs font-semibold hover:bg-teal-700"><i class="fa-solid fa-briefcase mr-1"></i> Trabajo extra</button>
                     ` : ''}
             </div>
@@ -414,7 +414,7 @@ window.saveDescanso = async function(e) {
         ? await supabaseClient.from(tabla).update(payload).eq('id', id)
         : await supabaseClient.from(tabla).insert([payload]);
         
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     
     window._isDM = false; // Reseteamos la bandera
     window.closeDescansoModal(); 
@@ -434,7 +434,7 @@ window.deleteDescansoActual = async function() {
     if (!ok) return;
     
     const { error } = await supabaseClient.from(tabla).delete().eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     
     window._isDM = false; // Reseteamos la bandera
     window.closeDescansoModal(); 
@@ -470,7 +470,7 @@ window.saveFeriado = async function(e) {
     const { error } = id
         ? await supabaseClient.from('feriados').update(payload).eq('id', id)
         : await supabaseClient.from('feriados').insert([payload]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     window.closeFeriadoModal(); await fetchAll(); window.renderView(); toast('Feriado guardado');
 };
 window.deleteFeriadoActual = async function() {
@@ -479,7 +479,7 @@ window.deleteFeriadoActual = async function() {
     const ok = await confirmDelete({ title: 'Eliminar feriado', message: 'Se eliminará este feriado. Ese día volverá a su clasificación automática.' });
     if (!ok) return;
     const { error } = await supabaseClient.from('feriados').delete().eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     window.closeFeriadoModal(); await fetchAll(); window.renderView(); toast('Feriado eliminado');
 };
 
@@ -511,7 +511,7 @@ window.saveTrabajoExtra = async function(e) {
     const { error } = id
         ? await supabaseClient.from('trabajos_extra').update(payload).eq('id', id)
         : await supabaseClient.from('trabajos_extra').insert([payload]);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     window.closeTrabajoExtraModal(); await fetchAll(); window.renderView(); toast('Trabajo extra guardado');
 };
 window.deleteTrabajoExtraActual = async function() {
@@ -520,7 +520,7 @@ window.deleteTrabajoExtraActual = async function() {
     const ok = await confirmDelete({ title: 'Eliminar trabajo extra', message: 'Se eliminará este trabajo extra. Ese día volverá a su clasificación automática.' });
     if (!ok) return;
     const { error } = await supabaseClient.from('trabajos_extra').delete().eq('id', id);
-    if (error) { toast('Error: ' + error.message); return; }
+    if (error) { toast(mensajeError(error)); return; }
     window.closeTrabajoExtraModal(); await fetchAll(); window.renderView(); toast('Trabajo extra eliminado');
 };
 
