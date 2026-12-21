@@ -1696,6 +1696,7 @@ function calcularConsistencia() {
             const pares = [...colsA.keys()].sort((x, y) => x - y).filter(s => colsB.has(s) && (!colsC || colsC.has(s))).map(s => {
                 const ka = colsA.get(s), kb = colsB.get(s), kn = colsC ? colsC.get(s) : null;
                 const mapa = new Map();   // clave -> Map(valor -> { n, texto, els, modelos })
+                const nombresCod = new Map();   // partida → link: clave -> Map(nombre normalizado -> { texto, n })
                 // Protocolo ↔ link (PR #101): sin valor = vacío, n/a o N/C; "No aplica" = valor incorrecto.
                 const esProt = tipo === 'prot';
                 const clase = (v) => { const t = tipoEspecial(v); return !v ? 'vacio' : (t === 'noaplica' ? 'noaplica' : (t ? 'vacio' : 'valor')); };
@@ -1707,6 +1708,10 @@ function calcularConsistencia() {
                         const vn = textoValor(p[kn]).trim();
                         if (!partidaConValor(va) || !partidaConValor(vn)) return;
                         kc = tipoEspecial(va) === 'noaplica' ? '(No aplica)' : T0.clave(va);
+                        if (!nombresCod.has(kc)) nombresCod.set(kc, new Map());
+                        const mn = nombresCod.get(kc), knn = normNombre(vn);
+                        if (!mn.has(knn)) mn.set(knn, { texto: vn, n: 0 });
+                        mn.get(knn).n++;
                         malo = !esLinkAcc(vb);
                         const t = tipoEspecial(vb);
                         texto = !malo ? '(link de ACC)' : (!vb || t === 'na' || t === 'nc' ? '(sin link)' : (t === 'noaplica' ? '(No aplica)' : vb));
@@ -1727,7 +1732,7 @@ function calcularConsistencia() {
                     if (!gv.has(kv)) gv.set(kv, { n: 0, texto, els: [], modelos: new Set(), malo });
                     const x = gv.get(kv); x.n++; x.els.push(el); x.modelos.add(el.modelo.archivo);
                 });
-                const r = { sufijo: s, colA: ka, colB: kb, total: 0, concordantes: 0, inconsistentes: 0, alertas: [] };
+                const r = { sufijo: s, colA: ka, colN: kn, colB: kb, total: 0, concordantes: 0, inconsistentes: 0, alertas: [] };
                 mapa.forEach((gv, kc) => {
                     const todos = [...gv.values()];
                     const buenos = todos.filter(x => !x.malo).sort((x, y) => y.n - x.n), malos = todos.filter(x => x.malo).sort((x, y) => y.n - x.n);
@@ -1738,7 +1743,8 @@ function calcularConsistencia() {
                     if (buenos.length === 1) { r.concordantes += buenos[0].n; buenos[0].mayoria = true; buenos[0].els.forEach(el => marcar(el, 'ok')); }
                     else buenos.forEach((x, i) => { r.inconsistentes += x.n; x.mayoria = i === 0; x.els.forEach(el => marcar(el, i === 0 ? 'mayoria' : 'otro')); });
                     malos.forEach(x => { r.inconsistentes += x.n; x.mayoria = false; x.els.forEach(el => marcar(el, 'otro')); });
-                    r.alertas.push({ clave: kc, n, valores: vals });
+                    const noms = nombresCod.has(kc) ? [...nombresCod.get(kc).values()].sort((x, y) => y.n - x.n) : [];
+                    r.alertas.push({ clave: kc, n, valores: vals, nombre: noms[0]?.texto || '', otrosNombres: Math.max(0, noms.length - 1) });
                 });
                 r.alertas.sort((x, y) => y.n - x.n || String(x.clave).localeCompare(String(y.clave), 'es', { numeric: true }));
                 return r;
@@ -1772,8 +1778,8 @@ function htmlConsistencia() {
             const filas = g.pares.flatMap((r, pi) => r.alertas.map((al, ai) => {
                 const k = `${tipo}|${gi}|${pi}|${ai}`;
                 return `<tr class="border-b border-slate-100 align-top hover:bg-slate-50 cursor-pointer" data-acc="cons-clave" data-k="${k}" title="Clic: ver solo estos elementos en 3D">
-                    <td class="px-1.5 py-1 whitespace-nowrap">${escapeHtml(r.colA)}</td>
-                    <td class="px-1.5 py-1 font-semibold break-all">${escapeHtml(al.clave)}</td>
+                    <td class="px-1.5 py-1 whitespace-nowrap">${escapeHtml(r.colA)}${r.colN ? `<br>${escapeHtml(r.colN)}` : ''}</td>
+                    <td class="px-1.5 py-1 break-all"><b>${escapeHtml(al.clave)}</b>${al.nombre ? `<br><span>${escapeHtml(al.nombre)}</span>${al.otrosNombres ? ` <span class="text-slate-400">(+${al.otrosNombres} nombre${al.otrosNombres > 1 ? 's' : ''} más)</span>` : ''}` : ''}</td>
                     <td class="px-1.5 py-1">${al.valores.map((x, vi) => `<div class="flex gap-2 items-start"><span class="inline-block w-2.5 h-2.5 rounded-sm mt-0.5 shrink-0" style="background:${x.mayoria ? CONS_COLOR.mayoria : CONS_COLOR.otro}"></span>
                         <button type="button" data-acc="cons-valor" data-k="${k}|${vi}" class="text-left hover:underline break-all" title="Seleccionar estos elementos">${escapeHtml(x.texto)}</button>
                         <span class="text-slate-400 whitespace-nowrap">${x.n.toLocaleString('es-PE')} elem.${x.mayoria ? ' · mayoría' : ''}${a.consAlcance === 'conjunta' ? ` · ${escapeHtml([...x.modelos].join(', '))}` : ''}</span></div>`).join('')}</td>
@@ -1783,7 +1789,7 @@ function htmlConsistencia() {
                 <div class="flex flex-wrap items-center gap-2 mb-1"><b>${escapeHtml(g.nombre)}</b>
                     <span class="${ok ? 'text-green-700' : 'text-orange-700'}">${!tot.t ? 'Sin datos para comparar' : ok ? `${pct(tot.c, tot.t)} concordante` : `${pct(tot.i, tot.t)} inconsistente (${tot.i.toLocaleString('es-PE')} de ${tot.t.toLocaleString('es-PE')} elementos)`}</span></div>
                 ${tot.t ? `<div class="h-2 rounded overflow-hidden flex mb-1" style="background:#e2e8f0"><div style="width:${tot.c * 100 / tot.t}%; background:${CONS_COLOR.ok}"></div><div style="width:${tot.i * 100 / tot.t}%; background:${CONS_COLOR.mayoria}"></div></div>` : ''}
-                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)} ↔ ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) ${tipo === 'prot' || tipo === 'plink' ? 'con problema' : 'con varios valores'}</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
+                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)}${r.colN ? ` + ${escapeHtml(r.colN)}` : ''} ${r.colN ? '→' : '↔'} ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) ${tipo === 'prot' || tipo === 'plink' ? 'con problema' : 'con varios valores'}</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
                 ${filas ? `<div class="overflow-auto vz-scroll"><table class="w-full"><thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="text-left text-slate-500 border-b border-slate-200">
                     <th class="px-1.5 py-1">Columna</th><th class="px-1.5 py-1">${T0.ta}</th><th class="px-1.5 py-1">${T0.tb}s distintos</th><th class="px-1.5 py-1 text-right">Elem.</th></tr></thead><tbody>${filas}</tbody></table></div>` : ''}
             </div>`;
@@ -1859,7 +1865,7 @@ function csvConsistencia() {
     if (!a.consRes) calcularConsistencia();
     const tabla = [['Revisión', 'Modelo', 'Columna', 'Columna par', 'Código / protocolo', 'Nombre / link', 'Elementos', 'Mayoría', 'Modelos', 'IDs']];
     Object.entries(CONS_TIPOS).forEach(([tipo, T0]) => (a.consRes[tipo] || []).forEach(g => g.pares.forEach(r => r.alertas.forEach(al => al.valores.forEach(x => {
-        tabla.push([T0.titulo, g.nombre, r.colA, r.colB, al.clave, x.texto, x.n, x.mayoria ? 'Sí' : 'No', [...x.modelos].join(' | '), x.els.slice(0, 500).map(el => el.obj.userData?.id ?? '').join(' ')]);
+        tabla.push([T0.titulo, g.nombre, r.colN ? `${r.colA} + ${r.colN}` : r.colA, r.colB, al.nombre ? `${al.clave} · ${al.nombre}` : al.clave, x.texto, x.n, x.mayoria ? 'Sí' : 'No', [...x.modelos].join(' | '), x.els.slice(0, 500).map(el => el.obj.userData?.id ?? '').join(' ')]);
     })))));
     if (tabla.length === 1) return toast('No hay inconsistencias que exportar');
     const texto = '﻿' + tabla.map(f => f.map(celdaCsv).join(',')).join('\r\n');

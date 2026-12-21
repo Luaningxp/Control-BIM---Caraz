@@ -540,7 +540,7 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         if (!nom) return;
         if (!link) { partidaLinkResumen.sinPar.push(`${c.col} (falta ${c.sufijo ? `CSII_LINK_CALIDAD_${c.sufijo}` : 'CSII_LINK_CALIDAD'})`); return; }
         const r = revisarPartidaLink({ cod: c, nom, link }, filas, partidaLink);
-        r.colA = c.col; r.colB = link.col;
+        r.colA = c.col; r.colN = nom.col; r.colB = link.col;
         partidaLinkResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { partidaLinkResumen[k] += r[k]; });
     });
@@ -645,13 +645,16 @@ export const partidaConValor = (v) => { const s = String(v || '').trim(); const 
  * Agrega a `alertas` los códigos de partida con algún elemento sin link válido.
  */
 function revisarPartidaLink(par, filas, alertas) {
-    const grupos = new Map();   // código normalizado -> { ok: n, malos: Map(etiqueta -> n) }
+    const grupos = new Map();   // código normalizado -> { ok: n, malos: Map(etiqueta -> n), nombres: Map(nombre normalizado -> {texto, n}) }
     filas.forEach(f => {
         const cod = String(f[par.cod.idx] || '').trim(), nom = String(f[par.nom.idx] || '').trim(), ln = String(f[par.link.idx] || '').trim();
         if (!partidaConValor(cod) || !partidaConValor(nom)) return;
         const kc = tipoEspecial(cod) === 'noaplica' ? '(No aplica)' : normCodigo(cod);
-        if (!grupos.has(kc)) grupos.set(kc, { ok: 0, malos: new Map() });
+        if (!grupos.has(kc)) grupos.set(kc, { ok: 0, malos: new Map(), nombres: new Map() });
         const g = grupos.get(kc);
+        const kn = normNombre(nom);
+        if (!g.nombres.has(kn)) g.nombres.set(kn, { texto: nom, n: 0 });
+        g.nombres.get(kn).n++;
         if (esLinkAcc(ln)) { g.ok++; return; }
         const t = tipoEspecial(ln);
         const et = !ln || t === 'na' || t === 'nc' ? '(sin link)' : (t === 'noaplica' ? '(No aplica)' : ln);
@@ -665,7 +668,8 @@ function revisarPartidaLink(par, filas, alertas) {
         r.codigos++;
         const nombres = g.ok ? [{ nombre: '(link de ACC)', n: g.ok }] : [];
         [...g.malos.entries()].sort((a, b) => b[1] - a[1]).forEach(([nombre, n]) => nombres.push({ nombre, n, sin: true }));
-        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: kc, nombres });
+        const noms = [...g.nombres.values()].sort((a, b) => b.n - a.n);
+        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: kc, nombre: noms[0]?.texto || '', otrosNombres: noms.length - 1, nombres });
     });
     return r;
 }

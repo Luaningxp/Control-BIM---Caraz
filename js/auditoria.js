@@ -1331,8 +1331,8 @@ const CONSIST = {
     plink: {
         titulo: 'Consistencia partida → link de calidad',
         datos: () => [aud.gest?.partidaLink || [], aud.gest?.partidaLinkResumen],
-        par: (x) => `${x.colA} + nombre → ${x.colB}`,
-        colA: 'Código de partida', colB: 'Link de calidad', grupos: 'código(s) de partida con elementos sin link de ACC', thGrupos: 'Códigos sin link',
+        par: (x) => `${x.colA} + ${x.colN} → ${x.colB}`,
+        colA: 'Código de partida', colN: 'Nombre de partida', colB: 'Link de calidad', grupos: 'código(s) de partida con elementos sin link de ACC', thGrupos: 'Códigos sin link',
         cuenta: 'con código y nombre de partida', archivo: 'consistencia_partida_link',
         regla: 'Si COD_PARTIDA y NOMBRE_PARTIDA (mismo sufijo) tienen valor, LINK_CALIDAD con ese sufijo debe empezar con https://acc.autodesk. Vacío, n/a, N/C, "No aplica" u otro texto = inconsistente. Si el código o el nombre están vacíos, en n/a o en N/C, el elemento no se revisa ("No aplica" en la partida sí se revisa). No se compara que un mismo código tenga el mismo link.'
     },
@@ -1397,14 +1397,14 @@ function htmlAlertaCorrelacion() {
             <p class="text-[10px] text-slate-600 mb-2">Solo es una alerta de llenado: no afecta el %. ${d.regla}</p>
             <table class="mb-3 text-[11px]"><thead><tr class="text-slate-500"><th class="text-left pr-4">Par</th><th class="text-right pr-4">Elementos</th><th class="text-right pr-4">Concordante</th><th class="text-right pr-4">Inconsistente</th><th class="text-right">${d.thGrupos}</th></tr></thead>
                 <tbody>${r.porSufijo.map(x => `<tr class="border-t"><td class="pr-4">${escapeHtml(d.par(x))}</td><td class="text-right pr-4">${nTxt(x.total)}</td><td class="text-right pr-4 text-emerald-700">${pctCorr(x.concordantes, x.total)} (${nTxt(x.concordantes)})</td><td class="text-right pr-4 ${x.inconsistentes ? 'text-red-700 font-semibold' : ''}">${pctCorr(x.inconsistentes, x.total)} (${nTxt(x.inconsistentes)})</td><td class="text-right">${nTxt(x.codigos)}</td></tr>`).join('')}</tbody></table>
-            <div class="overflow-y-auto" style="max-height:15rem">${al.map(a => `<p class="py-1 border-t border-orange-200" style="overflow-wrap:anywhere"><b>${escapeHtml(a.codigo)}</b>${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${x.sin || i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
+            <div class="overflow-y-auto" style="max-height:15rem">${al.map(a => `<p class="py-1 border-t border-orange-200" style="overflow-wrap:anywhere"><b>${escapeHtml(a.codigo)}</b>${a.nombre ? ` · ${escapeHtml(a.nombre)}${a.otrosNombres ? ` <span class="text-slate-500">(+${a.otrosNombres} nombre${a.otrosNombres > 1 ? 's' : ''} más)</span>` : ''}` : ''}${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${x.sin || i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
         </div>`;
 }
 window.audDescargarCorrelacion = (k = 'partida') => {
     const d = CONSIST[k], [al] = d.datos();
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const filas = [[d.colA, 'Sufijo', d.colB, 'Elementos', 'Más repetido'].map(q).join(',')];
-    al.forEach(a => a.nombres.forEach((x, i) => filas.push([a.codigo, a.sufijo || '', x.nombre, x.n, i === 0 && !x.sin ? 'sí' : 'no'].map(q).join(','))));
+    const filas = [[d.colA, ...(d.colN ? [d.colN] : []), 'Sufijo', d.colB, 'Elementos', 'Más repetido'].map(q).join(',')];
+    al.forEach(a => a.nombres.forEach((x, i) => filas.push([a.codigo, ...(d.colN ? [a.nombre || ''] : []), a.sufijo || '', x.nombre, x.n, i === 0 && !x.sin ? 'sí' : 'no'].map(q).join(','))));
     const blob = new Blob(['﻿' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = `${d.archivo}_${aud.modelo || 'modelo'}.csv`;
