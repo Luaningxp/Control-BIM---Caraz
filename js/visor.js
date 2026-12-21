@@ -1699,7 +1699,7 @@ function partidaCompletaVisor(g, marcar) {
         els.forEach(el => {
             const p = el.obj.userData?.params || {};
             const leer = (k) => (k in p ? textoValor(p[k]) : 'N/C');
-            const k = clasificarPartida(leer(ka), (b) => cols[b].has(s) ? leer(cols[b].get(s)) : null);
+            const k = clasificarPartida(leer(ka), (b) => cols[b].has(s) ? leer(cols[b].get(s)) : null, (b) => b === 'CSII_COD_PARTIDA' ? ka : (cols[b].get(s) || b));
             const ok = !k.faltas.length;
             r.total++; r[ok ? 'concordantes' : 'inconsistentes']++;
             marcar(el, ok ? 'ok' : 'otro');
