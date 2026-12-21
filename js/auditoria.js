@@ -1332,7 +1332,7 @@ const CONSIST = {
         titulo: 'Partida completa',
         datos: () => [aud.gest?.partidaCompleta || [], aud.gest?.partidaCompletaResumen],
         cuenta: 'revisados', archivo: 'partida_completa',
-        regla: 'Por cada sufijo (base hasta N), según COD_PARTIDA_n. Código con valor: NOMBRE_PARTIDA, COSTO, PLANIFICADO_F.INICIO y PLANIFICADO_F.FIN deben cumplir su regla; si además hay PROTOCOLO, también PROTOCOLO, EJECUTADO_F.INICIO, EJECUTADO_F.FIN, LIBERADO_FECHA, VALORIZADO_FECHA, NUMERO_VALORIZACION y LINK_CALIDAD. Con código válido ninguna puede ser n/a, N/C ni No aplica. Código n/a: NOMBRE_PARTIDA, PROTOCOLO y LINK_CALIDAD deben ser n/a y las fechas y números deben estar vacíos. Código N/C: todas deben ser N/C. Código vacío o "No aplica": siempre inconsistente. Una columna que no está en el archivo no se revisa.',
+        regla: 'Por cada sufijo (base hasta N), según COD_PARTIDA_n. Código con valor: NOMBRE_PARTIDA, COSTO, PLANIFICADO_F.INICIO y PLANIFICADO_F.FIN deben cumplir su regla; si además hay PROTOCOLO, también PROTOCOLO, EJECUTADO_F.INICIO, EJECUTADO_F.FIN, LIBERADO_FECHA, VALORIZADO_FECHA, NUMERO_VALORIZACION y LINK_CALIDAD. Con código válido ninguna puede ser n/a, N/C ni No aplica. Código n/a: NOMBRE_PARTIDA, PROTOCOLO, LINK_CALIDAD y las fechas deben ser n/a; COSTO y NUMERO_VALORIZACION deben estar vacíos (N/C = no definido en la categoría, se acepta). Código N/C: todas deben ser N/C. Código vacío o "No aplica": siempre inconsistente. Una columna que no está en el archivo no se revisa.',
         tarjeta: () => htmlTarjetaPartidaCompleta(),
         detalle: () => htmlDetallePartidaCompleta(),
         csv: () => csvPartidaCompleta()

@@ -626,12 +626,13 @@ function revisarProtocolo(par, filas, alertas) {
 /**
  * Partida completa: columnas que acompañan a COD_PARTIDA_n (mismo sufijo).
  * siempre = se exigen con un código válido; protocolo = solo si PROTOCOLO_n tiene valor;
- * texto = las que deben decir n/a cuando el código es n/a (fechas y números deben estar vacíos).
+ * texto = las que deben decir n/a cuando el código es n/a (texto y fechas); los números (COSTO, NUMERO_VALORIZACION) deben estar vacíos.
  */
 export const PARTIDA_COMPLETA = {
     siempre: ['CSII_NOMBRE_PARTIDA', 'CSII_COSTO', 'CSII_PLANIFICADO_F.INICIO', 'CSII_PLANIFICADO_F.FIN'],
     protocolo: ['CSII_PROTOCOLO', 'CSII_EJECUTADO_F.INICIO', 'CSII_EJECUTADO_F.FIN', 'CSII_LIBERADO_FECHA', 'CSII_VALORIZADO_FECHA', 'CSII_NUMERO_VALORIZACION', 'CSII_LINK_CALIDAD'],
-    texto: ['CSII_NOMBRE_PARTIDA', 'CSII_PROTOCOLO', 'CSII_LINK_CALIDAD']
+    texto: ['CSII_NOMBRE_PARTIDA', 'CSII_PROTOCOLO', 'CSII_LINK_CALIDAD', 'CSII_PLANIFICADO_F.INICIO', 'CSII_PLANIFICADO_F.FIN',
+            'CSII_EJECUTADO_F.INICIO', 'CSII_EJECUTADO_F.FIN', 'CSII_LIBERADO_FECHA', 'CSII_VALORIZADO_FECHA']   // texto y fechas (Revit las guarda como texto)
 };
 export const PARTIDA_GRUPOS = {
     conprot: 'Código con protocolo',
@@ -657,7 +658,7 @@ export function clasificarPartida(cod, val, nombre = corto) {
             if (v == null) return;
             const s = String(v).trim(), tv = tipoEspecial(s);
             if (t === 'nc') { if (tv !== 'nc') faltas.push(`${nombre(base)}: debe ser N/C`); }
-            else if (PARTIDA_COMPLETA.texto.includes(base)) { if (tv !== 'na') faltas.push(`${nombre(base)}: debe ser n/a`); }
+            else if (PARTIDA_COMPLETA.texto.includes(base)) { if (tv !== 'na' && tv !== 'nc') faltas.push(`${nombre(base)}: debe ser n/a`); }   // N/C = no definido en la categoría
             else if (s && tv !== 'nc') faltas.push(`${nombre(base)}: debe estar vacío (tiene ${s.length > 20 ? s.slice(0, 20) + '…' : s})`);   // fecha/número: vacío o no definido (N/C)
         });
         return { grupo: 'otros', caso: t === 'na' ? '(n/a)' : '(N/C)', faltas };
