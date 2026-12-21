@@ -4110,8 +4110,8 @@ function iniciarCorte() {
     };
     // Flecha doble a lo largo de +Y (largo 2 unidades), se escala para verse siempre del mismo tamaño
     const flecha = (() => {
-        const partes = [new T.CylinderGeometry(0.05, 0.05, 1.4, 10)];
-        const cono = new T.ConeGeometry(0.16, 0.4, 14);
+        const partes = [new T.CylinderGeometry(0.07, 0.07, 1.4, 12)];
+        const cono = new T.ConeGeometry(0.26, 0.5, 16);
         const c1 = cono.clone(); c1.translate(0, 0.9, 0);
         const c2 = cono.clone(); c2.rotateX(Math.PI); c2.translate(0, -0.9, 0);
         partes.push(c1, c2);
@@ -4454,7 +4454,10 @@ function dibujarGizmo() {
             quad.visible = arrastrando;
             const borde = new T.LineSegments(g.geos.quadBorde, on ? g.mats.lineaOn : g.mats.linea);
             [quad, borde].forEach(o => { o.position.copy(pos); o.quaternion.copy(q); o.scale.set(lado, lado, 1); o.renderOrder = 2; g.grupo.add(o); });
-            nuevaAsa(g.geos.flecha, on ? g.mats.asa : g.mats.asaOff, pos, n, { tipo: 'plano', i, dir: n.clone() });
+            // cada flecha un poco corrida sobre su plano para que no se tapen entre sí
+            const enPlano = new T.Vector3(1, 0, 0).applyQuaternion(q).add(new T.Vector3(0, 1, 0).applyQuaternion(q).multiplyScalar(0.6)).normalize();
+            const posAsa = pos.clone().addScaledVector(enPlano, i * lado * 0.06);
+            nuevaAsa(g.geos.flecha, on ? g.mats.asa : g.mats.asaOff, posAsa, n, { tipo: 'plano', i, dir: n.clone() });
         });
     } else if (c.modo === 'caja') {
         const k = c.caja;
@@ -4478,7 +4481,7 @@ function escalarAsas() {
     const t = Math.tan(T.MathUtils.degToRad(v.camera.fov) / 2);
     v.corte.asas.forEach(a => {
         const dist = v.camera.position.distanceTo(a.position);
-        a.scale.setScalar(Math.max(dist * t * 0.07, 0.005));
+        a.scale.setScalar(Math.max(dist * t * (a.userData.asa.tipo === 'plano' ? 0.12 : 0.07), 0.005));
     });
 }
 
@@ -4493,7 +4496,9 @@ function asaEnPantalla(ev) {
     if (!v?.corte?.asas.length) return null;
     rayoDesde(ev);
     const hits = v.raycaster.intersectObjects(v.corte.asas, false);
-    return hits.length ? hits[0].object : null;
+    // si se tapan, gana la flecha del corte elegido
+    const activa = hits.find(h => h.object.userData.asa.tipo === 'plano' && h.object.userData.asa.i === d.corte.activo);
+    return activa ? activa.object : hits.length ? hits[0].object : null;
 }
 
 /** Parámetro s del punto del eje (O + s·a) más cercano al rayo del mouse. */
@@ -4549,21 +4554,19 @@ function moverArrastre(ev) {
         const delta = (s - ar.s) * (ev.shiftKey ? 0.2 : 1);
         ar.s = s;
         if (!delta) return;
+        // ar.O queda fijo durante todo el arrastre: s se mide siempre desde el mismo punto
+        // (si se moviera, el corte iría y volvería: parpadeo)
         if (ar.info.tipo === 'plano') {
             const pl = c.planos[ar.info.i];
             if (!pl) return;
             pl.p.addScaledVector(ar.a, delta);
-            ar.O.addScaledVector(ar.a, delta);
         } else {
             // una cara de la caja: crece o se achica solo ese lado
             const k = c.caja, e = ar.info.e;
             const h = k.h.getComponent(e);
             const nuevo = Math.max(h + delta / 2, 0.025);
-            const real = (nuevo - h) * 2;
             k.h.setComponent(e, nuevo);
-            k.c.addScaledVector(ar.a, real / 2);
-            ar.O.addScaledVector(ar.a, real);
-            ar.s += real - delta;      // si topó con el mínimo, el mouse no se adelanta a la cara
+            k.c.addScaledVector(ar.a, nuevo - h);
         }
     }
     sincronizarPlanos();
