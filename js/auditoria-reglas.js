@@ -645,20 +645,20 @@ const corto = (base) => base.replace(/^CSII_/, '');
  * cod = valor de COD_PARTIDA_n; val(base) = valor de la columna con el mismo sufijo, o null si no está en el archivo.
  * Devuelve { grupo: 'conprot'|'sinprot'|'otros', caso, faltas: ['COSTO: vacío', ...] }.
  */
-export function clasificarPartida(cod, val) {
+export function clasificarPartida(cod, val, nombre = corto) {
     const c = String(cod == null ? '' : cod).trim(), t = tipoEspecial(c);
     const todas = [...PARTIDA_COMPLETA.siempre, ...PARTIDA_COMPLETA.protocolo];
     const faltas = [];
-    if (!c) return { grupo: 'otros', caso: '(vacío)', faltas: ['COD_PARTIDA: vacío'] };
-    if (t === 'noaplica') return { grupo: 'otros', caso: '(No aplica)', faltas: ['COD_PARTIDA: No aplica (nunca es válido)'] };
+    if (!c) return { grupo: 'otros', caso: '(vacío)', faltas: [`${nombre('CSII_COD_PARTIDA')}: vacío`] };
+    if (t === 'noaplica') return { grupo: 'otros', caso: '(No aplica)', faltas: [`${nombre('CSII_COD_PARTIDA')}: No aplica (nunca es válido)`] };
     if (t === 'na' || t === 'nc') {
         todas.forEach(base => {
             const v = val(base);
             if (v == null) return;
             const s = String(v).trim(), tv = tipoEspecial(s);
-            if (t === 'nc') { if (tv !== 'nc') faltas.push(`${corto(base)}: debe ser N/C`); }
-            else if (PARTIDA_COMPLETA.texto.includes(base)) { if (tv !== 'na') faltas.push(`${corto(base)}: debe ser n/a`); }
-            else if (s) faltas.push(`${corto(base)}: debe estar vacío`);
+            if (t === 'nc') { if (tv !== 'nc') faltas.push(`${nombre(base)}: debe ser N/C`); }
+            else if (PARTIDA_COMPLETA.texto.includes(base)) { if (tv !== 'na') faltas.push(`${nombre(base)}: debe ser n/a`); }
+            else if (s && tv !== 'nc') faltas.push(`${nombre(base)}: debe estar vacío (tiene ${s.length > 20 ? s.slice(0, 20) + '…' : s})`);   // fecha/número: vacío o no definido (N/C)
         });
         return { grupo: 'otros', caso: t === 'na' ? '(n/a)' : '(N/C)', faltas };
     }
@@ -668,10 +668,10 @@ export function clasificarPartida(cod, val) {
         const v = val(base);
         if (v == null) return;
         const s = String(v).trim(), tv = tipoEspecial(s);
-        if (tv) { faltas.push(`${corto(base)}: ${TEXTO_ESP[tv]}`); return; }
+        if (tv) { faltas.push(`${nombre(base)}: ${tv === 'nc' ? 'N/C (no definido en la categoría)' : TEXTO_ESP[tv]}`); return; }
         const regla = PARAMS_GESTION.find(p => p.base === base)?.regla;
         const m = motivoFalla(regla, s, {});
-        if (m) faltas.push(`${corto(base)}: ${m}`);
+        if (m) faltas.push(`${nombre(base)}: ${m}`);
     });
     return { grupo: conProt ? 'conprot' : 'sinprot', caso: null, faltas };
 }
@@ -695,7 +695,7 @@ function revisarPartidaCompleta(h, filas, sufijosMax, alertas) {
         const mapa = new Map();
         filas.forEach(f => {
             const cod = f[c.idx];
-            const k = clasificarPartida(cod, (base) => cols[base] == null ? null : String(f[cols[base]] ?? ''));
+            const k = clasificarPartida(cod, (base) => cols[base] == null ? null : String(f[cols[base]] ?? ''), (base) => base === 'CSII_COD_PARTIDA' ? c.col : (cols[base] == null ? corto(base) : h[cols[base]]));
             const ok = !k.faltas.length;
             [res, suf].forEach(o => {
                 const g = o.grupos[k.grupo];
