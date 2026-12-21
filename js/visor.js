@@ -40,7 +40,8 @@
 //      der. o rueda presionada = desplazar, rueda = acercar al cursor,
 //      clic = seleccionar, Ctrl+clic = sumar a la selección, doble clic = encuadrar,
 //      Alt+clic = teletransporte. Teclado: W/S A/D Q/E (+Shift), Ctrl+F, Ctrl+Inicio,
-//      Ctrl+0..9 (o solo 0..9) vistas, Ctrl+H ocultar/mostrar, Esc, Tab paneles.
+//      Ctrl+0..9 (o solo 0..9) vistas, Ctrl+H ocultar/mostrar, X corte, Esc, Tab paneles.
+//  - Cortes de sección (2026-12-21): ver la sección CORTES DE SECCIÓN al final.
 //  - Solo se vuelve a dibujar cuando la cámara se mueve o algo cambia.
 //  - Rendimiento (V1.1): al cargar, las mallas de cada modelo se agrupan por
 //    material en BatchedMesh (una llamada de dibujo por material; la geometría
@@ -515,6 +516,7 @@ function fantasma(b) {
     if (b.fantasma) return b.fantasma;
     if (!v.matFantasma) {
         v.matFantasma = new T.MeshStandardMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.12, depthWrite: false, roughness: 1, metalness: 0, side: T.DoubleSide });
+        configurarMaterialCorte(v.matFantasma, corteEncendido(), corteInterseccion());
     }
     const g = new T.BatchedMesh(1, 1, 1, v.matFantasma);
     const ud = b.userData, geo = b.geometry;
@@ -2480,6 +2482,7 @@ function estadoVacio() {
         clash: clashVacio(),    // panel de choques
         clashVista: null,       // { modo, els } choque que se está viendo
         nube: nubeVacia(),      // modelos del proyecto (Cloudflare R2)
+        corte: corteVacio(),    // cortes de sección (planos o caja)
         sigId: 1
     };
 }
@@ -2543,6 +2546,7 @@ export function liberarVisor() {
     v.matFantasma?.dispose();
     v.marcaChoque?.geometry.dispose(); v.marcaChoque?.material.dispose();
     v.marcador?.geometry.dispose(); v.marcador?.material.dispose();
+    liberarCorte();
     v.controls.dispose();
     v.ro?.disconnect();
     v.mo?.disconnect();
@@ -2616,8 +2620,9 @@ function plantilla() {
                         <p class="text-xs text-slate-500 mt-3">o arrastra aquí archivos .glb de tu equipo: esos se abren solo en tu navegador, no se suben.</p>
                     </div>
                     <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
+ <div id="vz-corte" class="vz-lateral absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1" style="bottom: 1.6rem; z-index: 5; max-width: calc(100% - 1rem);"></div>
                     <div id="vz-cargando" class="absolute top-2 left-1/2 -translate-x-1/2 hidden text-xs px-3 py-1.5 rounded shadow" style="background: var(--struct); color: var(--on-struct);"></div>
-                    <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · Tab paneles</div>
+                    <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · X corte · Tab paneles</div>
                 </div>
                 <div id="vz-divisor" class="vz-lateral" title="Arrastra para cambiar el alto de la tabla"></div>
                 <div id="vz-abajo" class="card flex flex-col vz-lateral" style="padding: 0;">
@@ -2846,6 +2851,7 @@ function dibujarBarra() {
         <span class="flex-1"></span>
         <button type="button" data-acc="pantalla" title="${document.fullscreenElement ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa: solo el visor'}" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid ${document.fullscreenElement ? 'fa-compress' : 'fa-expand'}"></i> ${document.fullscreenElement ? 'Salir' : 'Pantalla completa'}</button>`;
     el.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
+    dibujarCorte();
     requestAnimationFrame(ajustarAlto);   // la barra puede ocupar una o dos filas
 }
 
@@ -2857,6 +2863,7 @@ function iniciarMotor() {
     const renderer = new T.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = T.SRGBColorSpace;
+    renderer.localClippingEnabled = true;   // cortes de sección (planos por material)
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -2918,6 +2925,7 @@ function iniciarMotor() {
           dprMax: Math.min(window.devicePixelRatio || 1, 2), dprActual: Math.min(window.devicePixelRatio || 1, 2), ultimoMov: 0, cuadros: [], fps: 0,
           ultimo: performance.now(), sucio: true, raf: 0, teclas: new Set(), radio: 10, info: { calls: 0 } };
 
+    iniciarCorte();
     v.ro = new ResizeObserver(() => ajustarTamano());
     v.ro.observe(lienzo);
     // Cambio de tema claro/oscuro
@@ -2945,6 +2953,7 @@ function iniciarMotor() {
             v.sucio = false;
             if (v.marcador.visible) escalarMarcador();
             if (v.marcaChoque?.visible) escalarPunto(v.marcaChoque);
+            escalarAsas();
             v.renderer.render(v.scene, v.camera);
             // cuadros por segundo (solo cuenta mientras hay movimiento)
             v.cuadros.push(ahora);
@@ -2973,6 +2982,7 @@ function ajustarTamano() {
     v.renderer.domElement.style.height = h + 'px';
     v.camera.aspect = w / h;
     v.camera.updateProjectionMatrix();
+    if (v.corte) v.corte.uPx.value = 2 * Math.tan(T.MathUtils.degToRad(v.camera.fov) / 2) / h;
     pedirRender();
 }
 
@@ -3289,6 +3299,7 @@ function registrarModelo(gltf, file, ms, extra = {}) {
         if (ui.izq === 'nube') mostrarPestana('izq', 'arbol');
     }
     aplicarAuditoria();   // colorea también el modelo nuevo si hay auditoría activa (y aplica visibilidad)
+    corteTrasCambioModelos();
     raiz.querySelector('#vz-vacio')?.classList.add('hidden');
     v.radio = Math.max(cajaVisible().getSize(new T.Vector3()).length() / 2, 1);
     if (d.modelos.length === 1) vistaPredefinida(3, { guardarInicio: true, sinTransicion: true }); else pedirRender();
@@ -3338,6 +3349,7 @@ function quitarModelo(id) {
         aplicarVisibilidad();
     }
     aplicarAuditoria();
+    corteTrasCambioModelos();
     dibujarBarra(); dibujarArbol(); dibujarPanel(); dibujarMeta(); dibujarAuditoria(); dibujarClash(); dibujarNube();
 }
 
@@ -3564,13 +3576,30 @@ function golpeEnPantalla(ev) {
     const r = v.renderer.domElement.getBoundingClientRect();
     const p = new T.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     v.raycaster.setFromCamera(p, v.camera);
-    const hits = v.raycaster.intersectObjects(v.modelos.children, true);
+    // con corte: todos los impactos, para saltar lo cortado y tomar lo que está detrás
+    const conCorte = corteEncendido();
+    if (conCorte) v.raycaster.firstHitOnly = false;
+    let hits;
+    try { hits = v.raycaster.intersectObjects(v.modelos.children, true); } finally { v.raycaster.firstHitOnly = true; }
     hits.sort((a, b) => a.distance - b.distance);
     for (const h of hits) {
         const el = h.object.isBatchedMesh ? h.object.userData.elems?.[h.batchId] : null;
-        if (el && el.vis) return { el, punto: h.point };
+        if (!el || !el.vis) continue;
+        if (conCorte && !puntoConservado(h.point)) continue;
+        return { el, punto: h.point, normal: normalDeGolpe(h) };
     }
     return null;
+}
+
+/** Normal (mundo) de la cara tocada, mirando hacia la cámara. */
+function normalDeGolpe(h) {
+    if (!h.face?.normal) return null;
+    const m = new T.Matrix4();
+    if (h.object.isBatchedMesh && h.batchId != null) h.object.getMatrixAt(h.batchId, m);
+    m.premultiply(h.object.matrixWorld);
+    const n = h.face.normal.clone().applyMatrix3(new T.Matrix3().getNormalMatrix(m)).normalize();
+    if (n.dot(v.camera.position.clone().sub(h.point)) < 0) n.negate();
+    return n;
 }
 
 function elegirEnPantalla(ev) { return golpeEnPantalla(ev)?.el || null; }
@@ -3578,10 +3607,20 @@ function elegirEnPantalla(ev) { return golpeEnPantalla(ev)?.el || null; }
 // ---------------------------------------------------------------------
 // Cámara
 // ---------------------------------------------------------------------
-function cajaVisible(lista) {
+function cajaVisible(lista, { sinCorte = false } = {}) {
     const caja = new T.Box3();
     (lista || d.modelos.flatMap(m => m.elementos).filter(el => el.vis)).forEach(el => { if (el.caja && !el.caja.isEmpty()) caja.union(el.caja); });
     if (caja.isEmpty()) d.modelos.forEach(m => caja.expandByObject(m.group));
+    // con caja de corte, "Encajar todo" encuadra la caja
+    if (!lista && !sinCorte && corteEncendido() && d.corte.modo === 'caja') {
+        const k = d.corte.caja, cs = new T.Box3();
+        const [ux, uy, uz] = ejesCaja(k);
+        for (let i = 0; i < 8; i++) {
+            cs.expandByPoint(k.c.clone().addScaledVector(ux, i & 1 ? k.h.x : -k.h.x).addScaledVector(uy, i & 2 ? k.h.y : -k.h.y).addScaledVector(uz, i & 4 ? k.h.z : -k.h.z));
+        }
+        const inter = caja.clone().intersect(cs);
+        return inter.isEmpty() ? cs : inter;
+    }
     return caja;
 }
 
@@ -3789,19 +3828,30 @@ function conectarEventos() {
     // pasa a ser el centro de giro (sin mover la imagen), como en Revizto.
     let abajo = null;
     canvas.addEventListener('pointerdown', e => {
+        // asas del corte: se arrastran sin mover la cámara
+        if (e.button === 0 && !d.corte.eligiendo && corteEncendido() && empezarArrastre(e)) {
+            abajo = null; e.stopImmediatePropagation(); e.preventDefault(); return;
+        }
         abajo = { x: e.clientX, y: e.clientY, b: e.button, golpe: null };
         if (e.button !== 0 || !d.modelos.length) return;
         const g = golpeEnPantalla(e);
         abajo.golpe = g;
         if (g && !e.altKey) v.controls.setOrbitPoint(g.punto.x, g.punto.y, g.punto.z);
     }, { capture: true });
+    canvas.addEventListener('pointermove', e => {
+        if (!v?.corte) return;
+        if (v.corte.arrastre) { moverArrastre(e); return; }
+        if (!e.buttons && corteEncendido()) hoverAsas(e);
+    });
     canvas.addEventListener('pointerup', e => {
+        if (v.corte?.arrastre) { terminarArrastre(e); return; }
         if (!abajo || abajo.b !== 0) { abajo = null; return; }
         const mov = Math.hypot(e.clientX - abajo.x, e.clientY - abajo.y);
         const golpe = abajo.golpe;
         abajo = null;
         if (mov > 4 || !d.modelos.length) return;
         if (e.altKey) { if (golpe) teletransportar(golpe.punto); return; }
+        if (d.corte.eligiendo) { aplicarCara(golpe); return; }
         const sumar = e.ctrlKey || e.metaKey;
         if (golpe) seleccionar(golpe.el, { sumar });
         else if (!sumar) deseleccionar();
@@ -3825,7 +3875,9 @@ function conectarEventos() {
         if (ctrl && k === 'f' && d.modelos.length) { e.preventDefault(); encajar(null); return; }
         if (ctrl && e.key === 'Home' && d.modelos.length) { e.preventDefault(); irAInicio(); return; }
         if (ctrl && k === 'h') { e.preventDefault(); ocultarSeleccion(); return; }
+        if (e.key === 'Escape' && d.corte.eligiendo) { terminarEleccion(); return; }
         if (e.key === 'Escape' && d.sel.length) { deseleccionar(); return; }
+        if (k === 'x' && !ctrl && !e.altKey && d.modelos.length && corteHay()) { e.preventDefault(); alternarVerCorte(); return; }
         if (e.key === 'Tab' && !ctrl && !e.altKey) { e.preventDefault(); alternarPaneles(); return; }
     };
     v.onKeyUp = (e) => {
@@ -3881,6 +3933,7 @@ function conectarEventos() {
             if (acc.startsWith('cons-')) return clicConsistencia(acc, b);
             if (acc === 'choques' || acc.startsWith('cl-')) return clicChoques(acc, b);
             if (acc === 'nube' || acc.startsWith('nube-')) return clicNube(acc, b);
+            if (acc.startsWith('corte-')) return clicCorte(acc, b);
             return;
         }
         // Clic en un resultado de choques
@@ -3916,6 +3969,7 @@ function conectarEventos() {
 
     raiz.addEventListener('change', e => {
         const t = e.target;
+        if (t.closest?.('#vz-corte')) { entradaCorte(t, true); return; }
         if (cambioAuditoria(t)) return;
         if (cambioChoques(t)) return;
         if (cambioNube(t)) return;
@@ -3939,6 +3993,7 @@ function conectarEventos() {
     let tBusq = null;
     raiz.addEventListener('input', e => {
         const t = e.target;
+        if (t.closest?.('#vz-corte')) { if (t.dataset.corteRango) entradaCorte(t, false); return; }
         if (entradaAuditoria(t)) return;
         if (t.id === 'vz-nube-buscar') {
             d.nube.buscar = t.value;
@@ -3999,4 +4054,723 @@ function alternarPaneles() {
     raiz.querySelectorAll('.vz-lateral').forEach(p => p.classList.toggle('hidden', d.panelesOcultos));
     ajustarAlto();
     ajustarTamano();
+}
+
+// =====================================================================
+// CORTES DE SECCIÓN (2026-12-21)
+//  - Barra flotante abajo al centro de la vista 3D: X (Este), Y (Norte),
+//    Z (cota), Por cara, Caja | Alinear a cara, Invertir, Ver (tecla X),
+//    Quitar. Ejes como en Revit (Z = cota); en three.js: Este = +X,
+//    Norte = -Z, Cota = +Y.
+//  - Planos (hasta 6) o caja de corte: no se mezclan. Planos: se quita lo
+//    que queda del lado cortado de CUALQUIER plano; opción Esquina = se quita
+//    solo lo que queda detrás de TODOS.
+//  - Corte por cara: el plano pasa 1 cm delante de la cara clicada, con su
+//    normal, y quita el lado de la cámara. Alinear a cara gira el corte
+//    elegido (o la caja) para quedar paralelo a la cara clicada.
+//  - Solo afecta la vista: tablas, auditoría y choques no cambian.
+//  - Técnica: clippingPlanes POR MATERIAL de los lotes (el marcador y las
+//    asas no se cortan), siempre 6 planos (los que sobran no cortan nada),
+//    así mover un corte no recompila los materiales. Tapa = caras interiores
+//    pintadas planas con el color del elemento más oscuro (sin stencil:
+//    no redibuja el modelo) y borde verde fosforescente en la línea de corte,
+//    calculado en el shader por distancia al plano (sin calcular geometría).
+//  - El clic ignora lo cortado y toma lo que está detrás.
+// =====================================================================
+const CORTE_MAX = 6;
+const CORTE_BORDE = '#39FF14';
+const CORTE_OSCURO = 0.12;    // tapa: color del elemento × 0,12 (lineal): claramente más oscuro que las caras en sombra
+const CORTE_ETIQ = { x: 'X (Este)', y: 'Y (Norte)', z: 'Z (cota)', cara: 'Por cara' };
+
+function corteVacio() {
+    // modo: null | 'planos' | 'caja'; planos: [{ tipo: x|y|z|cara, n (lado que queda), p, base }]
+    // caja: { c, h (medio tamaño), q }; eligiendo: null | 'nuevo' | 'alinear'
+    return { modo: null, planos: [], activo: -1, visible: true, interseccion: false, caja: null, eligiendo: null, ref: null };
+}
+
+/** Dirección three.js de cada eje de Revit. */
+function ejeCorte(t) {
+    return t === 'x' ? new T.Vector3(1, 0, 0) : t === 'y' ? new T.Vector3(0, 0, -1) : new T.Vector3(0, 1, 0);
+}
+
+function iniciarCorte() {
+    const planos = Array.from({ length: CORTE_MAX }, () => new T.Plane(new T.Vector3(0, 1, 0), 1e9));
+    const grupo = new T.Group();
+    grupo.name = 'corte-gizmo';
+    v.scene.add(grupo);
+    const acento = new T.Color(colorTema('--accent', '#F59E0B'));
+    const mats = {
+        plano: new T.MeshBasicMaterial({ color: acento, transparent: true, opacity: 0.07, side: T.DoubleSide, depthWrite: false }),
+        planoOn: new T.MeshBasicMaterial({ color: acento, transparent: true, opacity: 0.14, side: T.DoubleSide, depthWrite: false }),
+        linea: new T.LineBasicMaterial({ color: 0x8a94a6, transparent: true, opacity: 0.8 }),
+        lineaOn: new T.LineBasicMaterial({ color: acento }),
+        asa: new T.MeshBasicMaterial({ color: acento, depthTest: false, transparent: true, opacity: 0.95 }),
+        asaOff: new T.MeshBasicMaterial({ color: 0x8a94a6, depthTest: false, transparent: true, opacity: 0.85 }),
+        asaHover: new T.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.95 })
+    };
+    // Flecha doble a lo largo de +Y (largo 2 unidades), se escala para verse siempre del mismo tamaño
+    const flecha = (() => {
+        const partes = [new T.CylinderGeometry(0.07, 0.07, 1.4, 12)];
+        const cono = new T.ConeGeometry(0.26, 0.5, 16);
+        const c1 = cono.clone(); c1.translate(0, 0.9, 0);
+        const c2 = cono.clone(); c2.rotateX(Math.PI); c2.translate(0, -0.9, 0);
+        partes.push(c1, c2);
+        const g = mergeGeos(partes);
+        partes.forEach(p => p.dispose()); cono.dispose();
+        return g;
+    })();
+    const cono = new T.ConeGeometry(0.28, 0.75, 14); cono.translate(0, 0.38, 0);
+    const geos = {
+        quad: new T.PlaneGeometry(1, 1),
+        quadBorde: new T.EdgesGeometry(new T.PlaneGeometry(1, 1)),
+        cajaBorde: new T.EdgesGeometry(new T.BoxGeometry(1, 1, 1)),
+        flecha, cono,
+        centro: new T.OctahedronGeometry(0.4)
+    };
+    v.corte = { planos, grupo, mats, geos, asas: [], arrastre: null, hover: null, uPx: { value: 0.002 } };
+}
+
+/** Une geometrías simples (posición + normal + índice). */
+function mergeGeos(lista) {
+    const pos = [], nor = [], idx = [];
+    let base = 0;
+    lista.forEach(g => {
+        const p = g.attributes.position, n = g.attributes.normal;
+        for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); }
+        if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + base);
+        else for (let i = 0; i < p.count; i++) idx.push(i + base);
+        base += p.count;
+    });
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+    g.setIndex(idx);
+    return g;
+}
+
+function liberarCorte() {
+    if (!v?.corte) return;
+    Object.values(v.corte.geos).forEach(g => g.dispose());
+    Object.values(v.corte.mats).forEach(m => m.dispose());
+    v.corte.grupo.removeFromParent();
+}
+
+/** Ejes (mundo) de la caja: columnas de su rotación. */
+function ejesCaja(caja) {
+    const m = new T.Matrix4().makeRotationFromQuaternion(caja.q);
+    const x = new T.Vector3(), y = new T.Vector3(), z = new T.Vector3();
+    m.extractBasis(x, y, z);
+    return [x, y, z];
+}
+
+/** Planos de corte en coordenadas del mundo: [{ n (lado que queda), p }]. */
+function planosMundo() {
+    const c = d.corte;
+    if (c.modo === 'planos') return c.planos.map(x => ({ n: x.n, p: x.p }));
+    if (c.modo === 'caja' && c.caja) {
+        const out = [];
+        ejesCaja(c.caja).forEach((u, i) => {
+            const h = c.caja.h.getComponent(i);
+            out.push({ n: u.clone().negate(), p: c.caja.c.clone().addScaledVector(u, h) });
+            out.push({ n: u.clone(), p: c.caja.c.clone().addScaledVector(u, -h) });
+        });
+        return out;
+    }
+    return [];
+}
+
+const corteHay = () => !!d.corte.modo && (d.corte.modo === 'caja' ? !!d.corte.caja : d.corte.planos.length > 0);
+const corteEncendido = () => corteHay() && d.corte.visible;
+const corteInterseccion = () => d.corte.modo === 'planos' && d.corte.interseccion && d.corte.planos.length > 1;
+
+/** Copia los planos del estado a los 6 planos que usan los materiales (sin recompilar). */
+function sincronizarPlanos() {
+    if (!v?.corte) return;
+    const lista = planosMundo();
+    const inter = corteInterseccion();
+    v.corte.planos.forEach((pl, i) => {
+        const x = lista[i];
+        if (x) pl.setFromNormalAndCoplanarPoint(x.n.clone().normalize(), x.p);
+        else { pl.normal.set(0, 1, 0); pl.constant = inter ? -1e9 : 1e9; }   // sobrante: no cambia el resultado
+    });
+}
+
+/** ¿El punto queda visible con el corte actual? (para el clic) */
+function puntoConservado(p) {
+    if (!corteEncendido()) return true;
+    const lista = planosMundo();
+    const dist = lista.map(x => x.n.dot(p) - x.n.dot(x.p));
+    return corteInterseccion() ? dist.some(s => s >= -1e-4) : dist.every(s => s >= -1e-4);
+}
+
+/** Tapa + borde verde: se inyecta en el shader de los materiales de los modelos. */
+function inyectarTapa(m) {
+    return (sh) => {
+        const b = new T.Color(CORTE_BORDE);
+        sh.uniforms.vzPx = v.corte.uPx;    // tamaño de un píxel a 1 m de distancia (compartido)
+        const f = (x) => x.toFixed(4);
+        const tapa = m.transparent ? '' : `if ( !gl_FrontFacing ) gl_FragColor = vec4( diffuseColor.rgb * ${f(CORTE_OSCURO)}, 1.0 );`;
+        sh.fragmentShader = 'uniform float vzPx;\n' + sh.fragmentShader;
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>
+#if NUM_CLIPPING_PLANES > 0
+	${tapa}
+	{
+		bool vzBorde = false;
+		int vzPos = 0;
+		// tope del ancho: en caras vistas casi de canto fwidth se dispara y pintaría la cara entera
+		float vzTope = vzPx * length( vClipPosition ) * 3.0;
+		for ( int i = 0; i < NUM_CLIPPING_PLANES; i ++ ) {
+			vec4 vzP = clippingPlanes[ i ];
+			float vzD = vzP.w - dot( vClipPosition, vzP.xyz );
+			float vzG = min( fwidth( vzD ), vzTope );
+			if ( vzD >= 0.0 ) {
+				vzPos ++;
+				if ( vzD < vzG * 1.6 ) vzBorde = true;
+			}
+		}
+		#if UNION_CLIPPING_PLANES < NUM_CLIPPING_PLANES
+			if ( vzPos != 1 ) vzBorde = false;
+		#endif
+		if ( vzBorde ) gl_FragColor = vec4( ${f(b.r)}, ${f(b.g)}, ${f(b.b)}, 1.0 );
+	}
+#endif`);
+    };
+}
+
+function configurarMaterialCorte(m, on, inter) {
+    const clave = on ? (inter ? 'i' : 'u') : '';
+    if ((m.userData.corteClave || '') === clave) return;
+    m.userData.corteClave = clave;
+    const esFant = m === v.matFantasma;
+    if (!m.userData.corteListo) {
+        m.userData.corteListo = true;
+        m.userData.ladoOriginal = m.side;
+        if (!esFant) {
+            m.onBeforeCompile = inyectarTapa(m);
+            m.customProgramCacheKey = () => `vz-corte-${m.transparent ? 't' : 'o'}`;
+        }
+    }
+    m.clippingPlanes = on ? v.corte.planos : null;
+    m.clipIntersection = on && inter;
+    if (!esFant && !m.transparent) m.side = on ? T.DoubleSide : m.userData.ladoOriginal;
+    m.needsUpdate = true;
+}
+
+/** Aplica el estado del corte a todos los materiales de los modelos y redibuja asas y barra. */
+function aplicarCorte({ barra = true } = {}) {
+    if (!v?.corte) return;
+    const on = corteEncendido(), inter = corteInterseccion();
+    const mats = new Set();
+    v.modelos.traverse(o => { if (o.isBatchedMesh && o.material) mats.add(o.material); });
+    if (v.matFantasma) mats.add(v.matFantasma);
+    mats.forEach(m => configurarMaterialCorte(m, on, inter));
+    sincronizarPlanos();
+    dibujarGizmo();
+    if (barra) dibujarCorte();
+    pedirRender();
+}
+
+/** Caja de referencia (lo visible) para ubicar y dimensionar los planos. */
+function refCorte() {
+    if (!d.corte.ref || d.corte.ref.isEmpty()) d.corte.ref = cajaVisible(null, { sinCorte: true });
+    return d.corte.ref;
+}
+
+function quitarCortes() {
+    const eligiendo = d.corte.eligiendo;
+    d.corte = corteVacio();
+    if (eligiendo) v?.renderer.domElement.classList.remove('vz-eligiendo');
+    aplicarCorte();
+}
+
+function corteEje(t) {
+    const c = d.corte;
+    if (c.modo === 'caja') { c.modo = null; c.caja = null; }
+    const i = c.planos.findIndex(x => x.tipo === t);
+    if (i >= 0) {                                    // segundo clic: quita ese corte
+        c.planos.splice(i, 1);
+        c.activo = c.planos.length ? c.planos.length - 1 : -1;
+        if (!c.planos.length) c.modo = null;
+        return aplicarCorte();
+    }
+    if (c.planos.length >= CORTE_MAX) return toast(`Máximo ${CORTE_MAX} cortes a la vez`);
+    c.ref = null;
+    const ref = refCorte();
+    if (ref.isEmpty()) return;
+    const p = ref.getCenter(new T.Vector3());
+    c.modo = 'planos';
+    c.visible = true;
+    c.planos.push({ tipo: t, n: ejeCorte(t).negate(), p, base: p.clone() });   // queda: oeste / sur / debajo
+    c.activo = c.planos.length - 1;
+    aplicarCorte();
+}
+
+/** Caja desde la selección (con margen) o desde todo lo visible. */
+function crearCaja(q = new T.Quaternion(), lista = null) {
+    const sel = lista || (d.sel.length ? d.sel : null);
+    const els = sel || d.modelos.flatMap(m => m.elementos).filter(el => el.vis);
+    const caja = cajaEnMarco(els, q, sel ? 0.5 : 0.05);
+    if (!caja) return false;
+    d.corte.modo = 'caja';
+    d.corte.planos = [];
+    d.corte.activo = -1;
+    d.corte.visible = true;
+    d.corte.caja = caja;
+    return true;
+}
+
+/** Caja (centro, medio tamaño, giro q) que encierra los elementos en el marco girado q. */
+function cajaEnMarco(els, q, margen) {
+    const inv = q.clone().invert();
+    const min = new T.Vector3(Infinity, Infinity, Infinity), max = new T.Vector3(-Infinity, -Infinity, -Infinity);
+    const p = new T.Vector3();
+    const identidad = Math.abs(q.w) > 0.999999;
+    els.forEach(el => {
+        const b = el.caja;
+        if (!b || b.isEmpty()) return;
+        if (identidad) { min.min(b.min); max.max(b.max); return; }
+        for (let k = 0; k < 8; k++) {
+            p.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).applyQuaternion(inv);
+            min.min(p); max.max(p);
+        }
+    });
+    if (!isFinite(min.x)) return null;
+    min.subScalar(margen); max.addScalar(margen);
+    const cLocal = min.clone().add(max).multiplyScalar(0.5);
+    const h = max.clone().sub(min).multiplyScalar(0.5).max(new T.Vector3(0.025, 0.025, 0.025));
+    return { c: cLocal.applyQuaternion(q), h, q: q.clone() };
+}
+
+function corteCaja() {
+    if (d.corte.modo === 'caja') { d.corte.modo = null; d.corte.caja = null; return aplicarCorte(); }
+    const desdeSel = d.sel.length > 0;
+    if (!crearCaja()) return;
+    aplicarCorte();
+    if (desdeSel) encajar(null);
+}
+
+function empezarEleccion(tipo) {
+    const c = d.corte;
+    if (c.eligiendo === tipo) return terminarEleccion();
+    if (tipo === 'nuevo' && c.modo === 'planos' && c.planos.length >= CORTE_MAX) return toast(`Máximo ${CORTE_MAX} cortes a la vez`);
+    c.eligiendo = tipo;
+    v.renderer.domElement.classList.add('vz-eligiendo');
+    toast(tipo === 'nuevo' ? 'Haz clic en una cara del modelo para cortar paralelo a ella (Esc cancela)' : 'Haz clic en la cara a la que se alineará el corte (Esc cancela)');
+    dibujarCorte();
+}
+
+function terminarEleccion() {
+    d.corte.eligiendo = null;
+    v?.renderer.domElement.classList.remove('vz-eligiendo');
+    dibujarCorte();
+}
+
+/** Clic en una cara mientras se elige: crea un corte o alinea el elegido. */
+function aplicarCara(g) {
+    const c = d.corte;
+    const tipo = c.eligiendo;
+    if (!g?.normal) return toast('Haz clic sobre un elemento del modelo (Esc cancela)');
+    terminarEleccion();
+    const nf = g.normal.clone();                                 // hacia la cámara
+    const p = g.punto.clone().addScaledVector(nf, 0.01);         // 1 cm delante de la cara
+    if (tipo === 'nuevo') {
+        if (c.modo === 'caja') { c.modo = null; c.caja = null; }
+        if (c.planos.length >= CORTE_MAX) return toast(`Máximo ${CORTE_MAX} cortes a la vez`);
+        c.modo = 'planos';
+        c.visible = true;
+        c.planos.push({ tipo: 'cara', n: nf.clone().negate(), p, base: p.clone() });
+        c.activo = c.planos.length - 1;
+        return aplicarCorte();
+    }
+    if (c.modo === 'planos' && c.planos[c.activo]) {
+        Object.assign(c.planos[c.activo], { tipo: 'cara', n: nf.clone().negate(), p, base: p.clone() });
+        return aplicarCorte();
+    }
+    if (c.modo === 'caja' && c.caja) {
+        const arriba = new T.Vector3(0, 1, 0);
+        if (Math.abs(nf.dot(arriba)) > 0.98) return toast('La caja ya está alineada a caras horizontales');
+        const a = nf.clone().normalize();
+        const b = arriba.clone().addScaledVector(a, -arriba.dot(a)).normalize();   // vertical proyectada
+        const z = new T.Vector3().crossVectors(a, b);
+        const q = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(a, b, z));
+        // se reajusta a lo que estaba dentro de la caja (si no hay nada, a lo visible)
+        const dentro = d.modelos.flatMap(m => m.elementos).filter(el => el.vis && el.caja && !el.caja.isEmpty() && dentroDeCaja(el.caja.getCenter(new T.Vector3()), c.caja));
+        const nueva = cajaEnMarco(dentro.length ? dentro : d.modelos.flatMap(m => m.elementos).filter(el => el.vis), q, 0.05);
+        if (nueva) c.caja = nueva;
+        return aplicarCorte();
+    }
+}
+
+function dentroDeCaja(p, caja) {
+    const l = p.clone().sub(caja.c).applyQuaternion(caja.q.clone().invert());
+    return Math.abs(l.x) <= caja.h.x && Math.abs(l.y) <= caja.h.y && Math.abs(l.z) <= caja.h.z;
+}
+
+function invertirCorte() {
+    const pl = d.corte.modo === 'planos' && d.corte.planos[d.corte.activo];
+    if (!pl) return;
+    pl.n.negate();
+    aplicarCorte();
+}
+
+function alternarVerCorte() {
+    if (!corteHay()) return;
+    d.corte.visible = !d.corte.visible;
+    aplicarCorte();
+}
+
+// ---------- Asas (flecha del plano, caras y centro de la caja) ----------
+function nuevaAsa(geo, mat, pos, dir, info) {
+    const a = new T.Mesh(geo, mat);
+    a.position.copy(pos);
+    if (dir) a.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir.clone().normalize());
+    a.renderOrder = 1000;
+    a.userData.asa = info;
+    a.userData.matBase = mat;
+    v.corte.grupo.add(a);
+    v.corte.asas.push(a);
+    return a;
+}
+
+function dibujarGizmo() {
+    const g = v.corte;
+    g.grupo.children.slice().forEach(o => g.grupo.remove(o));
+    g.asas = [];
+    g.hover = null;
+    if (!corteEncendido()) return;
+    const c = d.corte;
+    if (c.modo === 'planos') {
+        const ref = refCorte();
+        const centro = ref.getCenter(new T.Vector3());
+        const lado = Math.max(ref.getSize(new T.Vector3()).length() * 1.05, 1);
+        c.planos.forEach((pl, i) => {
+            const on = i === c.activo;
+            const n = pl.n.clone().normalize();
+            const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), n);
+            const pos = centro.clone().addScaledVector(n, n.dot(pl.p) - n.dot(centro));   // centro de lo visible sobre el plano
+            // relleno translúcido solo mientras se arrastra (si no, tiñe todo lo que queda detrás)
+            const arrastrando = v.corte.arrastre?.info.tipo === 'plano' && v.corte.arrastre.info.i === i;
+            const quad = new T.Mesh(g.geos.quad, g.mats.planoOn);
+            quad.visible = arrastrando;
+            const borde = new T.LineSegments(g.geos.quadBorde, on ? g.mats.lineaOn : g.mats.linea);
+            [quad, borde].forEach(o => { o.position.copy(pos); o.quaternion.copy(q); o.scale.set(lado, lado, 1); o.renderOrder = 2; g.grupo.add(o); });
+            // cada flecha un poco corrida sobre su plano para que no se tapen entre sí
+            const enPlano = new T.Vector3(1, 0, 0).applyQuaternion(q).add(new T.Vector3(0, 1, 0).applyQuaternion(q).multiplyScalar(0.6)).normalize();
+            const posAsa = pos.clone().addScaledVector(enPlano, i * lado * 0.06);
+            nuevaAsa(g.geos.flecha, on ? g.mats.asa : g.mats.asaOff, posAsa, n, { tipo: 'plano', i, dir: n.clone() });
+        });
+    } else if (c.modo === 'caja') {
+        const k = c.caja;
+        const borde = new T.LineSegments(g.geos.cajaBorde, g.mats.lineaOn);
+        borde.position.copy(k.c); borde.quaternion.copy(k.q); borde.scale.copy(k.h).multiplyScalar(2);
+        g.grupo.add(borde);
+        ejesCaja(k).forEach((u, e) => {
+            [1, -1].forEach(s => {
+                const dir = u.clone().multiplyScalar(s);
+                nuevaAsa(g.geos.cono, g.mats.asa, k.c.clone().addScaledVector(dir, k.h.getComponent(e)), dir, { tipo: 'cara', e, s, dir });
+            });
+        });
+        nuevaAsa(g.geos.centro, g.mats.asa, k.c, null, { tipo: 'centro' });
+    }
+    escalarAsas();
+}
+
+/** Asas siempre del mismo tamaño en pantalla. */
+function escalarAsas() {
+    if (!v?.corte?.asas.length) return;
+    const t = Math.tan(T.MathUtils.degToRad(v.camera.fov) / 2);
+    v.corte.asas.forEach(a => {
+        const dist = v.camera.position.distanceTo(a.position);
+        a.scale.setScalar(Math.max(dist * t * (a.userData.asa.tipo === 'plano' ? 0.12 : 0.07), 0.005));
+    });
+}
+
+function rayoDesde(ev) {
+    const r = v.renderer.domElement.getBoundingClientRect();
+    const p = new T.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    v.raycaster.setFromCamera(p, v.camera);
+    return v.raycaster.ray;
+}
+
+function asaEnPantalla(ev) {
+    if (!v?.corte?.asas.length) return null;
+    rayoDesde(ev);
+    const hits = v.raycaster.intersectObjects(v.corte.asas, false);
+    // si se tapan, gana la flecha del corte elegido
+    const activa = hits.find(h => h.object.userData.asa.tipo === 'plano' && h.object.userData.asa.i === d.corte.activo);
+    return activa ? activa.object : hits.length ? hits[0].object : null;
+}
+
+/** Parámetro s del punto del eje (O + s·a) más cercano al rayo del mouse. */
+function paramEnEje(ev, O, a) {
+    const ray = rayoDesde(ev);
+    const w0 = O.clone().sub(ray.origin);
+    const b = a.dot(ray.direction);
+    const den = 1 - b * b;
+    if (den < 1e-4) return null;
+    return (b * ray.direction.dot(w0) - a.dot(w0)) / den;
+}
+
+function puntoEnPlanoVista(ev, O) {
+    const ray = rayoDesde(ev);
+    const n = v.camera.getWorldDirection(new T.Vector3());
+    const pl = new T.Plane().setFromNormalAndCoplanarPoint(n, O);
+    return ray.intersectPlane(pl, new T.Vector3());
+}
+
+function empezarArrastre(ev) {
+    const asa = asaEnPantalla(ev);
+    if (!asa) return false;
+    const info = asa.userData.asa;
+    const O = asa.position.clone();
+    const ar = { info, O, fino: ev.shiftKey };
+    if (info.tipo === 'centro') {
+        ar.p0 = puntoEnPlanoVista(ev, O);
+        ar.c0 = d.corte.caja.c.clone();
+        if (!ar.p0) return false;
+    } else {
+        ar.a = info.dir.clone().normalize();
+        ar.s = paramEnEje(ev, O, ar.a);
+        if (ar.s == null) return false;
+    }
+    v.corte.arrastre = ar;
+    if (info.tipo === 'plano') { d.corte.activo = info.i; dibujarGizmo(); dibujarCorte(); pedirRender(); }
+    v.controls.enabled = false;
+    v.renderer.domElement.setPointerCapture?.(ev.pointerId);
+    return true;
+}
+
+function moverArrastre(ev) {
+    const ar = v.corte.arrastre;
+    const c = d.corte;
+    if (ar.info.tipo === 'centro') {
+        const p = puntoEnPlanoVista(ev, ar.O);
+        if (!p) return;
+        const delta = p.sub(ar.p0).multiplyScalar(ev.shiftKey ? 0.2 : 1);
+        c.caja.c.copy(ar.c0).add(delta);
+    } else {
+        const s = paramEnEje(ev, ar.O, ar.a);
+        if (s == null) return;
+        const delta = (s - ar.s) * (ev.shiftKey ? 0.2 : 1);
+        ar.s = s;
+        if (!delta) return;
+        // ar.O queda fijo durante todo el arrastre: s se mide siempre desde el mismo punto
+        // (si se moviera, el corte iría y volvería: parpadeo)
+        if (ar.info.tipo === 'plano') {
+            const pl = c.planos[ar.info.i];
+            if (!pl) return;
+            pl.p.addScaledVector(ar.a, delta);
+        } else {
+            // una cara de la caja: crece o se achica solo ese lado
+            const k = c.caja, e = ar.info.e;
+            const h = k.h.getComponent(e);
+            const nuevo = Math.max(h + delta / 2, 0.025);
+            k.h.setComponent(e, nuevo);
+            k.c.addScaledVector(ar.a, nuevo - h);
+        }
+    }
+    sincronizarPlanos();
+    dibujarGizmo();
+    dibujarCorte();
+    pedirRender();
+}
+
+function terminarArrastre(ev) {
+    v.corte.arrastre = null;
+    dibujarGizmo();
+    pedirRender();
+    v.controls.enabled = true;
+    try { v.renderer.domElement.releasePointerCapture?.(ev.pointerId); } catch { /* ya liberado */ }
+}
+
+/** Cursor de mano sobre las asas. */
+function hoverAsas(ev) {
+    const asa = asaEnPantalla(ev);
+    const g = v.corte;
+    if (asa === g.hover) return;
+    if (g.hover) g.hover.material = g.hover.userData.matBase;
+    g.hover = asa;
+    if (asa) asa.material = g.mats.asaHover;
+    v.renderer.domElement.style.cursor = asa ? 'grab' : '';
+    pedirRender();
+}
+
+// ---------- Barra flotante ----------
+function realDe(t, p) {
+    const o = d.offset || new T.Vector3();
+    return t === 'x' ? p.x + o.x : t === 'y' ? -(p.z + o.z) : p.y + o.y;
+}
+function escenaDe(t, valor, p) {
+    const o = d.offset || new T.Vector3();
+    if (t === 'x') p.x = valor - o.x; else if (t === 'y') p.z = -valor - o.z; else p.y = valor - o.y;
+}
+const fmtCorte = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
+function leerNumero(s) {
+    const n = Number(String(s).trim().replace(',', '.'));
+    return isFinite(n) ? n : null;
+}
+
+function rangoEje(t) {
+    const ref = refCorte();
+    const a = realDe(t, ref.min), b = realDe(t, ref.max);
+    const m = 0.5;
+    return [Math.min(a, b) - m, Math.max(a, b) + m];
+}
+
+function htmlFilaCorte() {
+    const c = d.corte;
+    const inp = (k, val, extra = '') => `<input type="text" inputmode="decimal" data-corte-inp="${k}" value="${val}" class="inp text-xs vz-corte-num" ${extra}>`;
+    if (c.modo === 'planos') {
+        const chips = c.planos.map((pl, i) => `<span class="vz-corte-chip ${i === c.activo ? 'on' : ''}">
+                <button type="button" data-acc="corte-activo" data-i="${i}" title="Elegir este corte">${pl.tipo === 'cara' ? 'Cara' : pl.tipo.toUpperCase()}${c.planos.filter(x => x.tipo === 'cara').length > 1 && pl.tipo === 'cara' ? ' ' + (c.planos.filter((x, j) => x.tipo === 'cara' && j <= i).length) : ''}</button>
+                <button type="button" data-acc="corte-borrar" data-i="${i}" title="Quitar este corte">✕</button></span>`).join('');
+        const pl = c.planos[c.activo];
+        let ctrl = '';
+        if (pl && pl.tipo !== 'cara') {
+            const [mn, mx] = rangoEje(pl.tipo);
+            const val = realDe(pl.tipo, pl.p);
+            const nombre = pl.tipo === 'x' ? 'Este' : pl.tipo === 'y' ? 'Norte' : 'Cota';
+            ctrl = `<label class="flex items-center gap-1">${nombre} (m) ${inp('pos', fmtCorte(val))}</label>
+                <input type="range" data-corte-rango="pos" min="${mn}" max="${mx}" step="0.01" value="${Math.min(Math.max(val, mn), mx)}" class="vz-corte-rango">`;
+        } else if (pl) {
+            const off = pl.p.clone().sub(pl.base).dot(pl.n) * -1;
+            const lim = Math.max(refCorte().getSize(new T.Vector3()).length() / 2, 1);
+            ctrl = `<label class="flex items-center gap-1" title="Distancia desde la cara elegida (positivo = hacia donde se quita)">Desplazamiento (m) ${inp('off', fmtCorte(off))}</label>
+                <input type="range" data-corte-rango="off" min="${-lim}" max="${lim}" step="0.01" value="${Math.min(Math.max(off, -lim), lim)}" class="vz-corte-rango">`;
+        }
+        const esquina = c.planos.length > 1 ? `<label class="flex items-center gap-1" title="Quitar solo lo que queda detrás de TODOS los planos (corte en esquina)"><input type="checkbox" data-corte-chk="esquina" ${c.interseccion ? 'checked' : ''}> Esquina</label>` : '';
+        return `<div class="flex items-center gap-1">${chips}</div>${ctrl ? '<span class="vz-corte-sep"></span>' + ctrl : ''}${esquina ? '<span class="vz-corte-sep"></span>' + esquina : ''}`;
+    }
+    if (c.modo === 'caja' && c.caja) {
+        const k = c.caja;
+        const giro = giroCaja(k.q);
+        let medidas;
+        if (giro === 0) {
+            const lo = k.c.clone().sub(k.h), hi = k.c.clone().add(k.h);
+            const par = (t, nombre) => {
+                const a = realDe(t, lo), b = realDe(t, hi);
+                return `<span class="flex items-center gap-1">${nombre} ${inp(`min-${t}`, fmtCorte(Math.min(a, b)), 'title="Mínimo (m)"')}–${inp(`max-${t}`, fmtCorte(Math.max(a, b)), 'title="Máximo (m)"')}</span>`;
+            };
+            medidas = par('x', 'Este') + par('y', 'Norte') + par('z', 'Cota');
+        } else {
+            medidas = `<span class="flex items-center gap-1" title="Medidas de la caja girada (m)">Largo ${inp('tam-0', fmtCorte(k.h.x * 2))} Alto ${inp('tam-1', fmtCorte(k.h.y * 2))} Ancho ${inp('tam-2', fmtCorte(k.h.z * 2))}</span>`;
+        }
+        const giroTxt = giro == null ? `<span class="text-slate-400" title="La caja está inclinada (alineada a una cara inclinada)">Inclinada</span>` : '';
+        return `${medidas}<span class="vz-corte-sep"></span>
+            <label class="flex items-center gap-1" title="Giro alrededor de la vertical (grados)">Giro (°) ${inp('giro', giro == null ? '' : (Math.round(giro * 100) / 100).toFixed(2))}</label>${giroTxt}
+            <span class="vz-corte-sep"></span>
+            <button type="button" data-acc="corte-ajustar" class="vz-corte-btn" title="${d.sel.length ? 'Ajustar la caja a lo seleccionado (+0,5 m)' : 'Ajustar la caja a todo lo visible'}"><i class="fa-solid fa-compress"></i> Ajustar a ${d.sel.length ? 'selección' : 'lo visible'}</button>`;
+    }
+    return '';
+}
+
+/** Giro de la caja alrededor de la vertical en grados; null si está inclinada. */
+function giroCaja(q) {
+    const [x, y] = ejesCaja({ q });
+    if (Math.abs(y.y) < 0.9999) return null;
+    let g = T.MathUtils.radToDeg(Math.atan2(-x.z, x.x));
+    if (Math.abs(g) < 1e-6) g = 0;
+    return g;
+}
+
+function dibujarCorte() {
+    const el = raiz?.querySelector('#vz-corte');
+    if (!el || !v?.corte) return;
+    if (!d.modelos.length) { el.innerHTML = ''; return; }
+    const c = d.corte;
+    const hay = corteHay();
+    const on = (cond) => cond ? 'on' : '';
+    const b = (acc, contenido, titulo, cls = '', dis = false) => `<button type="button" data-acc="${acc}" class="vz-corte-btn ${cls}" title="${titulo}" ${dis ? 'disabled' : ''}>${contenido}</button>`;
+    const tiene = (t) => c.modo === 'planos' && c.planos.some(x => x.tipo === t);
+    const puedeAlinear = (c.modo === 'planos' && !!c.planos[c.activo]) || c.modo === 'caja';
+    const puedeInvertir = c.modo === 'planos' && !!c.planos[c.activo];
+    const fila = hay && c.visible ? htmlFilaCorte() : '';
+    el.innerHTML = `
+        ${fila ? `<div class="vz-corte-barra vz-corte-fila">${fila}</div>` : ''}
+        <div class="vz-corte-barra">
+            <span class="vz-corte-tit"><i class="fa-solid fa-scissors"></i> Corte</span>
+            ${b('corte-x', 'X', 'Corte X (Este): clic otra vez para quitarlo', on(tiene('x')))}
+            ${b('corte-y', 'Y', 'Corte Y (Norte): clic otra vez para quitarlo', on(tiene('y')))}
+            ${b('corte-z', 'Z', 'Corte Z horizontal (cota): clic otra vez para quitarlo', on(tiene('z')))}
+            ${b('corte-cara', '<i class="fa-solid fa-hand-pointer"></i> Por cara', 'Clic en una cara: corte paralelo a ella', on(c.eligiendo === 'nuevo'))}
+            ${b('corte-caja', '<i class="fa-solid fa-cube"></i> Caja', d.sel.length ? 'Caja de corte alrededor de lo seleccionado (+0,5 m). Clic otra vez para quitarla' : 'Caja de corte alrededor de todo lo visible. Clic otra vez para quitarla', on(c.modo === 'caja'))}
+            <span class="vz-corte-sep"></span>
+            ${b('corte-alinear', '<i class="fa-solid fa-ruler-combined"></i> Alinear a cara', 'Girar el corte elegido (o la caja) para que quede paralelo a la cara que cliquees', on(c.eligiendo === 'alinear'), !puedeAlinear)}
+            ${b('corte-invertir', '<i class="fa-solid fa-right-left"></i>', 'Invertir el lado que se corta', '', !puedeInvertir)}
+            ${b('corte-ver', `<i class="fa-solid ${hay && !c.visible ? 'fa-eye-slash' : 'fa-eye'}"></i>`, hay && !c.visible ? 'Encender el corte (tecla X)' : 'Apagar el corte sin perderlo (tecla X)', hay && !c.visible ? 'apagado' : '', !hay)}
+            ${b('corte-quitar', '<i class="fa-solid fa-xmark"></i> Quitar', 'Quitar todos los cortes', '', !hay && !c.eligiendo)}
+        </div>`;
+}
+
+function clicCorte(acc, btn) {
+    if (!d.modelos.length) return;
+    if (acc === 'corte-x' || acc === 'corte-y' || acc === 'corte-z') return corteEje(acc.slice(-1));
+    if (acc === 'corte-cara') return empezarEleccion('nuevo');
+    if (acc === 'corte-caja') return corteCaja();
+    if (acc === 'corte-alinear') return empezarEleccion('alinear');
+    if (acc === 'corte-invertir') return invertirCorte();
+    if (acc === 'corte-ver') return alternarVerCorte();
+    if (acc === 'corte-quitar') return quitarCortes();
+    if (acc === 'corte-activo') { d.corte.activo = Number(btn.dataset.i); return aplicarCorte(); }
+    if (acc === 'corte-borrar') {
+        const c = d.corte;
+        c.planos.splice(Number(btn.dataset.i), 1);
+        if (!c.planos.length) { c.modo = null; c.activo = -1; } else c.activo = Math.min(c.activo, c.planos.length - 1);
+        return aplicarCorte();
+    }
+    if (acc === 'corte-ajustar' && d.corte.caja) {
+        const lista = d.sel.length ? d.sel : null;
+        crearCaja(d.corte.caja.q, lista);
+        return aplicarCorte();
+    }
+}
+
+/** Entradas de la barra: 'input' (barra deslizante, en vivo) o 'change' (número escrito). */
+function entradaCorte(t, final) {
+    const c = d.corte;
+    if (t.dataset.corteChk === 'esquina') { c.interseccion = t.checked; aplicarCorte(); return true; }
+    const k = t.dataset.corteRango || (final ? t.dataset.corteInp : null);
+    if (!k) return !!t.dataset.corteInp;
+    const val = leerNumero(t.value);
+    if (val == null) { dibujarCorte(); return true; }
+    const pl = c.modo === 'planos' ? c.planos[c.activo] : null;
+    if (k === 'pos' && pl) escenaDe(pl.tipo, val, pl.p);
+    else if (k === 'off' && pl) pl.p.copy(pl.base).addScaledVector(pl.n, -val);
+    else if (c.modo === 'caja' && c.caja) {
+        const caja = c.caja;
+        if (k === 'giro') {
+            caja.q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), T.MathUtils.degToRad(val));
+        } else if (k.startsWith('tam-')) {
+            caja.h.setComponent(Number(k.slice(4)), Math.max(val / 2, 0.025));
+        } else {
+            // mín / máx en coordenadas reales (caja sin giro)
+            const [lado, t2] = k.split('-');
+            const e = t2 === 'x' ? 0 : t2 === 'y' ? 2 : 1;
+            const lo = caja.c.clone().sub(caja.h), hi = caja.c.clone().add(caja.h);
+            const a = realDe(t2, lo), b = realDe(t2, hi);
+            let mn = Math.min(a, b), mx = Math.max(a, b);
+            if (lado === 'min') mn = Math.min(val, mx - 0.05); else mx = Math.max(val, mn + 0.05);
+            const p1 = new T.Vector3(), p2 = new T.Vector3();
+            escenaDe(t2, mn, p1); escenaDe(t2, mx, p2);
+            const v1 = p1.getComponent(e), v2 = p2.getComponent(e);
+            caja.c.setComponent(e, (v1 + v2) / 2);
+            caja.h.setComponent(e, Math.abs(v2 - v1) / 2);
+        }
+    } else return true;
+    if (final) aplicarCorte();
+    else {
+        // en vivo: no se redibuja la barra (se perdería el arrastre del deslizador)
+        sincronizarPlanos(); dibujarGizmo(); pedirRender();
+        const n = raiz.querySelector(`[data-corte-inp="${k}"]`);
+        if (n) n.value = fmtCorte(val);
+    }
+    return true;
+}
+
+/** Modelos nuevos o quitados: los materiales nuevos reciben el corte. */
+function corteTrasCambioModelos() {
+    if (!v?.corte) return;
+    d.corte.ref = null;
+    if (!d.modelos.length) { d.corte = corteVacio(); v.renderer.domElement.classList.remove('vz-eligiendo'); }
+    aplicarCorte();
 }

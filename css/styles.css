@@ -879,3 +879,23 @@ h3 + p, h4 + p, h5 + p, .texto-desc { max-width: 80ch; }
     .mt-equipo { order: 3; }
     .mt-registrar { order: 4; margin-left: auto; }
 }
+
+/* Visor 3D: barra de corte flotante (abajo al centro) */
+.vz-corte-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; padding: 4px 6px; border-radius: 10px;
+    background: var(--bg-card); border: 1px solid var(--border-card); box-shadow: 0 6px 18px rgba(15, 29, 48, .18); font-size: 11px; color: var(--text-body); }
+.vz-corte-fila { gap: 6px; padding: 4px 8px; }
+.vz-corte-tit { font-weight: 600; color: var(--text-muted); padding: 0 4px; white-space: nowrap; }
+.vz-corte-btn { min-width: 26px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-input); background: var(--bg-card); white-space: nowrap; font-weight: 600; }
+.vz-corte-btn:hover:not(:disabled):not(.on) { background: var(--bg-soft); }
+.vz-corte-btn:disabled { opacity: .4; cursor: not-allowed; }
+.vz-corte-btn.on { background: var(--struct); color: var(--on-struct); border-color: var(--struct); }
+.vz-corte-btn.apagado { color: var(--warn); border-color: var(--warn); }
+.vz-corte-sep { width: 1px; height: 18px; background: var(--border-card); margin: 0 2px; }
+.vz-corte-num { width: 5.6rem !important; padding: 2px 4px !important; font-variant-numeric: tabular-nums; }
+.vz-corte-rango { width: 9rem; accent-color: var(--accent); }
+.vz-corte-chip { display: inline-flex; align-items: center; border: 1px solid var(--border-input); border-radius: 6px; overflow: hidden; }
+.vz-corte-chip button { padding: 2px 6px; font-weight: 600; }
+.vz-corte-chip button + button { border-left: 1px solid var(--border-input); color: var(--text-muted); }
+.vz-corte-chip.on { border-color: var(--accent); }
+.vz-corte-chip.on button:first-child { background: var(--accent); color: var(--on-accent); }
+canvas.vz-eligiendo { cursor: crosshair !important; }
