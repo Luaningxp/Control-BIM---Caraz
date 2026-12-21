@@ -55,7 +55,7 @@
 import { state, supabaseClient } from './db.js';
 import { escapeHtml, toast, nombreFormateado } from './utils.js';
 import { colorTema } from './tema.js';
-import { normCodigo, normNombre, tipoEspecial, esParamSiNo, textoSiNo } from './auditoria-reglas.js';
+import { normCodigo, normNombre, tipoEspecial, esParamSiNo, textoSiNo, esLinkAcc, partidaConValor } from './auditoria-reglas.js';
 import { auditarDesdeVisor } from './auditoria.js';
 
 const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/draco/gltf/';
@@ -128,7 +128,7 @@ function audVacia() {
         filtros: [],               // condiciones [{ p, op, valores:Set, texto, desde, hasta, buscar }]
         logica: 'y',               // y = cumplir todas · o = cualquiera
         colorUnico: '#2563eb',     // color de lo filtrado cuando no se colorea por parámetro
-        cons: { cod: false, prot: false, wbs: false },   // revisiones de consistencia marcadas
+        cons: { cod: false, prot: false, plink: false, wbs: false },   // revisiones de consistencia marcadas
         consAlcance: 'modelo',     // modelo | conjunta
         consRes: null,             // resultado (null = recalcular)
         consEstado: new Map()      // elemento -> ok | mayoria | otro
@@ -638,6 +638,7 @@ function dibujarAuditoriaBase() {
                     <div class="font-semibold mb-1">7 · Consistencia <span class="font-normal text-slate-400">(solo alerta, resultado en la pestaña de abajo)</span></div>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-cod" ${a.cons.cod ? 'checked' : ''}> Código ↔ nombre de partida</label>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-prot" ${a.cons.prot ? 'checked' : ''}> Protocolo ↔ link de calidad</label>
+                    <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-plink" ${a.cons.plink ? 'checked' : ''}> Partida → link de calidad (ACC)</label>
                     <label class="flex items-center gap-1 py-0.5"><input type="checkbox" id="vz-cons-wbs" ${a.cons.wbs ? 'checked' : ''}> Código WBS → actividad</label>
                     <label class="flex items-center gap-1 py-0.5">Alcance
                         <select id="vz-cons-alcance" class="inp text-xs" style="width:auto">
@@ -1092,7 +1093,7 @@ function htmlPlantillas() {
         ${state.isVisitante ? '' : b('aud-guardar-como', 'fa-plus', 'Guardar como…', 'Guardar la configuración actual como plantilla nueva', hayConfigPlantilla())}`;
 }
 
-const hayConfigPlantilla = () => audActiva() || d.clash.abierta || d.aud.cons.cod || d.aud.cons.prot || d.aud.cons.wbs;
+const hayConfigPlantilla = () => audActiva() || d.clash.abierta || d.aud.cons.cod || d.aud.cons.prot || d.aud.cons.plink || d.aud.cons.wbs;
 
 function configActual() {
     const a = d.aud;
@@ -1116,7 +1117,7 @@ function configActual() {
         filtros: a.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta })),
         logica: a.logica,
         color_unico: a.colorUnico,
-        consistencia: { cod: a.cons.cod, prot: a.cons.prot, wbs: a.cons.wbs, alcance: a.consAlcance },
+        consistencia: { cod: a.cons.cod, prot: a.cons.prot, plink: a.cons.plink, wbs: a.cons.wbs, alcance: a.consAlcance },
         ...(d.clash.abierta ? { choques: configChoques() } : {})
     };
 }
@@ -1154,7 +1155,7 @@ function aplicarPlantilla(p) {
     if (/^#[0-9a-f]{6}$/i.test(c.color_unico || '')) a.colorUnico = c.color_unico;
     if (c.choques) { aplicarConfigChoques(c.choques); dibujarClash(); dibujarBarra(); }
     if (c.consistencia && typeof c.consistencia === 'object') {
-        a.cons = { cod: !!c.consistencia.cod, prot: !!c.consistencia.prot, wbs: !!c.consistencia.wbs };
+        a.cons = { cod: !!c.consistencia.cod, prot: !!c.consistencia.prot, plink: !!c.consistencia.plink, wbs: !!c.consistencia.wbs };
         a.consAlcance = c.consistencia.alcance === 'conjunta' ? 'conjunta' : 'modelo';
         a.consRes = null;
     }
@@ -1306,9 +1307,9 @@ function clicAuditoria(acc, b, ev) {
 /** change en el panel de auditoría. Devuelve true si lo atendió. */
 function cambioAuditoria(t) {
     const a = d.aud;
-    if (t.id === 'vz-cons-cod' || t.id === 'vz-cons-prot' || t.id === 'vz-cons-wbs' || t.id === 'vz-cons-alcance') {
+    if (t.id === 'vz-cons-cod' || t.id === 'vz-cons-prot' || t.id === 'vz-cons-plink' || t.id === 'vz-cons-wbs' || t.id === 'vz-cons-alcance') {
         if (t.id === 'vz-cons-alcance') a.consAlcance = t.value === 'conjunta' ? 'conjunta' : 'modelo';
-        else a.cons[t.id === 'vz-cons-cod' ? 'cod' : (t.id === 'vz-cons-wbs' ? 'wbs' : 'prot')] = t.checked;
+        else a.cons[t.id.slice('vz-cons-'.length)] = t.checked;
         a.consRes = null;
         if (d.clashVista?.origen === 'cons') limpiarVistaChoque();
         if (t.checked !== false || t.id === 'vz-cons-alcance') mostrarAbajo('cons'); else dibujarConsistencia();
@@ -1653,6 +1654,9 @@ function limpiarVistaChoque(redibujar = false) {
 //  - Protocolo ↔ link de calidad, por sufijo: un protocolo con más de un link,
 //    protocolo sin link, link sin protocolo (sin valor = vacío, n/a o N/C) y
 //    cualquier "No aplica" son inconsistentes (comparación exacta).
+//  - Partida → link de calidad, por sufijo: con COD_PARTIDA_n y NOMBRE_PARTIDA_n
+//    con valor (vacío, n/a y N/C fuera; "No aplica" sí cuenta), LINK_CALIDAD_n
+//    debe empezar con https://acc.autodesk; si no, inconsistente.
 //  - Columnas con o sin prefijo CSII_ (CSII_COD_PARTIDA_1 o COD_PARTIDA_1).
 //  - Se revisan los modelos y filtros de Auditoría (pasos 1 y 2). Alcance: por
 //    modelo (defecto, como Auditoría de modelos) o conjunta (todos los modelos).
@@ -1662,6 +1666,7 @@ function limpiarVistaChoque(redibujar = false) {
 const CONS_TIPOS = {
     cod: { a: 'COD_PARTIDA', b: 'NOMBRE_PARTIDA', clave: normCodigo, valor: normNombre, titulo: 'Código ↔ nombre de partida', ta: 'Código', tb: 'Nombre' },
     prot: { a: 'PROTOCOLO', b: 'LINK_CALIDAD', clave: (s) => s, valor: (s) => s, titulo: 'Protocolo ↔ link de calidad', ta: 'Protocolo', tb: 'Link' },
+    plink: { a: 'COD_PARTIDA', b: 'LINK_CALIDAD', c: 'NOMBRE_PARTIDA', clave: normCodigo, valor: (s) => s, titulo: 'Partida → link de calidad (ACC)', ta: 'Código', tb: 'Link' },
     wbs: { a: 'CODIGO_WBS', b: 'ACTIVIDAD', clave: (s) => s.trim().replace(/\s+/g, ' ').toUpperCase(), valor: normNombre, titulo: 'Código WBS → actividad', ta: 'Código WBS', tb: 'Actividad' }
 };
 const CONS_COLOR = { ok: '#16a34a', mayoria: '#f59e0b', otro: '#dc2626' };
@@ -1686,10 +1691,10 @@ function calcularConsistencia() {
         if (!a.cons[tipo]) return;
         res[tipo] = grupos.map(g => {
             const claves = clavesParametros(g.modelos);
-            const colsA = columnasCons(claves, T0.a), colsB = columnasCons(claves, T0.b);
+            const colsA = columnasCons(claves, T0.a), colsB = columnasCons(claves, T0.b), colsC = T0.c ? columnasCons(claves, T0.c) : null;
             const els = g.modelos.flatMap(m => m.elementos).filter(el => pasaFiltrosAud(el));
-            const pares = [...colsA.keys()].sort((x, y) => x - y).filter(s => colsB.has(s)).map(s => {
-                const ka = colsA.get(s), kb = colsB.get(s);
+            const pares = [...colsA.keys()].sort((x, y) => x - y).filter(s => colsB.has(s) && (!colsC || colsC.has(s))).map(s => {
+                const ka = colsA.get(s), kb = colsB.get(s), kn = colsC ? colsC.get(s) : null;
                 const mapa = new Map();   // clave -> Map(valor -> { n, texto, els, modelos })
                 // Protocolo ↔ link (PR #101): sin valor = vacío, n/a o N/C; "No aplica" = valor incorrecto.
                 const esProt = tipo === 'prot';
@@ -1698,7 +1703,15 @@ function calcularConsistencia() {
                     const p = el.obj.userData?.params || {};
                     const va = textoValor(p[ka]).trim(), vb = textoValor(p[kb]).trim();
                     let kc, kv, texto = vb, malo = false;
-                    if (esProt) {
+                    if (tipo === 'plink') {
+                        const vn = textoValor(p[kn]).trim();
+                        if (!partidaConValor(va) || !partidaConValor(vn)) return;
+                        kc = tipoEspecial(va) === 'noaplica' ? '(No aplica)' : T0.clave(va);
+                        malo = !esLinkAcc(vb);
+                        const t = tipoEspecial(vb);
+                        texto = !malo ? '(link de ACC)' : (!vb || t === 'na' || t === 'nc' ? '(sin link)' : (t === 'noaplica' ? '(No aplica)' : vb));
+                        kv = (malo ? '\u0000' : '') + texto;
+                    } else if (esProt) {
                         const ca = clase(va), cb = clase(vb);
                         if (ca === 'vacio' && cb === 'vacio') return;
                         kc = ca === 'valor' ? va : (ca === 'noaplica' ? '(No aplica)' : '(sin protocolo)');
@@ -1740,7 +1753,7 @@ function calcularConsistencia() {
 function htmlConsistencia() {
     const a = d.aud;
     if (!a.abierta) return '<p class="text-slate-400 p-2">Activa la <b>Auditoría</b> (panel derecho) y marca en "7 · Consistencia" qué revisar.</p>';
-    if (!a.cons.cod && !a.cons.prot && !a.cons.wbs) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida, protocolo ↔ link de calidad o código WBS → actividad.</p>';
+    if (!a.cons.cod && !a.cons.prot && !a.cons.plink && !a.cons.wbs) return '<p class="text-slate-400 p-2">Marca en Auditoría › "7 · Consistencia" qué revisar: código ↔ nombre de partida, protocolo ↔ link de calidad, partida → link de calidad o código WBS → actividad.</p>';
     if (!a.consRes) calcularConsistencia();
     const pct = (x, t) => t ? `${(x * 100 / t).toLocaleString('es-PE', { maximumFractionDigits: 1 })} %` : '—';
     const viendo = d.clashVista?.origen === 'cons';
@@ -1770,7 +1783,7 @@ function htmlConsistencia() {
                 <div class="flex flex-wrap items-center gap-2 mb-1"><b>${escapeHtml(g.nombre)}</b>
                     <span class="${ok ? 'text-green-700' : 'text-orange-700'}">${!tot.t ? 'Sin datos para comparar' : ok ? `${pct(tot.c, tot.t)} concordante` : `${pct(tot.i, tot.t)} inconsistente (${tot.i.toLocaleString('es-PE')} de ${tot.t.toLocaleString('es-PE')} elementos)`}</span></div>
                 ${tot.t ? `<div class="h-2 rounded overflow-hidden flex mb-1" style="background:#e2e8f0"><div style="width:${tot.c * 100 / tot.t}%; background:${CONS_COLOR.ok}"></div><div style="width:${tot.i * 100 / tot.t}%; background:${CONS_COLOR.mayoria}"></div></div>` : ''}
-                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)} ↔ ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) ${tipo === 'prot' ? 'con problema' : 'con varios valores'}</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
+                <div class="text-slate-500 mb-1">${g.pares.length ? g.pares.map(r => `${escapeHtml(r.colA)} ↔ ${escapeHtml(r.colB)}: ${r.inconsistentes ? `<span class="text-orange-700">${r.alertas.length} ${T0.ta.toLowerCase()}(s) ${tipo === 'prot' || tipo === 'plink' ? 'con problema' : 'con varios valores'}</span>` : r.total ? 'concordante' : 'sin datos'}`).join(' · ') : `No hay columnas ${T0.a} y ${T0.b} con el mismo sufijo.`}${g.sinPar.length ? ` · sin pareja: ${g.sinPar.map(escapeHtml).join(', ')}` : ''}</div>
                 ${filas ? `<div class="overflow-auto vz-scroll"><table class="w-full"><thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="text-left text-slate-500 border-b border-slate-200">
                     <th class="px-1.5 py-1">Columna</th><th class="px-1.5 py-1">${T0.ta}</th><th class="px-1.5 py-1">${T0.tb}s distintos</th><th class="px-1.5 py-1 text-right">Elem.</th></tr></thead><tbody>${filas}</tbody></table></div>` : ''}
             </div>`;
