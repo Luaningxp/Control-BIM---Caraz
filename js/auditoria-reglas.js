@@ -532,18 +532,9 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         protocoloResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { protocoloResumen[k] += r[k]; });
     });
-    // Partida → link de calidad (solo alerta): con COD_PARTIDA_n y NOMBRE_PARTIDA_n con valor, LINK_CALIDAD_n debe ser un enlace de ACC.
-    const partidaLink = [];
-    const partidaLinkResumen = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, porSufijo: [], sinPar: [] };
-    colsCod.filter(c => c.sufijo <= cfg.sufijos_max).forEach(c => {
-        const nom = colsNom.find(n => n.sufijo === c.sufijo), link = colsLink.find(n => n.sufijo === c.sufijo);
-        if (!nom) return;
-        if (!link) { partidaLinkResumen.sinPar.push(`${c.col} (falta ${c.sufijo ? `CSII_LINK_CALIDAD_${c.sufijo}` : 'CSII_LINK_CALIDAD'})`); return; }
-        const r = revisarPartidaLink({ cod: c, nom, link }, filas, partidaLink);
-        r.colA = c.col; r.colN = nom.col; r.colB = link.col;
-        partidaLinkResumen.porSufijo.push(r);
-        ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { partidaLinkResumen[k] += r[k]; });
-    });
+    // Partida completa (solo alerta): según COD_PARTIDA_n, las demás columnas del mismo sufijo deben estar llenas (3 grupos).
+    const partidaCompleta = [];
+    const partidaCompletaResumen = revisarPartidaCompleta(h, filas, cfg.sufijos_max, partidaCompleta);
     // Consistencia código WBS → actividad (solo alerta, apagada por defecto): un código WBS = una sola actividad.
     const wbs = [];
     let wbsResumen = null;
@@ -558,7 +549,7 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         } else wbsResumen.sinPar.push(...[cW ? null : 'CSII_CODIGO_WBS', cA ? null : 'CSII_ACTIVIDAD'].filter(Boolean).map(x => `${x} (no está en el archivo)`));
     }
     const elementosModelo = cfg.filtrar_subcontrata ? poblacion(csv, { modelo, filtrar: false }).length : filas.length;
-    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen, partidaLink, partidaLinkResumen, wbs, wbsResumen };
+    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen, partidaCompleta, partidaCompletaResumen, wbs, wbsResumen };
 }
 
 /**
@@ -632,46 +623,106 @@ function revisarProtocolo(par, filas, alertas) {
     return r;
 }
 
-/** Enlace de calidad válido: empieza con https://acc.autodesk (misma regla que el parámetro LINK_CALIDAD). */
-export const esLinkAcc = (v) => /^https:\/\/acc\.autodesk/i.test(String(v || '').trim());
-/** Partida con valor (para partida → link): no vacía, ni n/a ni N/C. "No aplica" SÍ cuenta como valor. */
-export const partidaConValor = (v) => { const s = String(v || '').trim(); const t = tipoEspecial(s); return !!s && t !== 'na' && t !== 'nc'; };
+/**
+ * Partida completa: columnas que acompañan a COD_PARTIDA_n (mismo sufijo).
+ * siempre = se exigen con un código válido; protocolo = solo si PROTOCOLO_n tiene valor;
+ * texto = las que deben decir n/a cuando el código es n/a (fechas y números deben estar vacíos).
+ */
+export const PARTIDA_COMPLETA = {
+    siempre: ['CSII_NOMBRE_PARTIDA', 'CSII_COSTO', 'CSII_PLANIFICADO_F.INICIO', 'CSII_PLANIFICADO_F.FIN'],
+    protocolo: ['CSII_PROTOCOLO', 'CSII_EJECUTADO_F.INICIO', 'CSII_EJECUTADO_F.FIN', 'CSII_LIBERADO_FECHA', 'CSII_VALORIZADO_FECHA', 'CSII_NUMERO_VALORIZACION', 'CSII_LINK_CALIDAD'],
+    texto: ['CSII_NOMBRE_PARTIDA', 'CSII_PROTOCOLO', 'CSII_LINK_CALIDAD']
+};
+export const PARTIDA_GRUPOS = {
+    conprot: 'Código con protocolo',
+    sinprot: 'Código sin protocolo',
+    otros: 'Código n/a, N/C, vacío o No aplica'
+};
+const TEXTO_ESP = { na: 'n/a', nc: 'N/C', noaplica: 'No aplica' };
+const corto = (base) => base.replace(/^CSII_/, '');
+/**
+ * Clasifica un elemento para la revisión "Partida completa".
+ * cod = valor de COD_PARTIDA_n; val(base) = valor de la columna con el mismo sufijo, o null si no está en el archivo.
+ * Devuelve { grupo: 'conprot'|'sinprot'|'otros', caso, faltas: ['COSTO: vacío', ...] }.
+ */
+export function clasificarPartida(cod, val) {
+    const c = String(cod == null ? '' : cod).trim(), t = tipoEspecial(c);
+    const todas = [...PARTIDA_COMPLETA.siempre, ...PARTIDA_COMPLETA.protocolo];
+    const faltas = [];
+    if (!c) return { grupo: 'otros', caso: '(vacío)', faltas: ['COD_PARTIDA: vacío'] };
+    if (t === 'noaplica') return { grupo: 'otros', caso: '(No aplica)', faltas: ['COD_PARTIDA: No aplica (nunca es válido)'] };
+    if (t === 'na' || t === 'nc') {
+        todas.forEach(base => {
+            const v = val(base);
+            if (v == null) return;
+            const s = String(v).trim(), tv = tipoEspecial(s);
+            if (t === 'nc') { if (tv !== 'nc') faltas.push(`${corto(base)}: debe ser N/C`); }
+            else if (PARTIDA_COMPLETA.texto.includes(base)) { if (tv !== 'na') faltas.push(`${corto(base)}: debe ser n/a`); }
+            else if (s) faltas.push(`${corto(base)}: debe estar vacío`);
+        });
+        return { grupo: 'otros', caso: t === 'na' ? '(n/a)' : '(N/C)', faltas };
+    }
+    const prot = val('CSII_PROTOCOLO');
+    const conProt = prot != null && String(prot).trim() !== '';
+    (conProt ? todas : PARTIDA_COMPLETA.siempre).forEach(base => {
+        const v = val(base);
+        if (v == null) return;
+        const s = String(v).trim(), tv = tipoEspecial(s);
+        if (tv) { faltas.push(`${corto(base)}: ${TEXTO_ESP[tv]}`); return; }
+        const regla = PARAMS_GESTION.find(p => p.base === base)?.regla;
+        const m = motivoFalla(regla, s, {});
+        if (m) faltas.push(`${corto(base)}: ${m}`);
+    });
+    return { grupo: conProt ? 'conprot' : 'sinprot', caso: null, faltas };
+}
 
 /**
- * Partida → link de calidad (solo alerta, no afecta el %), por sufijo. Se revisan los elementos con
- * COD_PARTIDA_n y NOMBRE_PARTIDA_n con valor (vacío, n/a y N/C quedan fuera; "No aplica" sí se revisa).
- * Concordante: LINK_CALIDAD_n empieza con https://acc.autodesk. Inconsistente: cualquier otra cosa
- * (vacío, n/a, N/C, No aplica u otro texto). No se compara que un mismo código tenga el mismo link.
- * Agrega a `alertas` los códigos de partida con algún elemento sin link válido.
+ * Partida completa (solo alerta, no afecta el %), por sufijo hasta sufijosMax.
+ * Agrega a `alertas` un registro por grupo + sufijo + código con elementos incompletos.
  */
-function revisarPartidaLink(par, filas, alertas) {
-    const grupos = new Map();   // código normalizado -> { ok: n, malos: Map(etiqueta -> n), nombres: Map(nombre normalizado -> {texto, n}) }
-    filas.forEach(f => {
-        const cod = String(f[par.cod.idx] || '').trim(), nom = String(f[par.nom.idx] || '').trim(), ln = String(f[par.link.idx] || '').trim();
-        if (!partidaConValor(cod) || !partidaConValor(nom)) return;
-        const kc = tipoEspecial(cod) === 'noaplica' ? '(No aplica)' : normCodigo(cod);
-        if (!grupos.has(kc)) grupos.set(kc, { ok: 0, malos: new Map(), nombres: new Map() });
-        const g = grupos.get(kc);
-        const kn = normNombre(nom);
-        if (!g.nombres.has(kn)) g.nombres.set(kn, { texto: nom, n: 0 });
-        g.nombres.get(kn).n++;
-        if (esLinkAcc(ln)) { g.ok++; return; }
-        const t = tipoEspecial(ln);
-        const et = !ln || t === 'na' || t === 'nc' ? '(sin link)' : (t === 'noaplica' ? '(No aplica)' : ln);
-        g.malos.set(et, (g.malos.get(et) || 0) + 1);
+function revisarPartidaCompleta(h, filas, sufijosMax, alertas) {
+    const nuevo = () => ({ total: 0, concordantes: 0, inconsistentes: 0, faltas: {} });
+    const res = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, grupos: { conprot: nuevo(), sinprot: nuevo(), otros: nuevo() }, porSufijo: [], sinPar: [] };
+    const bases = [...PARTIDA_COMPLETA.siempre, ...PARTIDA_COMPLETA.protocolo];
+    columnasDe(h, 'CSII_COD_PARTIDA').filter(c => c.sufijo <= sufijosMax).forEach(c => {
+        const cols = {};
+        bases.forEach(base => {
+            const x = columnasDe(h, base).find(y => y.sufijo === c.sufijo);
+            if (x) cols[base] = x.idx;
+            else res.sinPar.push(`${corto(base)}${c.sufijo ? ` (sufijo ${c.sufijo})` : ''} no está en el archivo`);
+        });
+        const suf = { sufijo: c.sufijo, colA: c.col, grupos: { conprot: nuevo(), sinprot: nuevo(), otros: nuevo() } };
+        const mapa = new Map();
+        filas.forEach(f => {
+            const cod = f[c.idx];
+            const k = clasificarPartida(cod, (base) => cols[base] == null ? null : String(f[cols[base]] ?? ''));
+            const ok = !k.faltas.length;
+            [res, suf].forEach(o => {
+                const g = o.grupos[k.grupo];
+                g.total++; g[ok ? 'concordantes' : 'inconsistentes']++;
+                k.faltas.forEach(x => { const p = x.split(':')[0]; g.faltas[p] = (g.faltas[p] || 0) + 1; });
+            });
+            res.total++; res[ok ? 'concordantes' : 'inconsistentes']++;
+            const codigo = k.caso || normCodigo(cod);
+            const clave = `${k.grupo}|${codigo}`;
+            if (!mapa.has(clave)) mapa.set(clave, { grupo: k.grupo, codigo, ok: 0, malos: 0, nombres: new Map(), faltas: new Map() });
+            const a = mapa.get(clave);
+            if (ok) a.ok++; else { a.malos++; k.faltas.forEach(x => a.faltas.set(x, (a.faltas.get(x) || 0) + 1)); }
+            const nom = cols['CSII_NOMBRE_PARTIDA'] == null ? '' : String(f[cols['CSII_NOMBRE_PARTIDA']] || '').trim();
+            if (nom && !tipoEspecial(nom)) { const kn = normNombre(nom); if (!a.nombres.has(kn)) a.nombres.set(kn, { texto: nom, n: 0 }); a.nombres.get(kn).n++; }
+        });
+        mapa.forEach(a => {
+            if (!a.malos) return;
+            res.codigos++;
+            const noms = [...a.nombres.values()].sort((x, y) => y.n - x.n);
+            alertas.push({ grupo: a.grupo, sufijo: c.sufijo, col: c.col, codigo: a.codigo, nombre: noms[0]?.texto || '', otrosNombres: Math.max(0, noms.length - 1),
+                total: a.ok + a.malos, ok: a.ok, malos: a.malos, faltas: [...a.faltas.entries()].sort((x, y) => y[1] - x[1]).map(([texto, n]) => ({ texto, n })) });
+        });
+        res.porSufijo.push(suf);
     });
-    const r = { sufijo: par.cod.sufijo, total: 0, concordantes: 0, inconsistentes: 0, codigos: 0 };
-    grupos.forEach((g, kc) => {
-        const malos = [...g.malos.values()].reduce((a, n) => a + n, 0);
-        r.total += g.ok + malos; r.concordantes += g.ok; r.inconsistentes += malos;
-        if (!malos) return;
-        r.codigos++;
-        const nombres = g.ok ? [{ nombre: '(link de ACC)', n: g.ok }] : [];
-        [...g.malos.entries()].sort((a, b) => b[1] - a[1]).forEach(([nombre, n]) => nombres.push({ nombre, n, sin: true }));
-        const noms = [...g.nombres.values()].sort((a, b) => b.n - a.n);
-        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: kc, nombre: noms[0]?.texto || '', otrosNombres: noms.length - 1, nombres });
-    });
-    return r;
+    const orden = { conprot: 0, sinprot: 1, otros: 2 };
+    alertas.sort((x, y) => orden[x.grupo] - orden[y.grupo] || x.sufijo - y.sufijo || y.malos - x.malos);
+    return res;
 }
 
 // ---------------------------------------------------------------------
