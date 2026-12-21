@@ -626,32 +626,33 @@ function revisarProtocolo(par, filas, alertas) {
 /**
  * Partida completa: columnas que acompañan a COD_PARTIDA_n (mismo sufijo).
  * siempre = se exigen con un código válido; protocolo = solo si PROTOCOLO_n tiene valor;
- * texto = las que deben decir n/a cuando el código es n/a (texto y fechas); los números (COSTO, NUMERO_VALORIZACION) deben estar vacíos.
+ * texto = las que deben decir n/a cuando el código es n/a (texto, fechas y NUMERO_VALORIZACION); COSTO debe estar vacío.
  */
 export const PARTIDA_COMPLETA = {
     siempre: ['CSII_NOMBRE_PARTIDA', 'CSII_COSTO', 'CSII_PLANIFICADO_F.INICIO', 'CSII_PLANIFICADO_F.FIN'],
     protocolo: ['CSII_PROTOCOLO', 'CSII_EJECUTADO_F.INICIO', 'CSII_EJECUTADO_F.FIN', 'CSII_LIBERADO_FECHA', 'CSII_VALORIZADO_FECHA', 'CSII_NUMERO_VALORIZACION', 'CSII_LINK_CALIDAD'],
     texto: ['CSII_NOMBRE_PARTIDA', 'CSII_PROTOCOLO', 'CSII_LINK_CALIDAD', 'CSII_PLANIFICADO_F.INICIO', 'CSII_PLANIFICADO_F.FIN',
-            'CSII_EJECUTADO_F.INICIO', 'CSII_EJECUTADO_F.FIN', 'CSII_LIBERADO_FECHA', 'CSII_VALORIZADO_FECHA']   // texto y fechas (Revit las guarda como texto)
+            'CSII_EJECUTADO_F.INICIO', 'CSII_EJECUTADO_F.FIN', 'CSII_LIBERADO_FECHA', 'CSII_VALORIZADO_FECHA', 'CSII_NUMERO_VALORIZACION']   // aceptan n/a en Revit
 };
 export const PARTIDA_GRUPOS = {
     conprot: 'Código con protocolo',
     sinprot: 'Código sin protocolo',
-    otros: 'Código n/a, N/C, vacío o No aplica'
+    otros: 'Código n/a o N/C',
+    invalido: 'Código inválido (vacío o No aplica)'
 };
 const TEXTO_ESP = { na: 'n/a', nc: 'N/C', noaplica: 'No aplica' };
 const corto = (base) => base.replace(/^CSII_/, '');
 /**
  * Clasifica un elemento para la revisión "Partida completa".
  * cod = valor de COD_PARTIDA_n; val(base) = valor de la columna con el mismo sufijo, o null si no está en el archivo.
- * Devuelve { grupo: 'conprot'|'sinprot'|'otros', caso, faltas: ['COSTO: vacío', ...] }.
+ * Devuelve { grupo: 'conprot'|'sinprot'|'otros'|'invalido', caso, faltas: ['COSTO: vacío', ...] }.
  */
 export function clasificarPartida(cod, val, nombre = corto) {
     const c = String(cod == null ? '' : cod).trim(), t = tipoEspecial(c);
     const todas = [...PARTIDA_COMPLETA.siempre, ...PARTIDA_COMPLETA.protocolo];
     const faltas = [];
-    if (!c) return { grupo: 'otros', caso: '(vacío)', faltas: [`${nombre('CSII_COD_PARTIDA')}: vacío`] };
-    if (t === 'noaplica') return { grupo: 'otros', caso: '(No aplica)', faltas: [`${nombre('CSII_COD_PARTIDA')}: No aplica (nunca es válido)`] };
+    if (!c) return { grupo: 'invalido', caso: '(vacío)', faltas: [`${nombre('CSII_COD_PARTIDA')}: vacío`] };
+    if (t === 'noaplica') return { grupo: 'invalido', caso: '(No aplica)', faltas: [`${nombre('CSII_COD_PARTIDA')}: No aplica (nunca es válido)`] };
     if (t === 'na' || t === 'nc') {
         todas.forEach(base => {
             const v = val(base);
@@ -683,7 +684,7 @@ export function clasificarPartida(cod, val, nombre = corto) {
  */
 function revisarPartidaCompleta(h, filas, sufijosMax, alertas) {
     const nuevo = () => ({ total: 0, concordantes: 0, inconsistentes: 0, faltas: {} });
-    const res = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, grupos: { conprot: nuevo(), sinprot: nuevo(), otros: nuevo() }, porSufijo: [], sinPar: [] };
+    const res = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, grupos: { conprot: nuevo(), sinprot: nuevo(), otros: nuevo(), invalido: nuevo() }, porSufijo: [], sinPar: [] };
     const bases = [...PARTIDA_COMPLETA.siempre, ...PARTIDA_COMPLETA.protocolo];
     columnasDe(h, 'CSII_COD_PARTIDA').filter(c => c.sufijo <= sufijosMax).forEach(c => {
         const cols = {};
@@ -692,7 +693,7 @@ function revisarPartidaCompleta(h, filas, sufijosMax, alertas) {
             if (x) cols[base] = x.idx;
             else res.sinPar.push(`${corto(base)}${c.sufijo ? ` (sufijo ${c.sufijo})` : ''} no está en el archivo`);
         });
-        const suf = { sufijo: c.sufijo, colA: c.col, grupos: { conprot: nuevo(), sinprot: nuevo(), otros: nuevo() } };
+        const suf = { sufijo: c.sufijo, colA: c.col, grupos: { conprot: nuevo(), sinprot: nuevo(), otros: nuevo(), invalido: nuevo() } };
         const mapa = new Map();
         filas.forEach(f => {
             const cod = f[c.idx];
@@ -721,7 +722,7 @@ function revisarPartidaCompleta(h, filas, sufijosMax, alertas) {
         });
         res.porSufijo.push(suf);
     });
-    const orden = { conprot: 0, sinprot: 1, otros: 2 };
+    const orden = { conprot: 0, sinprot: 1, otros: 2, invalido: 3 };
     alertas.sort((x, y) => orden[x.grupo] - orden[y.grupo] || x.sufijo - y.sufijo || y.malos - x.malos);
     return res;
 }
