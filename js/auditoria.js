@@ -1130,7 +1130,7 @@ function htmlAuditoriaEnCurso() {
             <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
             ${filtraSub() && (aud.gest || aud.cobie) && !(aud.gest || aud.cobie).elementos ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> El filtro por subcontrata ${nombreSub()} deja 0 elementos: revisa la subcontrata o desmarca el filtro antes de validar.</p>` : ''}
-            ${['partida', 'protocolo', 'plink'].map(k => { const r = CONSIST[k].datos()[1]; return r?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${CONSIST[k].titulo}: ${pctCorr(r.inconsistentes, r.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion('${k}')" class="underline">Ver detalle</button></p>` : ''; }).join('')}
+            ${['partida', 'protocolo', 'pcompleta'].map(k => { const r = CONSIST[k].datos()[1]; return r?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${CONSIST[k].titulo}: ${pctCorr(r.inconsistentes, r.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion('${k}')" class="underline">Ver detalle</button></p>` : ''; }).join('')}
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
             <button onclick="window.audValidar()" class="px-6 py-3 text-sm bg-sky-600 text-white font-bold rounded-lg shadow-md hover:bg-sky-700 hover:shadow-lg ring-2 ring-sky-600/30 disabled:opacity-50 disabled:cursor-not-allowed" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
@@ -1328,13 +1328,14 @@ const CONSIST = {
         cuenta: 'con protocolo o link', archivo: 'consistencia_protocolo_link',
         regla: 'Si hay protocolo debe haber link de calidad, y si hay link debe haber protocolo; un mismo protocolo siempre con el mismo link. Sin valor = vacío, n/a o N/C (si faltan los dos, el elemento no se revisa). "No aplica" es un valor incorrecto: siempre inconsistente. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
     },
-    plink: {
-        titulo: 'Consistencia partida → link de calidad',
-        datos: () => [aud.gest?.partidaLink || [], aud.gest?.partidaLinkResumen],
-        par: (x) => `${x.colA} + ${x.colN} → ${x.colB}`,
-        colA: 'Código de partida', colN: 'Nombre de partida', colB: 'Link de calidad', grupos: 'código(s) de partida con elementos sin link de ACC', thGrupos: 'Códigos sin link',
-        cuenta: 'con código y nombre de partida', archivo: 'consistencia_partida_link',
-        regla: 'Si COD_PARTIDA y NOMBRE_PARTIDA (mismo sufijo) tienen valor, LINK_CALIDAD con ese sufijo debe empezar con https://acc.autodesk. Vacío, n/a, N/C, "No aplica" u otro texto = inconsistente. Si el código o el nombre están vacíos, en n/a o en N/C, el elemento no se revisa ("No aplica" en la partida sí se revisa). No se compara que un mismo código tenga el mismo link.'
+    pcompleta: {
+        titulo: 'Partida completa',
+        datos: () => [aud.gest?.partidaCompleta || [], aud.gest?.partidaCompletaResumen],
+        cuenta: 'revisados', archivo: 'partida_completa',
+        regla: 'Por cada sufijo (base hasta N), según COD_PARTIDA_n. Código con valor: NOMBRE_PARTIDA, COSTO, PLANIFICADO_F.INICIO y PLANIFICADO_F.FIN deben cumplir su regla; si además hay PROTOCOLO, también PROTOCOLO, EJECUTADO_F.INICIO, EJECUTADO_F.FIN, LIBERADO_FECHA, VALORIZADO_FECHA, NUMERO_VALORIZACION y LINK_CALIDAD. Con código válido ninguna puede ser n/a, N/C ni No aplica. Código n/a: NOMBRE_PARTIDA, PROTOCOLO y LINK_CALIDAD deben ser n/a y las fechas y números deben estar vacíos. Código N/C: todas deben ser N/C. Código vacío o "No aplica": siempre inconsistente. Una columna que no está en el archivo no se revisa.',
+        tarjeta: () => htmlTarjetaPartidaCompleta(),
+        detalle: () => htmlDetallePartidaCompleta(),
+        csv: () => csvPartidaCompleta()
     },
     wbs: {
         titulo: 'Consistencia código WBS → actividad',
@@ -1362,6 +1363,7 @@ const htmlSinPar = (r) => r?.sinPar?.length ? `<p class="text-[10px] text-slate-
 function htmlTarjetaConsist(k) {
     if (!aud.gest) return '';
     const d = CONSIST[k], [, r] = d.datos();
+    if (d.tarjeta) return d.tarjeta();
     if (!r || !r.total) return `<p class="mt-2 text-[10px] text-slate-500"><i class="fa-solid fa-circle-info"></i> ${d.titulo}: sin elementos ${d.cuenta} para revisar.</p>${htmlSinPar(r)}`;
     if (!r.inconsistentes) return `<div class="mt-2 p-2 rounded border border-emerald-300 bg-emerald-50 text-xs text-emerald-800">
         <i class="fa-solid fa-circle-check mr-1"></i><b>${d.titulo}: 100 % concordante</b> (${nTxt(r.total)} elem.). La información es consistente.${htmlSinPar(r)}</div>`;
@@ -1379,10 +1381,11 @@ function htmlTarjetaConsist(k) {
         ${htmlSinPar(r)}
     </div>`;
 }
-const htmlTarjetaCorrelacion = () => htmlTarjetaConsist('partida') + htmlTarjetaConsist('protocolo') + htmlTarjetaConsist('plink') + (aud.plantilla.consistencia_wbs ? htmlTarjetaConsist('wbs') : '');
+const htmlTarjetaCorrelacion = () => htmlTarjetaConsist('partida') + htmlTarjetaConsist('protocolo') + htmlTarjetaConsist('pcompleta') + (aud.plantilla.consistencia_wbs ? htmlTarjetaConsist('wbs') : '');
 function htmlAlertaCorrelacion() {
     const k = aud.verCorrelacion;
     if (!CONSIST[k]) return '';
+    if (CONSIST[k].detalle) return CONSIST[k].detalle();
     const d = CONSIST[k], [al, r] = d.datos();
     if (!al.length || !r) return '';
     return `
@@ -1400,7 +1403,79 @@ function htmlAlertaCorrelacion() {
             <div class="overflow-y-auto" style="max-height:15rem">${al.map(a => `<p class="py-1 border-t border-orange-200" style="overflow-wrap:anywhere"><b>${escapeHtml(a.codigo)}</b>${a.nombre ? ` · ${escapeHtml(a.nombre)}${a.otrosNombres ? ` <span class="text-slate-500">(+${a.otrosNombres} nombre${a.otrosNombres > 1 ? 's' : ''} más)</span>` : ''}` : ''}${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}: ${a.nombres.map((x, i) => `<span class="${x.sin || i ? 'text-red-700' : 'text-emerald-700'}">${escapeHtml(x.nombre)} (${x.n})</span>`).join(' · ')}</p>`).join('')}</div>
         </div>`;
 }
+const descargarCsv = (filas, nombre) => {
+    const blob = new Blob(['\ufeff' + filas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `${nombre}_${aud.modelo || 'modelo'}.csv`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+// ---- Partida completa: tarjeta con 3 grupos, detalle y CSV ----
+const GRUPOS_PC = Object.entries(R.PARTIDA_GRUPOS);
+const topFaltas = (faltas, n = 3) => Object.entries(faltas || {}).sort((a, b) => b[1] - a[1]).slice(0, n);
+function htmlFilasGruposPC(r) {
+    return GRUPOS_PC.map(([g, t]) => {
+        const x = r.grupos[g];
+        if (!x.total) return `<tr class="border-t text-slate-400"><td class="pr-4">${t}</td><td class="text-right pr-4">0</td><td colspan="3"></td></tr>`;
+        return `<tr class="border-t"><td class="pr-4">${t}</td><td class="text-right pr-4">${nTxt(x.total)}</td>
+            <td class="text-right pr-4 text-emerald-700">${pctCorr(x.concordantes, x.total)} (${nTxt(x.concordantes)})</td>
+            <td class="text-right pr-4 ${x.inconsistentes ? 'text-red-700 font-semibold' : ''}">${pctCorr(x.inconsistentes, x.total)} (${nTxt(x.inconsistentes)})</td>
+            <td class="text-slate-600">${topFaltas(x.faltas).map(([p, n]) => `${escapeHtml(p)} (${nTxt(n)})`).join(' · ') || '—'}</td></tr>`;
+    }).join('');
+}
+const theadPC = '<thead><tr class="text-slate-500"><th class="text-left pr-4">Grupo</th><th class="text-right pr-4">Elementos</th><th class="text-right pr-4">Concordante</th><th class="text-right pr-4">Inconsistente</th><th class="text-left">Faltas más comunes</th></tr></thead>';
+function htmlTarjetaPartidaCompleta() {
+    const d = CONSIST.pcompleta, [, r] = d.datos();
+    if (!r || !r.total) return `<p class="mt-2 text-[10px] text-slate-500"><i class="fa-solid fa-circle-info"></i> ${d.titulo}: sin elementos para revisar.</p>`;
+    const ok = !r.inconsistentes, abierto = aud.verCorrelacion === 'pcompleta';
+    return `<div class="mt-2 p-2 rounded border ${ok ? 'border-emerald-300 bg-emerald-50' : 'border-orange-300 bg-orange-50'} text-xs">
+        <div class="flex items-start justify-between gap-2">
+            <div class="text-slate-800">
+                <p class="font-semibold ${ok ? 'text-emerald-800' : 'text-orange-800'}"><i class="fa-solid ${ok ? 'fa-circle-check' : 'fa-triangle-exclamation'} mr-1"></i>${d.titulo}</p>
+                <p><b class="text-emerald-700">${pctCorr(r.concordantes, r.total)} concordante</b> (${nTxt(r.concordantes)}) · <b class="${ok ? '' : 'text-red-700'}">${pctCorr(r.inconsistentes, r.total)} inconsistente</b> (${nTxt(r.inconsistentes)}) · elementos × sufijo revisados: ${nTxt(r.total)}</p>
+            </div>
+            ${ok ? '' : `<button onclick="window.audVerCorrelacion(${abierto ? 'false' : "'pcompleta'"})" class="px-2 py-0.5 border rounded bg-white hover:bg-slate-50 whitespace-nowrap">${abierto ? 'Ocultar' : 'Ver detalle'}</button>`}
+        </div>
+        ${htmlBarraCorrelacion(r)}
+        <table class="mt-1 text-[11px]">${theadPC}<tbody>${htmlFilasGruposPC(r)}</tbody></table>
+        <p class="text-[10px] text-slate-500 mt-1">No afecta el %. Cada elemento se cuenta una vez por sufijo revisado (base hasta ${aud.plantilla.sufijos_max || 0}).</p>
+        ${r.sinPar.length ? `<p class="text-[10px] text-slate-500">No se revisan (no están en el archivo): ${[...new Set(r.sinPar)].map(escapeHtml).join(', ')}.</p>` : ''}
+    </div>`;
+}
+function htmlDetallePartidaCompleta() {
+    const d = CONSIST.pcompleta, [al, r] = d.datos();
+    if (!al.length || !r) return '';
+    const fila = (a) => `<p class="py-1 border-t border-orange-200" style="overflow-wrap:anywhere"><b>${escapeHtml(a.codigo)}</b>${a.nombre ? ` · ${escapeHtml(a.nombre)}${a.otrosNombres ? ` <span class="text-slate-500">(+${a.otrosNombres} nombre${a.otrosNombres > 1 ? 's' : ''} más)</span>` : ''}` : ''}${a.sufijo ? ` <span class="text-slate-500">(sufijo _${a.sufijo})</span>` : ''}:
+        <span class="text-red-700">${nTxt(a.malos)} de ${nTxt(a.total)} incompletos</span> · ${a.faltas.map(f => `${escapeHtml(f.texto)} (${nTxt(f.n)})`).join(' · ')}</p>`;
+    const bloques = GRUPOS_PC.map(([g, t]) => {
+        const xs = al.filter(a => a.grupo === g);
+        if (!xs.length) return '';
+        const x = r.grupos[g];
+        return `<div class="mb-3"><p class="font-semibold text-slate-800 mb-1">${t} · ${pctCorr(x.inconsistentes, x.total)} inconsistente (${nTxt(x.inconsistentes)} de ${nTxt(x.total)})</p>
+            <p class="text-[10px] text-slate-600 mb-1">Faltas por parámetro: ${topFaltas(x.faltas, 20).map(([p, n]) => `<b>${escapeHtml(p)}</b> ${nTxt(n)}`).join(' · ')}</p>
+            <div class="overflow-y-auto" style="max-height:15rem">${xs.map(fila).join('')}</div></div>`;
+    }).join('');
+    return `
+        <div id="aud-consist-pcompleta" class="card mb-4 p-4 border border-orange-300 text-xs">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+                <h4 class="font-bold text-sm text-orange-800"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${d.titulo} · ${pctCorr(r.concordantes, r.total)} concordante · ${pctCorr(r.inconsistentes, r.total)} inconsistente</h4>
+                <div class="flex gap-2">
+                    <button onclick="window.audDescargarCorrelacion('pcompleta')" class="px-2 py-1 border rounded bg-white hover:bg-slate-50"><i class="fa-solid fa-file-csv text-emerald-700"></i> Descargar (CSV)</button>
+                    <button onclick="window.audVerCorrelacion(false)" class="px-2 py-1 border rounded bg-white hover:bg-slate-50">Ocultar</button>
+                </div>
+            </div>
+            <p class="text-[10px] text-slate-600 mb-2">Solo es una alerta de llenado: no afecta el %. ${d.regla}</p>
+            ${bloques}
+        </div>`;
+}
+function csvPartidaCompleta() {
+    const [al] = CONSIST.pcompleta.datos();
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const filas = [['Grupo', 'Sufijo', 'Código de partida', 'Nombre de partida', 'Elementos', 'Incompletos', 'Falta', 'Elementos con esa falta'].map(q).join(',')];
+    al.forEach(a => a.faltas.forEach(f => filas.push([R.PARTIDA_GRUPOS[a.grupo], a.sufijo || '', a.codigo, a.nombre, a.total, a.malos, f.texto, f.n].map(q).join(','))));
+    descargarCsv(filas, CONSIST.pcompleta.archivo);
+}
 window.audDescargarCorrelacion = (k = 'partida') => {
+    if (CONSIST[k].csv) return CONSIST[k].csv();
     const d = CONSIST[k], [al] = d.datos();
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const filas = [[d.colA, ...(d.colN ? [d.colN] : []), 'Sufijo', d.colB, 'Elementos', 'Más repetido'].map(q).join(',')];
