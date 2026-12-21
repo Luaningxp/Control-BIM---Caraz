@@ -1130,7 +1130,7 @@ function htmlAuditoriaEnCurso() {
             <label class="flex items-center gap-2 mb-1"><input type="radio" name="aud-sem" ${aud.semanaOpcion !== 'hoy' && fa ? 'checked' : ''} ${fa ? '' : 'disabled'} onchange="window.audCampo('semanaOpcion', 'archivo')"> Semana del archivo: <b>${fa ? `${sem(R.semanaDeFecha(fa))} (${fmtDate(fa)})` : 'sin fecha en el nombre'}</b></label>
             <label class="flex items-center gap-2 mb-2"><input type="radio" name="aud-sem" ${aud.semanaOpcion === 'hoy' || !fa ? 'checked' : ''} onchange="window.audCampo('semanaOpcion', 'hoy')"> Fecha actual: <b>${sem(R.semanaDeFecha(hoy))} (${fmtDate(hoy)})</b></label>
             ${filtraSub() && (aud.gest || aud.cobie) && !(aud.gest || aud.cobie).elementos ? `<p class="text-red-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> El filtro por subcontrata ${nombreSub()} deja 0 elementos: revisa la subcontrata o desmarca el filtro antes de validar.</p>` : ''}
-            ${['partida', 'protocolo'].map(k => { const r = CONSIST[k].datos()[1]; return r?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${CONSIST[k].titulo}: ${pctCorr(r.inconsistentes, r.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion('${k}')" class="underline">Ver detalle</button></p>` : ''; }).join('')}
+            ${['partida', 'protocolo', 'plink'].map(k => { const r = CONSIST[k].datos()[1]; return r?.inconsistentes ? `<p class="text-orange-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> ${CONSIST[k].titulo}: ${pctCorr(r.inconsistentes, r.total)} de elementos inconsistentes (no afecta el %). <button onclick="window.audVerCorrelacion('${k}')" class="underline">Ver detalle</button></p>` : ''; }).join('')}
             ${existe ? `<p class="text-amber-700 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Ya hay un resultado de este modelo y subcontrata en ${sem(semana)} (${fmtHora(existe.auditado_en)}): se reemplazará.</p>` : ''}
             <p class="text-slate-500 mb-3">Al validar se guarda solo el resultado (porcentajes por parámetro, área, bloque y total) y el CSV se borra.</p>
             <button onclick="window.audValidar()" class="px-6 py-3 text-sm bg-sky-600 text-white font-bold rounded-lg shadow-md hover:bg-sky-700 hover:shadow-lg ring-2 ring-sky-600/30 disabled:opacity-50 disabled:cursor-not-allowed" ${aud.gest || aud.cobie ? '' : 'disabled'}><i class="fa-solid fa-check"></i> Validar y guardar resultado</button>
@@ -1328,6 +1328,14 @@ const CONSIST = {
         cuenta: 'con protocolo o link', archivo: 'consistencia_protocolo_link',
         regla: 'Si hay protocolo debe haber link de calidad, y si hay link debe haber protocolo; un mismo protocolo siempre con el mismo link. Sin valor = vacío, n/a o N/C (si faltan los dos, el elemento no se revisa). "No aplica" es un valor incorrecto: siempre inconsistente. La comparación es exacta: mayúsculas, minúsculas y cualquier carácter cuentan (solo se ignoran los espacios al inicio y al final); en verde el link más repetido.'
     },
+    plink: {
+        titulo: 'Consistencia partida → link de calidad',
+        datos: () => [aud.gest?.partidaLink || [], aud.gest?.partidaLinkResumen],
+        par: (x) => `${x.colA} + nombre → ${x.colB}`,
+        colA: 'Código de partida', colB: 'Link de calidad', grupos: 'código(s) de partida con elementos sin link de ACC', thGrupos: 'Códigos sin link',
+        cuenta: 'con código y nombre de partida', archivo: 'consistencia_partida_link',
+        regla: 'Si COD_PARTIDA y NOMBRE_PARTIDA (mismo sufijo) tienen valor, LINK_CALIDAD con ese sufijo debe empezar con https://acc.autodesk. Vacío, n/a, N/C, "No aplica" u otro texto = inconsistente. Si el código o el nombre están vacíos, en n/a o en N/C, el elemento no se revisa ("No aplica" en la partida sí se revisa). No se compara que un mismo código tenga el mismo link.'
+    },
     wbs: {
         titulo: 'Consistencia código WBS → actividad',
         datos: () => [aud.gest?.wbs || [], aud.gest?.wbsResumen],
@@ -1371,7 +1379,7 @@ function htmlTarjetaConsist(k) {
         ${htmlSinPar(r)}
     </div>`;
 }
-const htmlTarjetaCorrelacion = () => htmlTarjetaConsist('partida') + htmlTarjetaConsist('protocolo') + (aud.plantilla.consistencia_wbs ? htmlTarjetaConsist('wbs') : '');
+const htmlTarjetaCorrelacion = () => htmlTarjetaConsist('partida') + htmlTarjetaConsist('protocolo') + htmlTarjetaConsist('plink') + (aud.plantilla.consistencia_wbs ? htmlTarjetaConsist('wbs') : '');
 function htmlAlertaCorrelacion() {
     const k = aud.verCorrelacion;
     if (!CONSIST[k]) return '';

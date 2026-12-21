@@ -532,6 +532,18 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         protocoloResumen.porSufijo.push(r);
         ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { protocoloResumen[k] += r[k]; });
     });
+    // Partida → link de calidad (solo alerta): con COD_PARTIDA_n y NOMBRE_PARTIDA_n con valor, LINK_CALIDAD_n debe ser un enlace de ACC.
+    const partidaLink = [];
+    const partidaLinkResumen = { total: 0, concordantes: 0, inconsistentes: 0, codigos: 0, porSufijo: [], sinPar: [] };
+    colsCod.filter(c => c.sufijo <= cfg.sufijos_max).forEach(c => {
+        const nom = colsNom.find(n => n.sufijo === c.sufijo), link = colsLink.find(n => n.sufijo === c.sufijo);
+        if (!nom) return;
+        if (!link) { partidaLinkResumen.sinPar.push(`${c.col} (falta ${c.sufijo ? `CSII_LINK_CALIDAD_${c.sufijo}` : 'CSII_LINK_CALIDAD'})`); return; }
+        const r = revisarPartidaLink({ cod: c, nom, link }, filas, partidaLink);
+        r.colA = c.col; r.colB = link.col;
+        partidaLinkResumen.porSufijo.push(r);
+        ['total', 'concordantes', 'inconsistentes', 'codigos'].forEach(k => { partidaLinkResumen[k] += r[k]; });
+    });
     // Consistencia código WBS → actividad (solo alerta, apagada por defecto): un código WBS = una sola actividad.
     const wbs = [];
     let wbsResumen = null;
@@ -546,7 +558,7 @@ export function evaluarGestion(csv, { modelo, subcontrata, plantilla, listas, ma
         } else wbsResumen.sinPar.push(...[cW ? null : 'CSII_CODIGO_WBS', cA ? null : 'CSII_ACTIVIDAD'].filter(Boolean).map(x => `${x} (no está en el archivo)`));
     }
     const elementosModelo = cfg.filtrar_subcontrata ? poblacion(csv, { modelo, filtrar: false }).length : filas.length;
-    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen, wbs, wbsResumen };
+    return { elementos: filas.length, elementosModelo, params, areas, pct: promedio(params.filter(x => x.evaluado).map(x => x.pct)), correlacion, correlacionResumen, protocolo, protocoloResumen, partidaLink, partidaLinkResumen, wbs, wbsResumen };
 }
 
 /**
@@ -616,6 +628,44 @@ function revisarProtocolo(par, filas, alertas) {
         const orden = [...g.links.entries()].sort((a, b) => b[1] - a[1]).map(([nombre, n]) => ({ nombre, n }));
         [...g.malos.entries()].sort((a, b) => b[1] - a[1]).forEach(([nombre, n]) => orden.push({ nombre, n, sin: true }));
         alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: clave, nombres: orden });
+    });
+    return r;
+}
+
+/** Enlace de calidad válido: empieza con https://acc.autodesk (misma regla que el parámetro LINK_CALIDAD). */
+export const esLinkAcc = (v) => /^https:\/\/acc\.autodesk/i.test(String(v || '').trim());
+/** Partida con valor (para partida → link): no vacía, ni n/a ni N/C. "No aplica" SÍ cuenta como valor. */
+export const partidaConValor = (v) => { const s = String(v || '').trim(); const t = tipoEspecial(s); return !!s && t !== 'na' && t !== 'nc'; };
+
+/**
+ * Partida → link de calidad (solo alerta, no afecta el %), por sufijo. Se revisan los elementos con
+ * COD_PARTIDA_n y NOMBRE_PARTIDA_n con valor (vacío, n/a y N/C quedan fuera; "No aplica" sí se revisa).
+ * Concordante: LINK_CALIDAD_n empieza con https://acc.autodesk. Inconsistente: cualquier otra cosa
+ * (vacío, n/a, N/C, No aplica u otro texto). No se compara que un mismo código tenga el mismo link.
+ * Agrega a `alertas` los códigos de partida con algún elemento sin link válido.
+ */
+function revisarPartidaLink(par, filas, alertas) {
+    const grupos = new Map();   // código normalizado -> { ok: n, malos: Map(etiqueta -> n) }
+    filas.forEach(f => {
+        const cod = String(f[par.cod.idx] || '').trim(), nom = String(f[par.nom.idx] || '').trim(), ln = String(f[par.link.idx] || '').trim();
+        if (!partidaConValor(cod) || !partidaConValor(nom)) return;
+        const kc = tipoEspecial(cod) === 'noaplica' ? '(No aplica)' : normCodigo(cod);
+        if (!grupos.has(kc)) grupos.set(kc, { ok: 0, malos: new Map() });
+        const g = grupos.get(kc);
+        if (esLinkAcc(ln)) { g.ok++; return; }
+        const t = tipoEspecial(ln);
+        const et = !ln || t === 'na' || t === 'nc' ? '(sin link)' : (t === 'noaplica' ? '(No aplica)' : ln);
+        g.malos.set(et, (g.malos.get(et) || 0) + 1);
+    });
+    const r = { sufijo: par.cod.sufijo, total: 0, concordantes: 0, inconsistentes: 0, codigos: 0 };
+    grupos.forEach((g, kc) => {
+        const malos = [...g.malos.values()].reduce((a, n) => a + n, 0);
+        r.total += g.ok + malos; r.concordantes += g.ok; r.inconsistentes += malos;
+        if (!malos) return;
+        r.codigos++;
+        const nombres = g.ok ? [{ nombre: '(link de ACC)', n: g.ok }] : [];
+        [...g.malos.entries()].sort((a, b) => b[1] - a[1]).forEach(([nombre, n]) => nombres.push({ nombre, n, sin: true }));
+        alertas.push({ sufijo: par.cod.sufijo, col: par.cod.col, codigo: kc, nombres });
     });
     return r;
 }
