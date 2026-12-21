@@ -658,9 +658,10 @@ export function clasificarPartida(cod, val, nombre = corto) {
             const v = val(base);
             if (v == null) return;
             const s = String(v).trim(), tv = tipoEspecial(s);
-            if (t === 'nc') { if (tv !== 'nc') faltas.push(`${nombre(base)}: debe ser N/C`); }
+            const cero = base === 'CSII_COSTO' && /^0+([.,]0+)?$/.test(s);   // número sin llenar en Revit = 0
+            if (t === 'nc') { if (tv !== 'nc' && !cero) faltas.push(`${nombre(base)}: debe ser N/C`); }
             else if (PARTIDA_COMPLETA.texto.includes(base)) { if (tv !== 'na' && tv !== 'nc') faltas.push(`${nombre(base)}: debe ser n/a`); }   // N/C = no definido en la categoría
-            else if (s && tv !== 'nc') faltas.push(`${nombre(base)}: debe estar vacío (tiene ${s.length > 20 ? s.slice(0, 20) + '…' : s})`);   // fecha/número: vacío o no definido (N/C)
+            else if (s && tv !== 'nc' && !cero) faltas.push(`${nombre(base)}: debe estar vacío (tiene ${s.length > 20 ? s.slice(0, 20) + '…' : s})`);   // fecha/número: vacío o no definido (N/C)
         });
         return { grupo: 'otros', caso: t === 'na' ? '(n/a)' : '(N/C)', faltas };
     }
