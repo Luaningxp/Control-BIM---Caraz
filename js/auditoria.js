@@ -758,6 +758,7 @@ function htmlElegirModelo() {
 }
 /** Al cambiar el modelo auditado se reinician los datos que dependen de él. */
 function cambioDeModelo() {
+    Object.keys(escribirDato).forEach(k => delete escribirDato[k]);
     aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; aud.subFiltro = null; aud.addinMarcas = {}; aud.addinHermano = null;
     prepararModelo(); aplicarAddin();
 }
@@ -964,6 +965,50 @@ function aplicarUltimaPlantilla() {
     else { aud.plantilla = R.plantillaCompleta(); aud.plantillaOrigen = 'Por defecto'; }
 }
 
+// Especialidad y descripción: lista con los valores ya usados (resultados + catálogo de modelos) y "Otra (escribir)…".
+const valoresDato = (campo) => {
+    const m = new Map();   // norm -> escritura
+    [...cache.resultados, ...(cache.modelos || [])].forEach(r => { const v = String(r?.[campo] || '').trim(); const k = R.norm(v); if (k && !m.has(k)) m.set(k, v); });
+    return [...m.values()].sort((a, b) => a.localeCompare(b, 'es'));
+};
+const datoExistente = (campo, v) => { const k = R.norm(v); return k ? (valoresDato(campo).find(x => R.norm(x) === k) ?? null) : null; };
+const escribirDato = {};
+function htmlListaDato(campo, titulo, buscador) {
+    const actual = String(aud[campo] || '').trim();
+    const lista = valoresDato(campo);
+    const nueva = actual && !datoExistente(campo, actual);
+    const escribir = escribirDato[campo] || nueva;
+    const opts = [
+        `<option value="" ${!actual && !escribir ? 'selected' : ''}>(elegir)</option>`,
+        ...lista.map(x => `<option value="${escapeHtml(x)}" ${x === actual ? 'selected' : ''}>${escapeHtml(x)}</option>`),
+        `<option value="__otra" ${escribir ? 'selected' : ''}>Otra (escribir)…</option>`
+    ];
+    return `<label class="block">${titulo}
+            ${buscador && lista.length > 10 ? `<input type="search" placeholder="Buscar entre ${lista.length}…" oninput="window.audFiltrarLista('aud-sel-${campo}', this.value)" class="w-full border rounded px-2 py-0.5 mb-0.5 text-[11px]">` : ''}
+            <select id="aud-sel-${campo}" onchange="window.audListaDato('${campo}', this.value)" class="w-full border rounded px-2 py-1">${opts.join('')}</select></label>
+            ${escribir ? `<input id="aud-nuevo-${campo}" value="${escapeHtml(nueva ? actual : '')}" placeholder="Escribe ${titulo.toLowerCase()} nueva" onchange="window.audListaDato('${campo}', this.value, true)" class="w-full border rounded px-2 py-1">` : ''}`;
+}
+window.audListaDato = (campo, v, escrito = false) => {
+    if (v === '__otra') { escribirDato[campo] = true; dibujar(); document.getElementById(`aud-nuevo-${campo}`)?.focus(); return; }
+    const txt = String(v || '').trim();
+    const ex = datoExistente(campo, txt);
+    escribirDato[campo] = escrito && !ex && !!txt;
+    window.audCampo(campo, ex ?? txt);
+};
+window.audFiltrarLista = (id, q) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const k = R.norm(q);
+    let primero = null;
+    [...sel.options].forEach(o => {
+        const ver = !k || !o.value || o.value === '__otra' || R.norm(o.value).includes(k);
+        o.hidden = !ver;
+        if (ver && k && o.value && o.value !== '__otra' && !primero) primero = o;
+    });
+    if (primero && sel.options.length) sel.size = Math.min(8, [...sel.options].filter(o => !o.hidden).length);
+    if (!k) sel.size = 0;
+};
+
 // Subcontratas con auditorías guardadas (para el campo con el que se guarda el resultado).
 const subsHistorial = () => [...new Set(cache.resultados.map(r => (r.subcontrata || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
 // Nombre del historial que coincide (sin distinguir mayúsculas ni espacios), o null.
@@ -1086,9 +1131,8 @@ function htmlAuditoriaEnCurso() {
             <div class="card p-4 text-xs space-y-2">
                 <h4 class="font-bold text-sm text-slate-800">1 · Datos del modelo</h4>
                 ${htmlElegirModelo()}
-                <label class="block">Especialidad<input value="${escapeHtml(aud.especialidad)}" onchange="window.audCampo('especialidad', this.value)" class="w-full border rounded px-2 py-1" list="aud-especialidades"></label>
-                <datalist id="aud-especialidades">${[...new Set(cache.resultados.map(r => r.especialidad).filter(Boolean))].sort().map(e => `<option value="${escapeHtml(e)}">`).join('')}</datalist>
-                <label class="block">Descripción<input value="${escapeHtml(aud.descripcion)}" onchange="window.audCampo('descripcion', this.value)" class="w-full border rounded px-2 py-1"></label>
+                ${htmlListaDato('especialidad', 'Especialidad', false)}
+                ${htmlListaDato('descripcion', 'Descripción', true)}
                 ${htmlSubGuardar()}
                 <div class="pt-1 border-t space-y-1">${htmlSelectorSubcontrata(subs)}</div>
                 <p class="text-[10px] text-slate-500"><b>${aud.archivos.some(a => a.fuente) ? 'Fecha de exportación del .glb' : 'Fecha del archivo'}:</b> ${fa ? `${fmtDate(fa)} → ${sem(R.semanaDeFecha(fa))}` : (aud.archivos.some(a => a.fuente) ? 'el .glb no trae fecha de exportación' : 'el nombre no trae fecha (aammdd)')}</p>
