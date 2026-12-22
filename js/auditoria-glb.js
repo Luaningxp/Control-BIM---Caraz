@@ -100,8 +100,10 @@ function texto(params, col) {
 
 /**
  * Tablas de auditoría a partir de los elementos.
- * @param modeloRespaldo nombre del modelo si el elemento no trae "modelo" (p. ej. nombre del .glb)
- * @returns {{ gestion:{headers,rows}|null, cobie:{headers,rows}|null, elementos:number, excluidos:{[cat]:n} }}
+ * @param modeloRespaldo nombre del .glb sin extensión. Si el .glb trae un solo modelo (o ninguno),
+ *   ese es el nombre del modelo: el campo "modelo" del elemento es el .rvt desde donde se exportó
+ *   (puede ser una copia, p. ej. "… (1)_detached"). Si trae varios (federado) se usan los del vínculo.
+ * @returns {{ gestion:{headers,rows}|null, cobie:{headers,rows}|null, elementos:number, excluidos:{[cat]:n}, modelosOrigen:string[] }}
  */
 export function tablasDesdeElementos({ parametros, elementos }, modeloRespaldo = '') {
     const colsG = parametros.filter(esGestion);
@@ -110,9 +112,11 @@ export function tablasDesdeElementos({ parametros, elementos }, modeloRespaldo =
     const fijas = ['Link Origen', 'ID', 'Categoría', 'Familia', 'Tipo'];
     const excluidos = {};
     const filasG = [], filasC = [];
+    const modelosOrigen = [...new Set(elementos.filter(e => !esNoModelo(e.cat, e.bic)).map(e => String(e.modelo || '').trim()).filter(Boolean))];
+    const unico = modelosOrigen.length <= 1 && modeloRespaldo ? String(modeloRespaldo) : null;
     elementos.forEach(e => {
         if (esNoModelo(e.cat, e.bic)) { excluidos[e.cat || '(sin categoría)'] = (excluidos[e.cat || '(sin categoría)'] || 0) + 1; return; }
-        const base = [String(e.modelo || modeloRespaldo || ''), String(e.id ?? ''), String(e.cat ?? ''), String(e.fam ?? ''), String(e.tipo ?? '')];
+        const base = [unico ?? String(e.modelo || modeloRespaldo || ''), String(e.id ?? ''), String(e.cat ?? ''), String(e.fam ?? ''), String(e.tipo ?? '')];
         if (colsG.length) filasG.push([...base, ...colsG.map(c => texto(e.params, c))]);
         if (colsC.length) filasC.push([...base, ...colsC.map(c => texto(e.params, c))]);
     });
@@ -120,7 +124,8 @@ export function tablasDesdeElementos({ parametros, elementos }, modeloRespaldo =
         gestion: colsG.length ? { headers: [...fijas, ...colsG], rows: filasG } : null,
         cobie: colsC.length ? { headers: [...fijas, ...colsC], rows: filasC } : null,
         elementos: filasG.length || filasC.length,
-        excluidos
+        excluidos,
+        modelosOrigen
     };
 }
 

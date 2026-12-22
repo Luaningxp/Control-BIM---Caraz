@@ -102,7 +102,7 @@ function archivosDesdeGlb(datos, archivo) {
     const nombre = String(archivo || 'modelo.glb');
     const t = GLB.tablasDesdeElementos(datos, nombre.replace(/\.glb$/i, ''));
     const info = GLB.datosExport(datos.extras, nombre);
-    const fuente = { tipo: 'glb', ...info, elementos: t.elementos, excluidos: t.excluidos };
+    const fuente = { tipo: 'glb', ...info, elementos: t.elementos, excluidos: t.excluidos, modelosOrigen: t.modelosOrigen };
     const fecha = GLB.fechaLima(info.fechaExportacion);
     const out = [];
     [['gestion', t.gestion, 'gestión'], ['cobie', t.cobie, 'COBie']].forEach(([tipo, tabla, txt]) => {
@@ -203,7 +203,7 @@ function htmlAvisoGlb() {
     const naranja = pocos || detalleBajo;
     const excl = Object.entries(f.excluidos || {}).map(([c, k]) => `${escapeHtml(c)} ${n(k)}`).join(', ');
     return `<div class="mt-2 p-2 rounded border text-[11px] ${naranja ? 'border-orange-300 bg-orange-50 text-orange-900' : 'border-sky-200 bg-sky-50 text-slate-700'}">
-        <p><i class="fa-solid fa-cube mr-1"></i><b>Desde el modelo 3D</b> ${escapeHtml(f.archivo)} · exportado ${fmtHora(f.fechaExportacion)}${f.versionAddin ? ` · add-in ${escapeHtml(f.versionAddin)}` : ''}${f.vista ? ` · vista <b>${escapeHtml(f.vista)}</b>` : ''}${f.nivelDetalle ? ` · detalle ${escapeHtml(f.nivelDetalle)}` : ''} · ${n(f.elementos)} elementos${excl ? ` (fuera por no ser de modelo: ${excl})` : ''}.</p>
+        <p><i class="fa-solid fa-cube mr-1"></i><b>Desde el modelo 3D</b> ${escapeHtml(f.archivo)}${f.modelosOrigen?.length === 1 && f.modelosOrigen[0] !== String(f.archivo || '').replace(/\.glb$/i, '') ? ` (Revit de origen: ${escapeHtml(f.modelosOrigen[0])})` : ''} · exportado ${fmtHora(f.fechaExportacion)}${f.versionAddin ? ` · add-in ${escapeHtml(f.versionAddin)}` : ''}${f.vista ? ` · vista <b>${escapeHtml(f.vista)}</b>` : ''}${f.nivelDetalle ? ` · detalle ${escapeHtml(f.nivelDetalle)}` : ''} · ${n(f.elementos)} elementos${excl ? ` (fuera por no ser de modelo: ${excl})` : ''}.</p>
         <p class="mt-0.5"><i class="fa-solid fa-${naranja ? 'triangle-exclamation' : 'circle-info'} mr-1"></i>El .glb solo trae lo visible en la vista exportada. Para auditar, <b>exporta desde una vista 3D con todo visible y nivel de detalle Fino</b>.
         ${detalleBajo ? ' Este .glb no se exportó en detalle Fino: pueden faltar armaduras y otros elementos.' : ''}
         ${pocos ? ` Se evalúan ${n(evaluados)} elementos y la última auditoría de este modelo y subcontrata (${sem(ult.semana)}) tuvo ${n(ult.elementos_gestion)}: revisa que la vista tenga todo visible.` : ''}</p>
