@@ -719,17 +719,67 @@ window.audSubirCSV = async (files) => {
 function nuevaAuditoria() {
     return { borradorId: null, archivos: [], modelo: '', subcontrata: '', subFiltro: null, especialidad: '', descripcion: '', plantilla: R.plantillaCompleta(), plantillaOrigen: 'Por defecto',
              manual: null, valorizado: null, observaciones: '', semanaOpcion: 'archivo', sel: null, gest: null, cobie: null, tablaTipo: 'gestion',
-             addin: [], addinMarcas: {}, addinHermano: null };
+             addin: [], addinMarcas: {}, addinHermano: null, juntos: false, nombreJuntos: '' };
 }
 
 const archivo = (tipo) => aud?.archivos.find(a => a.tipo === tipo) || null;
+
+// ---- Archivo con varios modelos (vínculos): auditar uno o todos juntos con un nombre ----
+/** Modelo con el que se filtran las filas: '' = todas (todos los vínculos juntos). */
+const modeloFiltro = () => (aud?.juntos ? '' : aud?.modelo || '');
+/** Nombre por defecto para "todos juntos": el del .glb sin extensión. */
+const nombreJuntosDefecto = () => String(aud?.archivos.find(a => a.fuente)?.fuente?.archivo || '').replace(/\.glb$/i, '').trim();
+/** Elementos del archivo que entran en la auditoría (antes del filtro por subcontrata). */
+function elementosAlcance() {
+    if (aud.juntos) return Math.max(0, ...aud.archivos.map(a => a.csv.rows.length));
+    return aud.modelosN?.get(aud.modelo) || 0;
+}
+/** Texto que deja claro si se audita 1 vínculo o todos juntos ('' si el archivo trae un solo modelo). */
+function textoAlcance() {
+    const n = aud?.modelos?.length || 0;
+    if (n < 2) return '';
+    const e = elementosAlcance().toLocaleString('es-PE');
+    return aud.juntos ? `${n} modelos juntos · ${e} elementos` : `1 de ${n} modelos del archivo · ${e} elementos`;
+}
+function htmlElegirModelo() {
+    if (aud.modelos.length < 2) return `<p><b>Modelo:</b> ${escapeHtml(aud.modelo)}</p>`;
+    const n = (x) => Number(x || 0).toLocaleString('es-PE');
+    const fuera = !aud.juntos;
+    return `<div class="rounded border-2 border-amber-300 bg-amber-50 p-2 space-y-1.5">
+        <p class="font-semibold text-amber-900"><i class="fa-solid fa-layer-group mr-1"></i>Este archivo trae ${aud.modelos.length} modelos (vínculos). ¿Qué quieres auditar?</p>
+        <label class="flex items-start gap-2 cursor-pointer"><input type="radio" name="aud-alcance" class="mt-0.5" ${fuera ? 'checked' : ''} onchange="window.audModoModelo(false)">
+            <span class="flex-1"><b>Un modelo</b> (solo los elementos de ese vínculo)
+            <select ${fuera ? '' : 'disabled'} onchange="window.audCampo('modelo', this.value)" class="w-full border rounded px-2 py-1 mt-0.5 bg-white ${fuera ? '' : 'opacity-50'}">${aud.modelos.map(m => `<option value="${escapeHtml(m)}" ${fuera && m === aud.modelo ? 'selected' : ''}>${escapeHtml(m || '(sin nombre)')} · ${n(aud.modelosN?.get(m))} elementos</option>`).join('')}</select></span></label>
+        <label class="flex items-start gap-2 cursor-pointer"><input type="radio" name="aud-alcance" class="mt-0.5" ${aud.juntos ? 'checked' : ''} onchange="window.audModoModelo(true)">
+            <span class="flex-1"><b>Todos juntos como un solo modelo</b> (${n(Math.max(0, ...aud.archivos.map(a => a.csv.rows.length)))} elementos)
+            <input ${aud.juntos ? '' : 'disabled'} value="${escapeHtml(aud.juntos ? aud.nombreJuntos : (aud.nombreJuntos || nombreJuntosDefecto()))}" placeholder="Escribe el nombre del modelo" onchange="window.audCampo('nombreJuntos', this.value)" class="w-full border rounded px-2 py-1 mt-0.5 bg-white ${aud.juntos ? '' : 'opacity-50'}"></span></label>
+        ${aud.juntos && !aud.nombreJuntos ? '<p class="text-red-700"><i class="fa-solid fa-triangle-exclamation"></i> Escribe el nombre con el que se guardará.</p>' : ''}
+    </div>`;
+}
+/** Al cambiar el modelo auditado se reinician los datos que dependen de él. */
+function cambioDeModelo() {
+    aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; aud.subFiltro = null; aud.addinMarcas = {}; aud.addinHermano = null;
+    prepararModelo(); aplicarAddin();
+}
+window.audModoModelo = (juntos) => {
+    if (!aud || !!aud.juntos === !!juntos) return;
+    aud.juntos = !!juntos;
+    if (aud.juntos) { if (!aud.nombreJuntos) aud.nombreJuntos = nombreJuntosDefecto(); aud.modelo = aud.nombreJuntos; }
+    else aud.modelo = aud.modelos[0] || '';
+    cambioDeModelo();
+    recalcular();
+    dibujar();
+};
 
 /** Modelo común de los CSV, datos del catálogo y plantilla. */
 function prepararModelo() {
     const modelos = new Map();
     aud.archivos.forEach(a => R.modelosDe(a.csv).forEach(([m, n]) => modelos.set(m, Math.max(n, modelos.get(m) || 0))));
     aud.modelos = [...modelos.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
-    if (!aud.modelo || !aud.modelos.includes(aud.modelo)) aud.modelo = aud.modelos[0] || '';
+    aud.modelosN = modelos;
+    if (aud.modelos.length < 2) aud.juntos = false;
+    if (aud.juntos) aud.modelo = aud.nombreJuntos;
+    else if (!aud.modelo || !aud.modelos.includes(aud.modelo)) aud.modelo = aud.modelos[0] || '';
     const subs = subcontratasAud();
     // Subcontrata con la que se guarda: la última auditada del modelo; si no hay, la más frecuente del CSV si ya existe en el historial.
     if (!aud.subcontrata) {
@@ -945,7 +995,7 @@ window.audSubGuardar = (v) => {
 // Subcontratas del CSV (gestión y COBie) del modelo elegido: [[nombre, n]], vacíos al final como ['', n].
 function subcontratasAud() {
     const m = new Map();   // norm -> [nombre, n]
-    aud.archivos.forEach(a => R.subcontratasDe(a.csv, aud.modelo).forEach(([s, n]) => {
+    aud.archivos.forEach(a => R.subcontratasDe(a.csv, modeloFiltro()).forEach(([s, n]) => {
         const k = R.norm(s), prev = m.get(k);
         m.set(k, [prev ? prev[0] : s, Math.max(n, prev ? prev[1] : 0)]);
     }));
@@ -978,7 +1028,7 @@ function recalcular() {
     if (!aud) return;
     const listas = cache.config?.listas || {};
     const g = archivo('gestion'), c = archivo('cobie');
-    const opts = { modelo: aud.modelo, subcontrata: aud.subFiltro || '', plantilla: aud.plantilla, listas };
+    const opts = { modelo: modeloFiltro(), subcontrata: aud.subFiltro || '', plantilla: aud.plantilla, listas };
     aud.gest = g ? R.evaluarGestion(g.csv, opts) : null;
     aud.cobie = c ? R.evaluarCobie(c.csv, opts) : null;
     aud.nc = R.resumenNC(aud.gest, aud.cobie);
@@ -1018,7 +1068,7 @@ function htmlAuditoriaEnCurso() {
         <div class="card p-4 mb-4">
             <div class="flex flex-wrap justify-between gap-2 items-start">
                 <div>
-                    <h4 class="font-bold text-sm text-slate-800">Auditoría en curso · ${escapeHtml(aud.modelo || 'sin modelo')}</h4>
+                    <h4 class="font-bold text-sm text-slate-800">Auditoría en curso · ${escapeHtml(aud.modelo || 'sin modelo')}${textoAlcance() ? ` <span class="ml-1 align-middle px-2 py-0.5 rounded-full text-[10px] font-semibold ${aud.juntos ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-900'}"><i class="fa-solid fa-layer-group"></i> ${escapeHtml(textoAlcance())}</span>` : ''}</h4>
                     <p class="text-[11px] text-slate-500">${aud.archivos.map(a => `<i class="fa-solid ${a.fuente ? 'fa-cube' : 'fa-file-csv'}"></i> ${escapeHtml(a.nombre)} (${a.tipo === 'gestion' ? 'gestión' : 'COBie'}, ${a.csv.rows.length.toLocaleString('es-PE')} elementos)`).join(' · ')}</p>
                 </div>
                 <div class="flex flex-wrap gap-2 text-xs">
@@ -1035,7 +1085,7 @@ function htmlAuditoriaEnCurso() {
         <div class="grid lg:grid-cols-3 gap-4 mb-4">
             <div class="card p-4 text-xs space-y-2">
                 <h4 class="font-bold text-sm text-slate-800">1 · Datos del modelo</h4>
-                ${aud.modelos.length > 1 ? `<label class="block">Modelo (el CSV trae ${aud.modelos.length})<select onchange="window.audCampo('modelo', this.value)" class="w-full border rounded px-2 py-1">${aud.modelos.map(m => `<option ${m === aud.modelo ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select></label>` : `<p><b>Modelo:</b> ${escapeHtml(aud.modelo)}</p>`}
+                ${htmlElegirModelo()}
                 <label class="block">Especialidad<input value="${escapeHtml(aud.especialidad)}" onchange="window.audCampo('especialidad', this.value)" class="w-full border rounded px-2 py-1" list="aud-especialidades"></label>
                 <datalist id="aud-especialidades">${[...new Set(cache.resultados.map(r => r.especialidad).filter(Boolean))].sort().map(e => `<option value="${escapeHtml(e)}">`).join('')}</datalist>
                 <label class="block">Descripción<input value="${escapeHtml(aud.descripcion)}" onchange="window.audCampo('descripcion', this.value)" class="w-full border rounded px-2 py-1"></label>
@@ -1636,7 +1686,8 @@ window.audActualizarPlantilla = async (id) => {
 window.audCampo = (k, v) => {
     if (k === 'valorizado') aud.valorizado = v === '' ? null : Math.max(0, Math.min(100, Number(v))) / 100;
     else aud[k] = v;
-    if (k === 'modelo') { aud.especialidad = ''; aud.descripcion = ''; aud.manual = null; aud.subcontrata = ''; aud.subFiltro = null; aud.addinMarcas = {}; aud.addinHermano = null; prepararModelo(); aplicarAddin(); }
+    if (k === 'nombreJuntos') { aud.nombreJuntos = R.codigoModelo(v); aud.modelo = aud.nombreJuntos; }
+    if (k === 'modelo' || k === 'nombreJuntos') cambioDeModelo();
     if (k === 'subcontrata') {
         // Mismo nombre que uno del historial con otra escritura → se usa el del historial (evita duplicados).
         aud.subcontrata = subHistorial(v) ?? String(v || '').trim();
@@ -1647,7 +1698,7 @@ window.audCampo = (k, v) => {
         completarDatosModelo(); if (!aud.plantillaTocada) aplicarUltimaPlantilla();
     }
     if (k === 'semanaOpcion' && !aud.addin?.length && (aud.addinHermano || !Object.keys(aud.addinMarcas || {}).length)) { aud.addinMarcas = {}; copiarAddinHermano(); }
-    if (['modelo', 'subcontrata', 'subFiltro'].includes(k)) recalcular();
+    if (['modelo', 'nombreJuntos', 'subcontrata', 'subFiltro'].includes(k)) recalcular();
     dibujar();
 };
 
@@ -1665,7 +1716,7 @@ window.audManual = (id, v) => {
 window.audDescargarFallas = () => {
     if (!aud.sel) return;
     const listas = cache.config?.listas || {};
-    const opts = { modelo: aud.modelo, subcontrata: aud.subFiltro || '', plantilla: aud.plantilla, listas, maxFallas: Infinity };
+    const opts = { modelo: modeloFiltro(), subcontrata: aud.subFiltro || '', plantilla: aud.plantilla, listas, maxFallas: Infinity };
     const ev = aud.sel.tipo === 'cobie' ? R.evaluarCobie(archivo('cobie').csv, opts) : R.evaluarGestion(archivo('gestion').csv, opts);
     const p = ev.params.find(x => x.col === aud.sel.col);
     if (!p) return;
@@ -1690,7 +1741,8 @@ async function guardarBorrador(silencioso = false) {
         archivos: aud.archivos.map(a => a.nombre), especialidad: aud.especialidad, descripcion: aud.descripcion, plantilla: aud.plantilla,
         plantillaOrigen: aud.plantillaOrigen, plantillaTocada: !!aud.plantillaTocada, manual: aud.manual, manualTocado: !!aud.manualTocado, manualOrigen: aud.manualOrigen,
         valorizado: aud.valorizado, observaciones: aud.observaciones, semanaOpcion: aud.semanaOpcion, subFiltro: aud.subFiltro ?? '',
-        addin: aud.addin || [], addinMarcas: aud.addinMarcas || {}, addinHermano: aud.addinHermano || null
+        addin: aud.addin || [], addinMarcas: aud.addinMarcas || {}, addinHermano: aud.addinHermano || null,
+        juntos: !!aud.juntos, nombreJuntos: aud.nombreJuntos || ''
     };
     const fila = { modelo: aud.modelo, subcontrata: aud.subcontrata, archivos, estado, actualizado_en: new Date().toISOString() };
     let res;
@@ -1729,7 +1781,8 @@ window.audContinuar = async (id) => {
         Object.assign(a, { modelo: data.modelo || '', subcontrata: data.subcontrata || '', especialidad: e.especialidad || '', descripcion: e.descripcion || '',
             plantilla: R.plantillaCompleta(e.plantilla), plantillaOrigen: e.plantillaOrigen || 'Por defecto', plantillaTocada: e.plantillaTocada ?? true,
             manual: e.manual ?? null, manualTocado: !!e.manualTocado, manualOrigen: e.manualOrigen || '', valorizado: e.valorizado ?? null, observaciones: e.observaciones || '', semanaOpcion: e.semanaOpcion || 'archivo',
-            subFiltro: e.subFiltro ?? data.subcontrata ?? null, addin: e.addin || [], addinMarcas: e.addinMarcas || {}, addinHermano: e.addinHermano || null });
+            subFiltro: e.subFiltro ?? data.subcontrata ?? null, addin: e.addin || [], addinMarcas: e.addinMarcas || {}, addinHermano: e.addinHermano || null,
+            juntos: !!e.juntos, nombreJuntos: e.nombreJuntos || '' });
         aud = a;
         prepararModelo();
         recalcular();
@@ -1755,7 +1808,7 @@ window.audValidar = async () => {
     const { fecha, semana } = semanaElegida();
     const sub = (aud.subcontrata || '').trim();
     const existe = cache.resultados.find(r => r.semana === semana && r.modelo === aud.modelo && r.subcontrata === sub);
-    if (!confirm(`Guardar el resultado de ${aud.modelo}${sub ? ' · ' + sub : ''} en ${sem(semana)}?${existe ? '\nReemplaza el resultado que ya existe en esa semana.' : ''}\n${aud.archivos.some(a => a.fuente) ? 'La tabla del .glb' : 'El CSV'} se borrará.`)) return;
+    if (!confirm(`Guardar el resultado de ${aud.modelo}${sub ? ' · ' + sub : ''} en ${sem(semana)}?${textoAlcance() ? `\nSe audita: ${textoAlcance()}${aud.juntos ? '' : ' (los otros vínculos NO entran)'}.` : ''}${existe ? '\nReemplaza el resultado que ya existe en esa semana.' : ''}\n${aud.archivos.some(a => a.fuente) ? 'La tabla del .glb' : 'El CSV'} se borrará.`)) return;
     ocupado = true;
     try {
         const base = R.armarResultado({ gest: aud.gest, cobie: aud.cobie, manual: valoresManuales(), pesos: cache.config?.pesos || {} });
