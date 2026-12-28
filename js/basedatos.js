@@ -42,7 +42,8 @@ export const MIGRACIONES = [
     { numero: 30, nombre: '030_matriz_restricciones',          titulo: 'Importar matriz de restricciones (clave Clasificación + N° en la actividad)' },
     { numero: 31, nombre: '031_coordinador_permisos_maximos',  titulo: 'Coordinador con permisos máximos (contraseñas y CDE Archived)' },
     { numero: 32, nombre: '032_bloqueo_visitante_tablas_nuevas', titulo: 'Candado de visitante en las tablas nuevas' },
-    { numero: 33, nombre: '033_notas_personales',              titulo: 'Notas personales (botón flotante Notas)' }
+    { numero: 33, nombre: '033_notas_personales',              titulo: 'Notas personales (botón flotante Notas)' },
+    { numero: 34, nombre: '034_feriado_canjes',                titulo: 'Roster: mover un feriado a otra fecha para una persona (canje)' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno

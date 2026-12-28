@@ -48,6 +48,7 @@ detecta cuáles de los scripts 001-009 ya estaban aplicados y los deja registrad
 | 031 | `031_coordinador_permisos_maximos.sql` | el coordinador cambia contraseñas (también la del BIM Manager) y pasa contenedores del CDE a Archived, igual que el admin |
 | 032 | `032_bloqueo_visitante_tablas_nuevas.sql` | candado de visitante en las tablas creadas después del 020 (Revizto, visor, N/C); re-ejecutar si se crea otra tabla |
 | 033 | `033_notas_personales.sql` | botón flotante Notas: notas personales tipo check (cada usuario ve solo las suyas, ni el admin ve las de otros); guardan el ID de la actividad creada o a la que se llevó la nota |
+| 034 | `034_feriado_canjes.sql` | Roster: mover un feriado a otra fecha para una persona (ese día queda T y la nueva fecha FE); solo admin |
 
 **Ojo:** algunos scripts redefinen funciones de otros anteriores (línea base: 018, 026; Manpower: 001, 004, 005, 006;
 PPC: 002, 004, 009, 015; huellas: 010, 015; cierre y espera: 004, 009, 017). Si vuelves a ejecutar uno viejo, después vuelve a ejecutar los posteriores.

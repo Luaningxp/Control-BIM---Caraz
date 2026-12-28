@@ -39,6 +39,7 @@ export const state = {
     subcontratasCache: [],
     trabajosExtraCache: [],
     descansosMedicosCache: [],
+    feriadoCanjesCache: [],  // Feriado movido a otra fecha para una persona (sql/034)
     currentTab: 'dashboard',
     cdeTargetId: null,
     dragId: null,
@@ -267,20 +268,23 @@ export async function fetchEspecialidades() {
 
 export async function fetchRoster() {
     if (state._loaded.roster) return true;
-    const [de, fe, te, dm] = await Promise.all([
+    const [de, fe, te, dm, fc] = await Promise.all([
         supabaseClient.from('descansos').select('*'),
         supabaseClient.from('feriados').select('*'),
         supabaseClient.from('trabajos_extra').select('*'),
-        supabaseClient.from('descansos_medicos').select('*')
+        supabaseClient.from('descansos_medicos').select('*'),
+        supabaseClient.from('feriado_canjes').select('*')
     ]);
     if (de.error) console.error('fetchRoster descansos:', de.error);
     if (fe.error) console.error('fetchRoster feriados:', fe.error);
     if (te.error) console.error('fetchRoster trabajos_extra:', te.error);
     if (dm.error) console.error('fetchRoster descansos_medicos:', dm.error);
+    if (fc.error) console.error('fetchRoster feriado_canjes (¿falta ejecutar sql/034?):', fc.error);
     state.descansosCache = de.data || [];
     state.feriadosCache = fe.data || [];
     state.trabajosExtraCache = te.data || [];
     state.descansosMedicosCache = dm.data || [];
+    state.feriadoCanjesCache = fc.data || [];
     state._loaded.roster = true;
     return true;
 }
@@ -337,7 +341,7 @@ export async function fetchVista(tab) {
 // ------------------------------------------------------------------
 export async function fetchAll() {
     try {
-            const [t, g, p, pd, pv, m, ar, pl, ap, ca, tc, sn, de, fe, te, sub, dm, rp, esp] = await Promise.all([
+            const [t, g, p, pd, pv, m, ar, pl, ap, ca, tc, sn, de, fe, te, sub, dm, rp, esp, fc] = await Promise.all([
             supabaseClient.from('pendientes_bim').select('*').order('id', { ascending: false }),
             supabaseClient.from('grupos_bim').select('*').order('nombre'),
             supabaseClient.from('perfiles').select('*').order('email'),
@@ -357,6 +361,7 @@ export async function fetchAll() {
             supabaseClient.from('descansos_medicos').select('*'),
             supabaseClient.from('reprogramaciones_bim').select('*').order('created_at', { ascending: false }),
             supabaseClient.from('especialidades').select('*').order('orden').order('nombre'),
+            supabaseClient.from('feriado_canjes').select('*'),
             fetchSemanasDashboard(),
             fetchParametros(),
             fetchBloqueos()
@@ -389,6 +394,8 @@ export async function fetchAll() {
         state.descansosCache = de.data || [];
         state.feriadosCache = fe.data || [];
         state.descansosMedicosCache = dm.data || [];
+        state.feriadoCanjesCache = fc?.data || [];
+        if (fc?.error) console.error('Error feriado_canjes (¿falta ejecutar sql/034?):', fc.error);
         state.subcontratasCache = sub.data || [];
         state.trabajosExtraCache = te.data || [];
         setEspecialidades(esp);

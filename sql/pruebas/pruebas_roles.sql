@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026; 54-56: sql/031; 57-59: sql/033)
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026; 54-56: sql/031; 57-59: sql/033; 60: sql/034)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -395,7 +395,13 @@ begin
                 (59, 'Modificar o marcar la nota personal de otro usuario',
                  $q$insert into public.notas_personales (user_id, texto) values ({OTRO}, 'ZZ PRUEBA DE ROL')$q$,
                  $q$update public.notas_personales set texto = 'ZZ CAMBIADA', hecha = true where user_id = {OTRO}$q$,
-                 $q$select exists (select 1 from public.notas_personales where user_id = {OTRO} and texto = 'ZZ CAMBIADA')$q$, 'NNNNN')
+                 $q$select exists (select 1 from public.notas_personales where user_id = {OTRO} and texto = 'ZZ CAMBIADA')$q$, 'NNNNN'),
+                -- 60: sql/034_feriado_canjes.sql
+                (60, 'Mover un feriado a otra fecha para una persona (Roster)',
+                 $q$insert into public.feriados (fecha, nombre) values (date '2034-07-28', 'ZZ PRUEBA DE ROL')$q$,
+                 $q$insert into public.feriado_canjes (feriado_id, usuario_id, fecha_nueva)
+                    values ((select id from public.feriados where nombre = 'ZZ PRUEBA DE ROL'), {OTRO}, date '2034-07-31')$q$,
+                 $q$select exists (select 1 from public.feriado_canjes where fecha_nueva = date '2034-07-31')$q$, 'SSNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..5 loop

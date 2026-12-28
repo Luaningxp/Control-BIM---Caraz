@@ -28,8 +28,45 @@ function estaEnDescanso(usuarioId, fechaStr) {
     );
 }
 
-function esFeriado(fechaStr) {
-    return (state.feriadosCache || []).some(f => f.fecha === fechaStr);
+function feriadoGlobal(fechaStr) {
+    return (state.feriadosCache || []).find(f => f.fecha === fechaStr) || null;
+}
+
+// Canje de feriado (sql/034): para una persona, el feriado se mueve a otra fecha.
+function canjeDelFeriado(usuarioId, feriadoId) {
+    return (state.feriadoCanjesCache || []).find(c => c.usuario_id === usuarioId && c.feriado_id === feriadoId) || null;
+}
+function canjeEnFechaNueva(usuarioId, fechaStr) {
+    return (state.feriadoCanjesCache || []).find(c => c.usuario_id === usuarioId && c.fecha_nueva === fechaStr) || null;
+}
+
+/**
+ * Feriado que vale para esa persona en esa fecha:
+ *  - el feriado del equipo, salvo que esta persona lo haya movido (canje);
+ *  - o el feriado que esta persona movió a esta fecha.
+ * Devuelve { feriado, canje } o null.
+ */
+function feriadoDePersona(usuarioId, fechaStr) {
+    const movido = canjeEnFechaNueva(usuarioId, fechaStr);
+    if (movido) {
+        const fer = (state.feriadosCache || []).find(f => f.id === movido.feriado_id);
+        if (fer) return { feriado: fer, canje: movido };
+    }
+    const fer = feriadoGlobal(fechaStr);
+    if (fer && !canjeDelFeriado(usuarioId, fer.id)) return { feriado: fer, canje: null };
+    return null;
+}
+
+/** Canje cuyo feriado original cae en esta fecha (ese día la persona trabaja: T). */
+function canjeDesdeFecha(usuarioId, fechaStr) {
+    const fer = feriadoGlobal(fechaStr);
+    return fer ? canjeDelFeriado(usuarioId, fer.id) : null;
+}
+
+function fechaCorta(fechaStr) {
+    if (!fechaStr) return '';
+    const [y, m, d] = fechaStr.split('-');
+    return `${d}/${m}/${y}`;
 }
 
 function esTrabajoExtra(usuarioId, fechaStr) {
@@ -49,7 +86,7 @@ function clasificarDia(usuarioId, fechaStr) {
     if (esTrabajoExtra(usuarioId, fechaStr)) return 'TE';
     if (esDescansoMedico(usuarioId, fechaStr)) return 'DM';
     if (estaEnDescanso(usuarioId, fechaStr)) return 'DE';
-    if (esFeriado(fechaStr)) return 'FE';
+    if (feriadoDePersona(usuarioId, fechaStr)) return 'FE';
     if (esDomingo) return 'DO';
     return 'T';
 }
@@ -174,13 +211,18 @@ export function renderRoster(container) {
                                         const d = (state.descansosCache || []).find(x => x.usuario_id === u.id && f >= x.fecha_inicio && f <= x.fecha_fin);
                                         if (d) titulo += ` · ${d.motivo || 'sin motivo'} (${d.fecha_inicio} → ${d.fecha_fin})`;
                                     } else if (tipo === 'FE') {
-                                        const fer = (state.feriadosCache || []).find(x => x.fecha === f);
-                                        if (fer) titulo += ` · ${fer.nombre}`;
+                                        const fp = feriadoDePersona(u.id, f);
+                                        if (fp?.canje) titulo = `Feriado canjeado · ${fp.feriado.nombre} (original ${fechaCorta(fp.feriado.fecha)})`;
+                                        else if (fp) titulo += ` · ${fp.feriado.nombre}`;
                                     } else if (tipo === 'TE') {
                                         const te = (state.trabajosExtraCache || []).find(x => x.usuario_id === u.id && x.fecha === f);
                                         if (te) titulo += ` · ${te.motivo || 'sin motivo'}`;
                                     }
-                                    const clickHandler = esAdmin ? `onclick="window.rosterCellClick('${u.id}', '${f}', '${tipo}')"` : '';
+                                    if (tipo !== 'FE') {
+                                        const cd = canjeDesdeFecha(u.id, f);
+                                        if (cd) titulo += ` · Feriado ${feriadoGlobal(f).nombre} canjeado al ${fechaCorta(cd.fecha_nueva)}`;
+                                    }
+                                    const clickHandler = esAdmin ? `onclick="window.rosterCellClick('${u.id}', '${f}', '${tipo}', event)"` : '';
                                     return `<td class="p-0.5 text-center ${esHoy ? 'bg-sky-100 dark:bg-sky-900/30' : ''}" style="width: 34px; min-width: 34px;" ${clickHandler}>
                                         <div class="w-full py-1 rounded text-[10px] font-bold ${est.clase} ${esHoy ? 'ring-2 ring-sky-500 ring-inset' : ''} ${esAdmin ? 'cursor-pointer hover:opacity-80' : ''}" title="${escapeHtml(titulo)}">${est.letra}</div>
                                     </td>`;
@@ -279,28 +321,241 @@ window.rosterToday = function() {
     window.renderView();
 };
 
-window.rosterCellClick = function(usuarioId, fecha, tipo) {
+// --- MENÚ AL HACER CLIC EN UN DÍA ---
+// Muestra qué hay ese día (editar / eliminar) y qué se puede agregar.
+const DIAS_LARGOS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+function fechaLegible(fechaStr) {
+    const d = new Date(fechaStr + 'T00:00:00');
+    return `${DIAS_LARGOS[d.getDay()]} ${d.getDate()} ${MESES_CORTOS[d.getMonth()]}`;
+}
+function rangoLegible(ini, fin) {
+    if (ini === fin) return fechaLegible(ini);
+    const a = new Date(ini + 'T00:00:00'), b = new Date(fin + 'T00:00:00');
+    const mismoMes = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+    return mismoMes
+        ? `${a.getDate()}–${b.getDate()} ${MESES_CORTOS[b.getMonth()]}`
+        : `${a.getDate()} ${MESES_CORTOS[a.getMonth()]} – ${b.getDate()} ${MESES_CORTOS[b.getMonth()]}`;
+}
+
+let menuAcciones = [];
+
+window.cerrarMenuRoster = function() {
+    const m = document.getElementById('roster-menu');
+    if (m) m.remove();
+    menuAcciones = [];
+    document.removeEventListener('mousedown', clicFueraMenu, true);
+    document.removeEventListener('keydown', escMenu, true);
+    window.removeEventListener('resize', window.cerrarMenuRoster);
+    document.getElementById('roster-scroll')?.removeEventListener('scroll', window.cerrarMenuRoster);
+};
+function clicFueraMenu(e) {
+    const m = document.getElementById('roster-menu');
+    if (m && !m.contains(e.target)) window.cerrarMenuRoster();
+}
+function escMenu(e) {
+    if (e.key === 'Escape' && document.getElementById('roster-menu')) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.cerrarMenuRoster();
+    }
+}
+window.rosterMenuAccion = function(i) {
+    const fn = menuAcciones[i];
+    window.cerrarMenuRoster();
+    if (fn) fn();
+};
+
+async function eliminarRegistro(tabla, id, titulo, mensaje, aviso) {
+    const ok = await confirmDelete({ title: titulo, message: mensaje });
+    if (!ok) return;
+    const { error } = await supabaseClient.from(tabla).delete().eq('id', id);
+    if (error) { toast(mensajeError(error)); return; }
+    await fetchAll(); window.renderView(); toast(aviso);
+}
+
+function accionesDelDia(usuarioId, fecha, tipo) {
+    const secciones = [];   // [{ titulo, items: [{ icono, color, texto, fn, peligro }] }]
+    const hay = [];
+    const agregar = [];
+
+    const te = (state.trabajosExtraCache || []).find(x => x.usuario_id === usuarioId && x.fecha === fecha);
+    const dm = (state.descansosMedicosCache || []).find(x => x.usuario_id === usuarioId && fecha >= x.fecha_inicio && fecha <= x.fecha_fin);
+    const de = (state.descansosCache || []).find(x => x.usuario_id === usuarioId && fecha >= x.fecha_inicio && fecha <= x.fecha_fin);
+    const ferPersona = feriadoDePersona(usuarioId, fecha);        // feriado que vale para esta persona
+    const ferEquipo = feriadoGlobal(fecha);                       // feriado del equipo en esta fecha
+    const canjeOrigen = canjeDesdeFecha(usuarioId, fecha);        // esta persona movió el feriado de hoy
+    const canjeDestino = ferPersona?.canje || null;               // esta persona recibió aquí un feriado movido
+
+    if (te) {
+        hay.push({ icono: 'fa-briefcase', color: 'text-teal-600', texto: `Editar trabajo extra${te.motivo ? ' · ' + te.motivo : ''}`, fn: () => window.openTrabajoExtraModal(te.id) });
+        hay.push({ icono: 'fa-trash', color: 'text-red-600', peligro: true, texto: 'Eliminar trabajo extra',
+            fn: () => eliminarRegistro('trabajos_extra', te.id, 'Eliminar trabajo extra', 'Se eliminará este trabajo extra. Ese día volverá a su clasificación automática.', 'Trabajo extra eliminado') });
+    }
+    if (dm) {
+        hay.push({ icono: 'fa-notes-medical', color: 'text-orange-500', texto: `Editar descanso médico (${rangoLegible(dm.fecha_inicio, dm.fecha_fin)})`, fn: () => window.openDescansoMedicoModal(dm.id) });
+        hay.push({ icono: 'fa-trash', color: 'text-red-600', peligro: true, texto: 'Eliminar descanso médico',
+            fn: () => eliminarRegistro('descansos_medicos', dm.id, 'Eliminar descanso médico', `Se eliminará el descanso médico del ${rangoLegible(dm.fecha_inicio, dm.fecha_fin)}. Los días volverán a su clasificación automática.`, 'Descanso médico eliminado') });
+    }
+    if (de) {
+        hay.push({ icono: 'fa-umbrella-beach', color: 'text-red-500', texto: `Editar descanso (${rangoLegible(de.fecha_inicio, de.fecha_fin)})`, fn: () => window.openDescansoModal(de.id) });
+        hay.push({ icono: 'fa-trash', color: 'text-red-600', peligro: true, texto: 'Eliminar descanso',
+            fn: () => eliminarRegistro('descansos', de.id, 'Eliminar descanso', `Se eliminará el descanso del ${rangoLegible(de.fecha_inicio, de.fecha_fin)}. Los días volverán a su clasificación automática.`, 'Descanso eliminado') });
+    }
+    if (canjeDestino) {
+        hay.push({ icono: 'fa-right-left', color: 'text-amber-500', texto: `Editar canje (${ferPersona.feriado.nombre}, original ${fechaCorta(ferPersona.feriado.fecha)})`, fn: () => window.openCanjeModal(ferPersona.feriado.id, usuarioId) });
+        hay.push({ icono: 'fa-rotate-left', color: 'text-red-600', peligro: true, texto: 'Quitar canje', fn: () => quitarCanje(canjeDestino) });
+    }
+    if (canjeOrigen) {
+        hay.push({ icono: 'fa-right-left', color: 'text-amber-500', texto: `Editar canje (feriado movido al ${fechaCorta(canjeOrigen.fecha_nueva)})`, fn: () => window.openCanjeModal(ferEquipo.id, usuarioId) });
+        hay.push({ icono: 'fa-rotate-left', color: 'text-red-600', peligro: true, texto: 'Quitar canje', fn: () => quitarCanje(canjeOrigen) });
+    }
+    if (ferEquipo) {
+        hay.push({ icono: 'fa-star', color: 'text-amber-500', texto: `Editar feriado del equipo · ${ferEquipo.nombre}`, fn: () => window.openFeriadoModal(ferEquipo.id) });
+        hay.push({ icono: 'fa-trash', color: 'text-red-600', peligro: true, texto: 'Eliminar feriado (para todo el equipo)',
+            fn: () => eliminarRegistro('feriados', ferEquipo.id, 'Eliminar feriado',
+                `Se eliminará el feriado "${ferEquipo.nombre}" para todo el equipo` +
+                ((state.feriadoCanjesCache || []).some(c => c.feriado_id === ferEquipo.id) ? ', junto con sus canjes.' : '.'),
+                'Feriado eliminado') });
+    }
+
+    // Agregar
+    if (ferPersona && !ferPersona.canje && !te) {
+        agregar.push({ icono: 'fa-right-left', color: 'text-amber-500', texto: 'Mover feriado a otra fecha (solo esta persona)', fn: () => window.openCanjeModal(ferPersona.feriado.id, usuarioId) });
+    }
+    if (ferPersona && !te) {
+        agregar.push({ icono: 'fa-briefcase', color: 'text-teal-600', texto: 'Trabajó el feriado (TE)',
+            fn: () => window.openTrabajoExtraModal(null, usuarioId, fecha, `Trabajó feriado: ${ferPersona.feriado.nombre}`) });
+    }
+    if (!de) agregar.push({ icono: 'fa-umbrella-beach', color: 'text-red-500', texto: 'Descanso', fn: () => window.openDescansoModal(null, fecha, usuarioId) });
+    if (!dm) agregar.push({ icono: 'fa-notes-medical', color: 'text-orange-500', texto: 'Descanso médico', fn: () => window.openDescansoMedicoModal(null, fecha, usuarioId) });
+    // Trabajo extra: solo en días que no son laborables (en T no cambia nada). En FE se ofrece "Trabajó el feriado".
+    if (!te && (tipo === 'DO' || tipo === 'DE' || tipo === 'DM')) {
+        agregar.push({ icono: 'fa-briefcase', color: 'text-teal-600', texto: 'Trabajo extra', fn: () => window.openTrabajoExtraModal(null, usuarioId, fecha) });
+    }
+    if (!ferEquipo) agregar.push({ icono: 'fa-star', color: 'text-amber-500', texto: 'Feriado (para todo el equipo)', fn: () => window.openFeriadoModal(null, fecha) });
+
+    if (hay.length) secciones.push({ titulo: 'Este día', items: hay });
+    if (agregar.length) secciones.push({ titulo: hay.length ? 'Agregar' : 'Registrar', items: agregar });
+    return secciones;
+}
+
+window.rosterCellClick = function(usuarioId, fecha, tipo, ev) {
     if (!puedeEditarRoster()) return;
-    
-    if (tipo === 'DE') {
-        const d = (state.descansosCache || []).find(x => x.usuario_id === usuarioId && fecha >= x.fecha_inicio && fecha <= x.fecha_fin);
-        if (d) { window.openDescansoModal(d.id); return; }
+    window.cerrarMenuRoster();
+    const persona = state.perfilesCache.find(p => p.id === usuarioId);
+    const secciones = accionesDelDia(usuarioId, fecha, tipo);
+    menuAcciones = [];
+    const html = secciones.map(sec => `
+        <div class="px-3 pt-2 pb-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">${sec.titulo}</div>
+        ${sec.items.map(it => {
+            const i = menuAcciones.push(it.fn) - 1;
+            return `<button type="button" onclick="window.rosterMenuAccion(${i})" class="w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-700 ${it.peligro ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-slate-200'}">
+                <i class="fa-solid ${it.icono} w-4 text-center ${it.color}"></i><span>${escapeHtml(it.texto)}</span></button>`;
+        }).join('')}`).join('<div class="border-t border-slate-100 dark:border-slate-700 my-1"></div>');
+
+    const menu = document.createElement('div');
+    menu.id = 'roster-menu';
+    menu.setAttribute('role', 'menu');
+    menu.className = 'fixed z-50 w-72 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl pb-1';
+    menu.innerHTML = `
+        <div class="px-3 py-2 border-b border-slate-100 dark:border-slate-700">
+            <div class="font-semibold text-xs text-slate-800 dark:text-white truncate">${escapeHtml(persona ? nombreFormateado(persona) : '')}</div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400">${fechaLegible(fecha)} · ${ESTILO_DIA[tipo]?.label || ''}</div>
+        </div>${html}`;
+    document.body.appendChild(menu);
+
+    // Junto a la celda, sin salirse de la pantalla
+    const celda = ev?.currentTarget || ev?.target;
+    const r = celda?.getBoundingClientRect?.() || { left: 100, right: 100, top: 100, bottom: 100 };
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    let left = r.right + 4;
+    if (left + w > window.innerWidth - 8) left = Math.max(8, r.left - w - 4);
+    let top = r.top;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+
+    setTimeout(() => {
+        document.addEventListener('mousedown', clicFueraMenu, true);
+        document.addEventListener('keydown', escMenu, true);
+        window.addEventListener('resize', window.cerrarMenuRoster);
+        document.getElementById('roster-scroll')?.addEventListener('scroll', window.cerrarMenuRoster);
+    }, 0);
+};
+
+// --- CANJE DE FERIADO (sql/034) ---
+async function quitarCanje(canje) {
+    const fer = (state.feriadosCache || []).find(f => f.id === canje.feriado_id);
+    const persona = state.perfilesCache.find(p => p.id === canje.usuario_id);
+    const ok = await confirmDelete({
+        title: 'Quitar canje',
+        message: `${persona ? nombreFormateado(persona) : 'Esta persona'} volverá a tener el feriado "${fer?.nombre || ''}" el ${fechaCorta(fer?.fecha)} y el ${fechaCorta(canje.fecha_nueva)} volverá a su clasificación automática.`
+    });
+    if (!ok) return;
+    const { error } = await supabaseClient.from('feriado_canjes').delete().eq('id', canje.id);
+    if (error) { toast(mensajeError(error)); return; }
+    await fetchAll(); window.renderView(); toast('Canje quitado');
+}
+
+window.openCanjeModal = function(feriadoId, usuarioId) {
+    if (!puedeEditarRoster()) return;
+    asegurarModales();
+    const fer = (state.feriadosCache || []).find(f => f.id === feriadoId);
+    if (!fer) return;
+    const persona = state.perfilesCache.find(p => p.id === usuarioId);
+    const canje = canjeDelFeriado(usuarioId, feriadoId);
+    document.getElementById('canje-title').innerText = canje ? 'Editar canje de feriado' : 'Mover feriado a otra fecha';
+    document.getElementById('canje-feriado-id').value = fer.id;
+    document.getElementById('canje-usuario-id').value = usuarioId;
+    document.getElementById('canje-id').value = canje?.id || '';
+    document.getElementById('canje-persona').innerText = persona ? nombreFormateado(persona) : '';
+    document.getElementById('canje-feriado').innerText = `${fer.nombre} · ${fechaLegible(fer.fecha)} ${fer.fecha.slice(0, 4)}`;
+    document.getElementById('canje-fecha').value = canje?.fecha_nueva || '';
+    document.getElementById('canje-btn-quitar').classList.toggle('hidden', !canje);
+    document.getElementById('modal-canje').classList.remove('hidden');
+    document.getElementById('modal-canje').classList.add('flex');
+};
+window.closeCanjeModal = function() {
+    document.getElementById('modal-canje').classList.add('hidden');
+    document.getElementById('modal-canje').classList.remove('flex');
+};
+window.saveCanje = async function(e) {
+    e.preventDefault();
+    const id = document.getElementById('canje-id').value;
+    const feriadoId = Number(document.getElementById('canje-feriado-id').value);
+    const usuarioId = document.getElementById('canje-usuario-id').value;
+    const fechaNueva = document.getElementById('canje-fecha').value;
+    const fer = (state.feriadosCache || []).find(f => f.id === feriadoId);
+    const actual = id ? (state.feriadoCanjesCache || []).find(c => String(c.id) === id) : null;
+    if (!fechaNueva || !fer) { toast('Elige la nueva fecha'); return; }
+    if (fechaNueva === fer.fecha) { toast('La nueva fecha debe ser distinta a la del feriado'); return; }
+    if (!(actual && actual.fecha_nueva === fechaNueva)) {
+        const tipoNuevo = clasificarDia(usuarioId, fechaNueva);
+        if (tipoNuevo !== 'T') {
+            toast(`El ${fechaCorta(fechaNueva)} no es un día laborable normal (T) de esta persona: es ${ESTILO_DIA[tipoNuevo]?.label?.toLowerCase() || tipoNuevo}`);
+            return;
+        }
+        if (feriadoGlobal(fechaNueva)) { toast('La nueva fecha ya es feriado'); return; }
     }
-    if (tipo === 'DM') {
-        const d = (state.descansosMedicosCache || []).find(x => x.usuario_id === usuarioId && fecha >= x.fecha_inicio && fecha <= x.fecha_fin);
-        if (d) { window.openDescansoMedicoModal(d.id); return; }
+    const payload = { feriado_id: feriadoId, usuario_id: usuarioId, fecha_nueva: fechaNueva };
+    const { error } = id
+        ? await supabaseClient.from('feriado_canjes').update(payload).eq('id', id)
+        : await supabaseClient.from('feriado_canjes').insert([payload]);
+    if (error) {
+        const falta = /feriado_canjes/.test(error.message || '') && /(does not exist|schema cache|not find)/i.test(error.message || '');
+        toast(falta ? 'Falta ejecutar el script sql/034_feriado_canjes.sql en Supabase' : mensajeError(error));
+        return;
     }
-    if (tipo === 'FE') {
-        const f = (state.feriadosCache || []).find(x => x.fecha === fecha);
-        if (f) { window.openFeriadoModal(f.id); return; }
-    }
-    if (tipo === 'TE') {
-        const t = (state.trabajosExtraCache || []).find(x => x.usuario_id === usuarioId && x.fecha === fecha);
-        if (t) { window.openTrabajoExtraModal(t.id); return; }
-    }
-    
-    // Clic en T o DO: ofrecer crear trabajo extra en esa fecha
-    window.openTrabajoExtraModal(null, usuarioId, fecha);
+    window.closeCanjeModal(); await fetchAll(); window.renderView(); toast('Canje guardado');
+};
+window.quitarCanjeActual = async function() {
+    const id = document.getElementById('canje-id').value;
+    const canje = (state.feriadoCanjesCache || []).find(c => String(c.id) === id);
+    if (!canje) return;
+    window.closeCanjeModal();
+    await quitarCanje(canje);
 };
 
 // --- MODALES ---
@@ -346,6 +601,28 @@ function asegurarModales() {
             </div>
         </div>
 
+        <div id="modal-canje" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+            <div class="bg-white dark:bg-slate-800 rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
+                <h3 class="font-bold text-sm text-slate-800 dark:text-white" id="canje-title">Mover feriado a otra fecha</h3>
+                <form onsubmit="window.saveCanje(event)" class="space-y-3 text-xs">
+                    <input type="hidden" id="canje-id">
+                    <input type="hidden" id="canje-feriado-id">
+                    <input type="hidden" id="canje-usuario-id">
+                    <div class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                        <span class="font-semibold text-slate-600 dark:text-slate-300">Persona</span><span id="canje-persona" class="text-slate-800 dark:text-slate-200"></span>
+                        <span class="font-semibold text-slate-600 dark:text-slate-300">Feriado</span><span id="canje-feriado" class="text-slate-800 dark:text-slate-200"></span>
+                    </div>
+                    <div><label class="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Nueva fecha del feriado *</label><input type="date" id="canje-fecha" required class="inp"></div>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">Solo para esta persona: el día del feriado pasa a ser laborable (T) y la nueva fecha queda como feriado (FE). Debe ser un día T. El resto del equipo no cambia.</p>
+                    <div class="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+                        <button type="button" onclick="window.closeCanjeModal()" class="px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300">Cancelar</button>
+                        <button type="button" id="canje-btn-quitar" onclick="window.quitarCanjeActual()" class="px-3 py-1.5 bg-red-600 text-white rounded hidden">Quitar canje</button>
+                        <button type="submit" class="px-4 py-1.5 bg-sky-600 text-white font-semibold rounded hover:bg-sky-700">Guardar</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <div id="modal-te" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
             <div class="bg-white dark:bg-slate-800 rounded-xl shadow-xl max-w-sm w-full p-5 space-y-3">
                 <h3 class="font-bold text-sm text-slate-800 dark:text-white" id="te-title">Nuevo trabajo extra</h3>
@@ -373,15 +650,16 @@ function llenarUsuarios(selectId, valorSeleccionado) {
     sel.innerHTML = state.perfilesCache.map(p => `<option value="${p.id}" ${p.id === valorSeleccionado ? 'selected' : ''}>${escapeHtml(nombreFormateado(p))} · ${escapeHtml(p.cargo || 'Sin cargo')}</option>`).join('');
 }
 
-window.openDescansoModal = function(id, fechaPredefinida) {
+window.openDescansoModal = function(id, fechaPredefinida, usuarioId) {
     if (!puedeEditarRoster()) return;
     asegurarModales();
+    window._isDM = false;   // la misma ventana sirve para descanso médico: siempre empezar como descanso normal
     const d = id ? (state.descansosCache || []).find(x => x.id === id) : null;
     document.getElementById('descanso-title').innerText = d ? 'Editar descanso' : 'Nuevo descanso';
     document.getElementById('descanso-id').value = d?.id || '';
-    llenarUsuarios('descanso-usuario', d?.usuario_id);
+    llenarUsuarios('descanso-usuario', d?.usuario_id || usuarioId);
     document.getElementById('descanso-inicio').value = d?.fecha_inicio || fechaPredefinida || '';
-    document.getElementById('descanso-fin').value = d?.fecha_fin || '';
+    document.getElementById('descanso-fin').value = d?.fecha_fin || fechaPredefinida || '';
     document.getElementById('descanso-motivo').value = d?.motivo || '';
     document.getElementById('descanso-btn-eliminar').classList.toggle('hidden', !d);
     document.getElementById('modal-descanso').classList.remove('hidden');
@@ -483,7 +761,7 @@ window.deleteFeriadoActual = async function() {
     window.closeFeriadoModal(); await fetchAll(); window.renderView(); toast('Feriado eliminado');
 };
 
-window.openTrabajoExtraModal = function(id, usuarioId, fecha) {
+window.openTrabajoExtraModal = function(id, usuarioId, fecha, motivo) {
     if (!puedeEditarRoster()) return;
     asegurarModales();
     const te = id ? (state.trabajosExtraCache || []).find(x => x.id === id) : null;
@@ -491,7 +769,7 @@ window.openTrabajoExtraModal = function(id, usuarioId, fecha) {
     document.getElementById('te-id').value = te?.id || '';
     llenarUsuarios('te-usuario', te?.usuario_id || usuarioId);
     document.getElementById('te-fecha').value = te?.fecha || fecha || '';
-    document.getElementById('te-motivo').value = te?.motivo || '';
+    document.getElementById('te-motivo').value = te?.motivo || motivo || '';
     document.getElementById('te-btn-eliminar').classList.toggle('hidden', !te);
     document.getElementById('modal-te').classList.remove('hidden');
     document.getElementById('modal-te').classList.add('flex');
@@ -534,16 +812,16 @@ export function tipoDia(usuarioId, fechaStr) {
     return clasificarDia(usuarioId, fechaStr);
 }
 
-window.openDescansoMedicoModal = function(id, fechaPredefinida) {
+window.openDescansoMedicoModal = function(id, fechaPredefinida, usuarioId) {
     if (!puedeEditarRoster()) return;
     asegurarModales();
     const d = id ? (state.descansosMedicosCache || []).find(x => x.id === id) : null;
     
     document.getElementById('descanso-title').innerText = d ? 'Editar descanso médico' : 'Nuevo descanso médico';
     document.getElementById('descanso-id').value = d?.id || '';
-    llenarUsuarios('descanso-usuario', d?.usuario_id);
+    llenarUsuarios('descanso-usuario', d?.usuario_id || usuarioId);
     document.getElementById('descanso-inicio').value = d?.fecha_inicio || fechaPredefinida || '';
-    document.getElementById('descanso-fin').value = d?.fecha_fin || '';
+    document.getElementById('descanso-fin').value = d?.fecha_fin || fechaPredefinida || '';
     document.getElementById('descanso-motivo').value = d?.motivo || '';
 
     document.getElementById('descanso-btn-eliminar').classList.toggle('hidden', !d);
