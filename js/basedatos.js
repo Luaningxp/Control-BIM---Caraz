@@ -39,7 +39,10 @@ export const MIGRACIONES = [
     { numero: 27, nombre: '027_visor_plantillas',              titulo: 'Visor 3D: plantillas de auditoría (colorear y tabla)' },
     { numero: 28, nombre: '028_visor_modelos',                 titulo: 'Visor 3D: modelos del proyecto (Cloudflare R2)' },
     { numero: 29, nombre: '029_fechas_rango_valido',           titulo: 'Fechas con año válido (2020–2035) y corrección de la actividad #144' },
-    { numero: 30, nombre: '030_matriz_restricciones',          titulo: 'Importar matriz de restricciones (clave Clasificación + N° en la actividad)' }
+    { numero: 30, nombre: '030_matriz_restricciones',          titulo: 'Importar matriz de restricciones (clave Clasificación + N° en la actividad)' },
+    { numero: 31, nombre: '031_coordinador_permisos_maximos',  titulo: 'Coordinador con permisos máximos (contraseñas y CDE Archived)' },
+    { numero: 32, nombre: '032_bloqueo_visitante_tablas_nuevas', titulo: 'Candado de visitante en las tablas nuevas' },
+    { numero: 33, nombre: '033_notas_personales',              titulo: 'Notas personales (botón flotante Notas)' }
 ];
 
 // Scripts que redefinen funciones de scripts anteriores: si re-ejecutas uno
