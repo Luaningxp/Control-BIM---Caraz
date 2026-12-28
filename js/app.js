@@ -17,6 +17,7 @@ import { renderRoster } from './roster.js';
 import { renderRevizto } from './revizto.js';
 import { renderAuditoria } from './auditoria.js';
 import { renderVisor, liberarVisor } from './visor.js';
+import { iniciarNotas } from './notas.js';
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -107,6 +108,7 @@ async function initApp(user) {
         await fetchCore();
     await fetchVista(inicio);
     window.switchTab(inicio);
+    iniciarNotas();   // botón flotante Notas (todos menos visitante)
 }
 
 // Pestañas que un visitante no puede abrir (aunque llame a switchTab a mano)

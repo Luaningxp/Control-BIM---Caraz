@@ -39,6 +39,7 @@ function fotoFormulario() {
 
 /** Llamar al terminar de abrir la ventana de edición: guarda cómo quedó el formulario. */
 export function marcarAperturaModalTask() {
+    window.dispatchEvent(new CustomEvent('modal-actividad-abierta'));   // panel de Notas (js/notas.js)
     fotoInicial = null;
     clearTimeout(fotoTimer);
     // Esperar a que terminen de pintarse chips y selects.

@@ -1533,6 +1533,7 @@ function configurarCierreModal() {
 export function closeModal() { 
     document.getElementById('modal-task').classList.add('hidden'); 
     document.getElementById('modal-task').classList.remove('flex'); 
+    window.dispatchEvent(new CustomEvent('modal-actividad-cerrada'));   // panel de Notas (js/notas.js)
 }
 
 // Visitante: todo el formulario deshabilitado, sin Guardar; solo se puede cerrar.
@@ -1755,6 +1756,9 @@ export async function saveTask(e) {
         const { error: errCausas } = await supabaseClient.from('tarea_causas').insert(causasData);
         if (errCausas) { toast('Error al guardar causas: ' + errCausas.message); }
     }
+
+    // Panel de Notas: marca como hechas las notas usadas en esta actividad (js/notas.js)
+    window.dispatchEvent(new CustomEvent('actividad-guardada', { detail: { id: parseInt(taskId), nueva: !id } }));
 
     closeModal(); 
     

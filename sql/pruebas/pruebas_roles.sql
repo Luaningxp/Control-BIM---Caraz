@@ -15,7 +15,7 @@
 -- Resultado: una tabla con ✅ (se comporta como se acordó) o ❌ (no).
 -- Si aparece algún ❌, copia la tabla en el hilo para revisarla.
 --
--- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026; 54-56: sql/031)
+-- Requiere: sql/010_control_versiones.sql (pruebas 40-41: sql/019; visitante y 42-47: sql/020; 48-51: sql/021; 52-53: sql/026; 54-56: sql/031; 57-59: sql/033)
 -- =====================================================================
 
 -- Ejecuta UNA acción como un usuario y dice si tuvo efecto. Siempre la deshace.
@@ -383,7 +383,19 @@ begin
                 (56, 'Pasar un contenedor del CDE a Archived',
                  $q$update public.pendientes_bim set estado_cde = 'Shared' where id = {X}$q$,
                  $q$select coalesce((public.transicionar_cde({X}, 'Archived', null, null)->>'ok')::boolean, false)$q$,
-                 $q$select estado_cde = 'Archived' from public.pendientes_bim where id = {X}$q$, 'SSNNN')
+                 $q$select estado_cde = 'Archived' from public.pendientes_bim where id = {X}$q$, 'SSNNN'),
+                -- 57-59: sql/033_notas_personales.sql
+                (57, 'Crear una nota personal propia (botón Notas)', null,
+                 $q$insert into public.notas_personales (texto) values ('ZZ PRUEBA DE ROL')$q$,
+                 $q$select exists (select 1 from public.notas_personales where user_id = {YO} and texto = 'ZZ PRUEBA DE ROL')$q$, 'SSSSN'),
+                (58, 'Ver las notas personales de otro usuario',
+                 $q$insert into public.notas_personales (user_id, texto) values ({OTRO}, 'ZZ PRUEBA DE ROL')$q$,
+                 $q$select exists (select 1 from public.notas_personales where user_id = {OTRO})$q$,
+                 null, 'NNNNN'),
+                (59, 'Modificar o marcar la nota personal de otro usuario',
+                 $q$insert into public.notas_personales (user_id, texto) values ({OTRO}, 'ZZ PRUEBA DE ROL')$q$,
+                 $q$update public.notas_personales set texto = 'ZZ CAMBIADA', hecha = true where user_id = {OTRO}$q$,
+                 $q$select exists (select 1 from public.notas_personales where user_id = {OTRO} and texto = 'ZZ CAMBIADA')$q$, 'NNNNN')
             ) as v(num, nombre, pre, accion, chequeo, esperados)
         loop
             for i in 1..5 loop
