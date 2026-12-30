@@ -123,6 +123,7 @@ function audVacia() {
         grupos: Array(AUD_MAX_GRUPOS).fill(''),   // agrupar tablas por (hasta 5 niveles, en cascada)
         ordenGrupos: 'nombre',     // nombre | n | area | longitud | volumen
         ordenCols: [],             // [{ k, dir }] criterios de orden del Detalle (Shift+clic suma)
+        sumas: {},                 // parámetro -> true (forzar suma) | false (no sumar); sin clave = automático
         desplegados: new Set(),    // rutas de grupos desplegados (por defecto todos plegados)
         decimales: leerDecimales(), // decimales que se MUESTRAN (el cálculo usa el valor real)
         filtros: [],               // condiciones [{ p, op, valores:Set, texto, desde, hasta, buscar }]
@@ -758,11 +759,66 @@ function valorGrupo(el, k) {
 }
 function nombreGrupo(k) { return k === '_modelo' ? 'Modelo' : k === '_color' ? 'Valor coloreado' : etiquetaParam(k); }
 
-function totVacio() { return { n: 0, area: 0, longitud: 0, volumen: 0 }; }
+// Parámetros numéricos que se suman en el Detalle (subtotal por grupo y total). Lo fija htmlTablaAud
+// antes de agrupar; en el resto de usos queda vacío y no cuesta nada.
+let colsSuma = [];
+
+function totVacio() { return { n: 0, area: 0, longitud: 0, volumen: 0, p: {} }; }
 function sumar(tot, el) {
     const mt = metradosDe(el);
     tot.n++;
     ['area', 'longitud', 'volumen'].forEach(k => { if (mt[k] != null) tot[k] += mt[k]; });
+    if (colsSuma.length) {
+        const pr = el.obj.userData?.params;
+        colsSuma.forEach(c => { const n = numParam(el.modelo, c, pr?.[c]); if (n != null) tot.p[c] = (tot.p[c] || 0) + n; });
+    }
+}
+
+/** Unidad del parámetro según el add-in (scene.extras.unidadesParametros, paralelo a parametros); '' si no tiene. */
+function unidadParam(m, c) {
+    if (!m.unidades) {
+        m.unidades = new Map();
+        const ps = m.extras?.parametros, us = m.extras?.unidadesParametros;
+        if (Array.isArray(ps) && Array.isArray(us)) ps.forEach((nom, i) => { const u = us[i]; if (typeof u === 'string' && u.trim() && !/^general$/i.test(u.trim())) m.unidades.set(nom, u.trim()); });
+    }
+    return m.unidades.get(c) || '';
+}
+
+/** Número "puro": 3.20, 12, -1,5 (no 2.01.04, fechas, textos ni Sí/No). */
+const RE_NUM_PURO = /^[+-]?\d+(?:[.,]\d+)?$/;
+function numPuro(x) {
+    if (typeof x === 'number') return isFinite(x) ? x : null;
+    if (typeof x !== 'string') return null;
+    const t = x.trim();
+    return RE_NUM_PURO.test(t) ? parseFloat(t.replace(',', '.')) : null;
+}
+/** Valor numérico de una celda de parámetro para sumar (con unidad del add-in se acepta "3.20 m"). */
+function numParam(m, c, x) {
+    if (x == null || x === '' || typeof x === 'boolean' || esParamSiNo(c)) return null;
+    const n = numPuro(x);
+    if (n != null) return n;
+    return unidadParam(m, c) && typeof x === 'string' && !/^\s*\d{4}-\d{2}-\d{2}/.test(x) ? aNumero(x) : null;
+}
+
+/**
+ * ¿Se suma la columna? Automático: tiene unidad del add-in en todos los modelos con valores, o todos los
+ * valores no vacíos son números puros (un solo texto basta para no sumar). El botón Σ fuerza o quita.
+ * Devuelve { suma, candidata } (candidata = tiene algún número, se muestra el botón Σ).
+ */
+function estadoSuma(c, filas) {
+    if (esParamSiNo(c)) return { suma: false, candidata: false };
+    let alguno = false, todos = true, conUnidad = true;
+    for (const el of filas) {
+        const x = el.obj.userData?.params?.[c];
+        if (x == null || (typeof x === 'string' && !x.trim())) continue;
+        const n = numParam(el.modelo, c, x);
+        if (n != null) alguno = true; else todos = false;
+        if (!unidadParam(el.modelo, c)) conUnidad = false;
+        if (!todos && !conUnidad && alguno) break;
+    }
+    const auto = alguno && (todos || conUnidad);
+    const f = d.aud.sumas[c];
+    return { suma: alguno && (typeof f === 'boolean' ? f : auto), candidata: alguno, auto };
 }
 
 /**
@@ -843,6 +899,7 @@ function htmlAgrupar(claves) {
 
 function htmlTablaAud() {
     const a = d.aud;
+    colsSuma = [];
     if (!audActiva()) return '<p class="text-slate-400 p-2">Elige qué colorear o agrega un filtro para ver la tabla.</p>';
     const filas = filasAud();
     const { grupos: valores, tot } = resumenAud(filas);
@@ -865,13 +922,21 @@ function htmlTablaAud() {
         const ayuda = val == null ? '' : `${numCompleto(val)}${t.origen ? ` · ${t.origen[k]}` : ''}`;
         return `<td class="px-1.5 text-right tabular-nums" ${ayuda ? `title="${escapeHtml(ayuda)}"` : ''}>${fmtMet(val)}</td>`;
     }).join('');
+    // Columnas de parámetros sumadas (solo Detalle): la etiqueta del grupo ocupa hasta la primera de ellas
+    let clavesDet = [], primeraSuma = -1;
+    const celdasSuma = (t) => primeraSuma < 0 ? '' : clavesDet.slice(primeraSuma).map(k => {
+        const c = k.startsWith('p:') ? k.slice(2) : null;
+        if (!c || !colsSuma.includes(c)) return '<td></td>';
+        const val = t.p?.[c];
+        return `<td class="px-1.5 text-right tabular-nums" ${val != null ? `title="${escapeHtml(numCompleto(val))}"` : ''}>${val != null ? fmtMet(val) : ''}</td>`;
+    }).join('');
     const filaGrupo = (g, ancho, extraTd = '') => {
         const plegado = !a.desplegados.has(g.ruta);
         return `<tr class="cursor-pointer font-semibold" style="background: var(--bg-soft, #f6f3ec);" data-acc="aud-plegar" data-g="${escapeHtml(g.ruta)}" title="Clic para ${plegado ? 'desplegar' : 'plegar'}">
-            <td colspan="${ancho}" class="px-1.5 py-1" style="padding-left:${0.4 + g.nivel * 1.1}rem"><i class="fa-solid ${plegado ? 'fa-caret-right' : 'fa-caret-down'} w-3 text-slate-400"></i> <span class="text-slate-500 font-normal">${escapeHtml(nombreGrupo(niveles[g.nivel]))}:</span> ${escapeHtml(g.etiqueta)} <span class="text-slate-400 font-normal">(${g.tot.n.toLocaleString('es-PE')})</span></td>
-            ${extraTd}${celdasMet(g.tot)}</tr>`;
+            <td colspan="${primeraSuma < 0 ? ancho : primeraSuma}" class="px-1.5 py-1" style="padding-left:${0.4 + g.nivel * 1.1}rem"><i class="fa-solid ${plegado ? 'fa-caret-right' : 'fa-caret-down'} w-3 text-slate-400"></i> <span class="text-slate-500 font-normal">${escapeHtml(nombreGrupo(niveles[g.nivel]))}:</span> ${escapeHtml(g.etiqueta)} <span class="text-slate-400 font-normal">(${g.tot.n.toLocaleString('es-PE')})</span></td>
+            ${celdasSuma(g.tot)}${extraTd}${celdasMet(g.tot)}</tr>`;
     };
-    const filaTotal = (ancho) => `<tr class="font-semibold border-t border-slate-300"><td colspan="${ancho}" class="px-1.5 py-1">Total</td>${celdasMet(tot)}</tr>`;
+    const filaTotal = (ancho, tot) => `<tr class="font-semibold border-t border-slate-300"><td colspan="${primeraSuma < 0 ? ancho : primeraSuma}" class="px-1.5 py-1">Total</td>${celdasSuma(tot)}${celdasMet(tot)}</tr>`;
 
     if (a.tabla === 'resumen') {
         const filasValor = (lista, sangria) => {
@@ -899,13 +964,23 @@ function htmlTablaAud() {
     const conParam = !!a.parametro && !AUD_ESPECIALES[a.parametro];
     const claves = ['_color', ...(varios ? ['_modelo'] : []), '_id', '_cat', '_fam', '_tipo', '_nivel', ...(conParam ? [`p:${a.parametro}`] : []), ...cols.map(c => `p:${c}`)];
     const ancho = claves.length;
+    // Sumas de parámetros numéricos
+    const sumaDe = new Map();
+    claves.forEach(k => { if (k.startsWith('p:')) sumaDe.set(k.slice(2), estadoSuma(k.slice(2), filas)); });
+    colsSuma = [...sumaDe].filter(([, e]) => e.suma).map(([c]) => c);
+    clavesDet = claves;
+    primeraSuma = claves.findIndex(k => k.startsWith('p:') && colsSuma.includes(k.slice(2)));
+    const totD = totVacio();
+    if (colsSuma.length) filas.forEach(el => sumar(totD, el));
     const th = (k) => {
         const i = a.ordenCols.findIndex(c => c.k === k);
         const c = a.ordenCols[i];
         const flecha = c ? `<i class="fa-solid ${c.dir > 0 ? 'fa-arrow-up' : 'fa-arrow-down'} text-[10px]" style="color: var(--accent);"></i>${a.ordenCols.length > 1 ? `<sup>${i + 1}</sup>` : ''}` : '';
-        const der = k === 'area' || k === 'longitud' || k === 'volumen';
+        const es = k.startsWith('p:') ? sumaDe.get(k.slice(2)) : null;
+        const der = k === 'area' || k === 'longitud' || k === 'volumen' || !!es?.suma;
         const texto = k === '_color' ? '' : nombreCol(k);
-        return `<th class="py-1 px-1.5 font-semibold whitespace-nowrap cursor-pointer select-none hover:underline ${der ? 'text-right' : 'text-left'}" data-acc="aud-orden" data-k="${escapeHtml(k)}" title="Clic: ordenar · Shift+clic: agregar criterio">${escapeHtml(texto)}${k === '_color' ? '<i class="fa-solid fa-palette text-slate-300"></i>' : ''} ${flecha}</th>`;
+        const sigma = es?.candidata ? `<button type="button" data-acc="aud-suma" data-k="${escapeHtml(k.slice(2))}" class="ml-1 px-1 rounded font-bold" style="${es.suma ? 'color: var(--accent);' : 'color: #94a3b8; text-decoration: line-through;'}" title="${es.suma ? 'Se suma en subtotales y total' : 'No se suma'} (${typeof a.sumas[k.slice(2)] === 'boolean' ? 'elegido a mano' : 'automático'}). Clic para ${es.suma ? 'no sumar' : 'sumar'}.">Σ</button>` : '';
+        return `<th class="py-1 px-1.5 font-semibold whitespace-nowrap cursor-pointer select-none hover:underline ${der ? 'text-right' : 'text-left'}" data-acc="aud-orden" data-k="${escapeHtml(k)}" title="Clic: ordenar · Shift+clic: agregar criterio">${escapeHtml(texto)}${k === '_color' ? '<i class="fa-solid fa-palette text-slate-300"></i>' : ''} ${flecha}${sigma}</th>`;
     };
     const td = (x, cls = '') => `<td class="px-1.5 py-0.5 ${cls}">${escapeHtml(x)}</td>`;
     const filaEl = (el) => {
@@ -913,8 +988,8 @@ function htmlTablaAud() {
         return `<tr class="border-b border-slate-100 cursor-pointer ${selSet.has(el) ? 'vz-sel' : 'hover:bg-slate-50'}" data-el="${escapeHtml(el.key)}" title="Clic: seleccionar · Doble clic: encuadrar">
             <td class="px-1.5" style="padding-left:${0.4 + niveles.length * 1.1}rem">${sw(el.audGrupo.hex)}</td>
             ${varios ? td(el.modelo.archivo, 'whitespace-nowrap') : ''}${td(u.id ?? '')}${td(u.cat ?? el.cat)}${td(u.fam ?? '')}${td(u.tipo ?? '')}${td(el.nivel, 'whitespace-nowrap')}
-            ${conParam ? td(valorDe(el, a.parametro)) : ''}
-            ${cols.map(c => td(textoParam(c, u.params?.[c]))).join('')}
+            ${conParam ? td(valorDe(el, a.parametro), colsSuma.includes(a.parametro) ? 'text-right tabular-nums' : '') : ''}
+            ${cols.map(c => td(textoParam(c, u.params?.[c]), colsSuma.includes(c) ? 'text-right tabular-nums' : '')).join('')}
             ${celdasMet(mt)}
         </tr>`;
     };
@@ -936,12 +1011,14 @@ function htmlTablaAud() {
         mostradas = Math.min(filas.length, a.filas);
         quedan = filas.length - mostradas;
     }
-    return cab + `<div class="overflow-auto vz-scroll"><table class="w-full">
+    const html = cab + `<div class="overflow-auto vz-scroll"><table class="w-full">
         <thead class="sticky top-0" style="background: var(--bg-card, #fff);"><tr class="border-b border-slate-200">${claves.map(th).join('')}${th('area')}${th('longitud')}${th('volumen')}</tr></thead>
-        <tbody>${cuerpo}${quedan ? '' : filaTotal(ancho)}</tbody></table>
+        <tbody>${cuerpo}${quedan ? '' : filaTotal(ancho, colsSuma.length ? totD : tot)}</tbody></table>
         ${quedan ? `<button type="button" data-acc="aud-mas" class="text-sky-700 hover:underline p-1">Ver ${Math.min(AUD_MAX_FILAS, quedan)} más (de ${quedan} restantes; el CSV lleva todo)</button>
-            <p class="px-1.5 py-1 font-semibold">Total: ${tot.n.toLocaleString('es-PE')} elementos · Área ${fmtMet(tot.area)} m² · Longitud ${fmtMet(tot.longitud)} m · Volumen ${fmtMet(tot.volumen)} m³</p>` : ''}
+            <p class="px-1.5 py-1 font-semibold">Total: ${tot.n.toLocaleString('es-PE')} elementos · Área ${fmtMet(tot.area)} m² · Longitud ${fmtMet(tot.longitud)} m · Volumen ${fmtMet(tot.volumen)} m³${colsSuma.map(c => ` · ${escapeHtml(c)} ${fmtMet(totD.p[c] ?? 0)}`).join('')}</p>` : ''}
     </div>${avisoMet}`;
+    colsSuma = [];
+    return html;
 }
 
 function dibujarAudValoresBase() {
@@ -1114,6 +1191,7 @@ function configActual() {
         grupos: a.grupos.filter(Boolean),
         orden_grupos: a.ordenGrupos,
         orden: a.ordenCols.map(c => ({ k: c.k, dir: c.dir })),
+        sumas: { ...a.sumas },
         decimales: a.decimales,
         filtros: a.filtros.filter(f => f.p).map(f => ({ p: f.p, op: f.op, valores: [...f.valores], texto: f.texto, desde: f.desde, hasta: f.hasta })),
         logica: a.logica,
@@ -1148,6 +1226,8 @@ function aplicarPlantilla(p) {
     a.grupos = Array.from({ length: AUD_MAX_GRUPOS }, (_, i) => gr[i] || '');
     a.ordenGrupos = ['nombre', 'n', 'area', 'longitud', 'volumen'].includes(c.orden_grupos) ? c.orden_grupos : 'nombre';
     a.ordenCols = Array.isArray(c.orden) ? c.orden.filter(x => x && typeof x.k === 'string').map(x => ({ k: x.k, dir: x.dir < 0 ? -1 : 1 })) : [];
+    a.sumas = {};
+    if (c.sumas && typeof c.sumas === 'object') Object.entries(c.sumas).forEach(([k, val]) => { if (typeof val === 'boolean') a.sumas[k] = val; });
     a.desplegados = new Set();
     if (Number.isInteger(c.decimales) && c.decimales >= 0 && c.decimales <= 6) a.decimales = c.decimales;
     a.filtros = (Array.isArray(c.filtros) ? c.filtros : []).filter(f => f && typeof f.p === 'string').slice(0, AUD_MAX_FILTROS)
@@ -1248,6 +1328,14 @@ function clicAuditoria(acc, b, ev) {
         return dibujarAudTabla();
     }
     if (acc === 'aud-plegar') { const g = b.dataset.g; a.desplegados.has(g) ? a.desplegados.delete(g) : a.desplegados.add(g); return dibujarAudTabla(); }
+    if (acc === 'aud-suma') {
+        // Σ del encabezado: alterna sumar / no sumar; si coincide con lo automático, vuelve a automático
+        const c = b.dataset.k;
+        const e = estadoSuma(c, filasAud());
+        const nuevo = !e.suma;
+        if (nuevo === e.auto) delete a.sumas[c]; else a.sumas[c] = nuevo;
+        return dibujarAudTabla();
+    }
     if (acc === 'aud-orden-quitar') { a.ordenCols = []; return dibujarAudTabla(); }
     if (acc === 'aud-orden') {
         // clic: asc -> desc -> sin orden; Shift+clic: agrega o cambia un criterio más
