@@ -1468,7 +1468,7 @@ function cambioAuditoria(t) {
     if (t.id === 'vz-aud-dec') {
         a.decimales = Number(t.value);
         try { localStorage.setItem('visor_decimales', String(a.decimales)); } catch (e) { /* sin almacenamiento */ }
-        dibujarAudTabla(); return true;
+        dibujarAudTabla(); dibujarPanel(); return true;
     }
     if (t.id === 'vz-aud-og') { a.ordenGrupos = t.value; dibujarAudTabla(); return true; }
     if (t.id === 'vz-aud-plantilla') { a.plantillaSel = t.value; conservarScroll(() => { raiz.querySelector('#vz-aud-plantillas').innerHTML = htmlPlantillas(); }); return true; }
@@ -3854,10 +3854,22 @@ function dibujarPanelBase() {
 
     const params = u.params && typeof u.params === 'object' ? Object.entries(u.params) : [];
     const q = d.propBusqueda.trim().toLowerCase();
+    const coincide = (k, val) => !q || k.toLowerCase().includes(q) || String(val ?? '').toLowerCase().includes(q);
+    // Metrados (misma lectura que la Auditoría): solo los que trae el elemento; copiar = valor completo
+    const mt = metradosDe(el);
+    const filasMet = [['area', 'Área (m²)'], ['longitud', 'Longitud (m)'], ['volumen', 'Volumen (m³)']]
+        .filter(([k]) => mt[k] != null)
+        .map(([k, nombre]) => ({ nombre, texto: fmtMet(mt[k]), completo: String(Number(mt[k].toPrecision(12))), origen: mt.origen[k] }))
+        .filter(f => coincide(f.nombre, f.texto));
+    const filaMet = (f) => `<tr class="border-b border-slate-100" title="Origen: ${escapeHtml(f.origen || '')}">
+        <td class="py-1 pr-2 text-slate-500 align-top w-2/5">${escapeHtml(f.nombre)}</td>
+        <td class="py-1">${escapeHtml(f.texto)}</td>
+        <td class="py-1 pl-1 align-top"><button type="button" class="text-slate-300 hover:text-sky-700" title="Copiar valor completo" data-acc="copiar" data-v="${escapeHtml(f.completo)}"><i class="fa-regular fa-copy"></i></button></td>
+    </tr>`;
     const filtrados = params.filter(([k, val]) => {
         const vacio = val == null || String(val).trim() === '';
         if (d.ocultarVacios && vacio) return false;
-        return !q || k.toLowerCase().includes(q) || String(val ?? '').toLowerCase().includes(q);
+        return coincide(k, val);
     });
 
     cont.innerHTML = `
@@ -3873,8 +3885,11 @@ function dibujarPanelBase() {
             ${filaDato('Familia', u.fam)}
             ${filaDato('Tipo', u.tipo)}
             ${filaDato('Nivel', u.nivel ?? el.nivel)}
+            ${u.fase != null && u.fase !== '' ? filaDato('Fase', u.fase) : ''}
+            ${u.subproyecto != null && u.subproyecto !== '' ? filaDato('Subproyecto', u.subproyecto) : ''}
             ${centro ? filaDato('Este (m)', fmt(centro.x)) + filaDato('Norte (m)', fmt(-centro.z)) + filaDato('Cota (m)', fmt(centro.y)) : ''}
         </tbody></table>
+        ${filasMet.length ? `<h4 class="text-xs font-semibold mb-1">Metrados</h4><table class="w-full text-xs mb-3"><tbody>${filasMet.map(filaMet).join('')}</tbody></table>` : ''}
         <div class="flex items-center justify-between mb-1">
             <h4 class="text-xs font-semibold">Parámetros <span class="text-slate-400 font-normal">(${filtrados.length}${filtrados.length !== params.length ? ` de ${params.length}` : ''})</span></h4>
             <label class="text-[11px] flex items-center gap-1"><input type="checkbox" id="vz-ocultar-vacios" ${d.ocultarVacios ? 'checked' : ''}> Ocultar vacíos</label>
