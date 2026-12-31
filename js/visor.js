@@ -62,6 +62,27 @@ const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs
 const MAX_ELEMENTOS_LISTA = 300;     // elementos por categoría antes de "ver más"
 const MAX_RESULTADOS_BUSQUEDA = 200;
 
+// Estabilidad y fluidez (2026-12-31):
+//  - Límite de cuadros por segundo (localStorage visor_fps_max, 60 por defecto).
+//  - Lo transparente usa un material simple de una cara y se oculta mientras se navega.
+//  - Si se pierde la tarjeta de video (contexto WebGL), aviso y recuperación sola.
+//  - Tras agrupar en lotes se suelta la geometría original (los choques leen del lote)
+//    y las normales se guardan en 8 bits.
+const FPS_OPCIONES = [[30, '30 fps'], [60, '60 fps'], [0, 'Sin límite']];
+const FPS_DEFECTO = 60;
+const PAUSA_NAVEGAR_MS = 200;   // tras soltar: nitidez completa y transparentes de vuelta
+function leerFpsMax() {
+    try {
+        const t = localStorage.getItem('visor_fps_max');
+        const n = Number(t);
+        return t !== null && FPS_OPCIONES.some(([val]) => val === n) ? n : FPS_DEFECTO;
+    } catch (e) { return FPS_DEFECTO; }
+}
+function guardarFpsMax(n) {
+    try { localStorage.setItem('visor_fps_max', String(n)); } catch (e) { /* sin almacenamiento */ }
+    if (v) { v.fpsMax = n; v.proximo = 0; v.fps = 0; v.cuadros = []; }
+}
+
 let T = null;            // módulo three
 let libs = null;         // { CameraControls, GLTFLoader, DRACOLoader, MeshoptDecoder }
 let v = null;            // motor del visor (renderer, escena, cámara...); null = liberado
@@ -516,7 +537,9 @@ function pintar(el, sel) {
 function fantasma(b) {
     if (b.fantasma) return b.fantasma;
     if (!v.matFantasma) {
-        v.matFantasma = new T.MeshStandardMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.12, depthWrite: false, roughness: 1, metalness: 0, side: T.DoubleSide });
+        // Material simple (sin brillos) y de una cara: con muchas capas superpuestas cada
+        // píxel se pinta decenas de veces, así la tarjeta de video hace mucho menos trabajo.
+        v.matFantasma = new T.MeshLambertMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.12, depthWrite: false, side: T.FrontSide });
         configurarMaterialCorte(v.matFantasma, corteEncendido(), corteInterseccion());
     }
     const g = new T.BatchedMesh(1, 1, 1, v.matFantasma);
@@ -546,6 +569,7 @@ function fantasma(b) {
     for (let id = 0; id < n; id++) {
         try { g.setVisibleAt(id, false); if (g._colorsTexture) g.setColorAt(id, BLANCO); } catch (e) { /* instancia libre */ }
     }
+    g.visible = !v.navegando;
     b.parent.add(g);
     b.fantasma = g;
     return g;
@@ -1551,13 +1575,16 @@ function geoElemento(el, usadas) {
     const pos = [], idx = [];
     let base = 0;
     const p3 = new T.Vector3();
-    el.obj.traverse(o => {
-        if (!o.isMesh || !o.geometry?.attributes?.position) return;
-        const g = o.geometry, p = g.attributes.position, n = p.count;
-        for (let i = 0; i < n; i++) { p3.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pos.push(p3.x, p3.y, p3.z); }
-        if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
-        else for (let i = 0; i < n; i++) idx.push(base + i);
-        base += n;
+    // Se lee del lote (la geometría original se suelta al abrir el modelo)
+    const m4 = new T.Matrix4(), rango = {};
+    el.inst.forEach(({ b, id }) => {
+        const p = b.geometry.attributes.position, ix = b.geometry.index;
+        b.getGeometryRangeAt(b.getGeometryIdAt(id), rango);
+        b.getMatrixAt(id, m4).premultiply(b.matrixWorld);
+        const { vertexStart: v0, vertexCount: nv, indexStart: i0, indexCount: ni } = rango;
+        for (let i = 0; i < nv; i++) { p3.fromBufferAttribute(p, v0 + i).applyMatrix4(m4); pos.push(p3.x, p3.y, p3.z); }
+        for (let i = 0; i < ni; i++) idx.push(base + ix.getX(i0 + i) - v0);   // el índice del lote es absoluto
+        base += nv;
     });
     if (idx.length < 3) { el.cgeo = null; usadas.push(el); return null; }
     const geo = new T.BufferGeometry();
@@ -2758,6 +2785,11 @@ function plantilla() {
                     </div>
                     <div id="vz-soltar" class="absolute inset-0 hidden items-center justify-center text-sm font-semibold pointer-events-none" style="background: var(--accent-ring); border: 2px dashed var(--accent);">Suelta los archivos .glb</div>
  <div id="vz-corte" class="vz-lateral absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1" style="bottom: 1.6rem; z-index: 5; max-width: calc(100% - 1rem);"></div>
+                    <div id="vz-perdido" class="absolute inset-0 hidden flex-col items-center justify-center text-center gap-2 p-6" style="z-index: 6; background: var(--struct); color: var(--on-struct);">
+                        <i class="fa-solid fa-triangle-exclamation text-2xl"></i>
+                        <p class="text-sm max-w-md" data-k="msg"></p>
+                        <button type="button" data-k="recargar" onclick="location.reload()" class="hidden text-xs px-3 py-1.5 rounded border" style="border-color: var(--on-struct);"><i class="fa-solid fa-rotate-right"></i> Recargar página</button>
+                    </div>
                     <div id="vz-cargando" class="absolute top-2 left-1/2 -translate-x-1/2 hidden text-xs px-3 py-1.5 rounded shadow" style="background: var(--struct); color: var(--on-struct);"></div>
                     <div class="absolute bottom-2 left-8 right-8 text-[10px] text-slate-400 pointer-events-none" id="vz-ayuda">Izq.: girar en el punto · Der./rueda presionada: desplazar · Rueda: acercar · Doble clic: encuadrar · Alt+clic: ir al punto · W A S D Q E (+Shift): moverse · Ctrl+F encajar · 0-9 vistas · Ctrl+H ocultar · X corte · Tab paneles</div>
                 </div>
@@ -2986,6 +3018,12 @@ function dibujarBarra() {
         ${btn('auditoria', 'fa-palette', 'Auditoría', 'Colorear por parámetro, tabla con metrados y CSV', d.aud.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}
         ${btn('choques', 'fa-burst', 'Choques', 'Detección de interferencias por geometría', d.clash.abierta ? 'style="background: var(--struct); color: var(--on-struct);"' : '')}
         <span class="flex-1"></span>
+        <label class="text-xs flex items-center gap-1" title="Cuadros por segundo máximos al navegar. Menos cuadros = menos trabajo para la tarjeta de video (más estable con modelos pesados o mucha transparencia)">
+            <i class="fa-solid fa-gauge-high"></i>
+            <select id="vz-fps-max" class="inp text-xs" style="width:auto">
+                ${FPS_OPCIONES.map(([val, t]) => `<option value="${val}" ${val === leerFpsMax() ? 'selected' : ''}>${t}</option>`).join('')}
+            </select>
+        </label>
         <button type="button" data-acc="pantalla" title="${document.fullscreenElement ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa: solo el visor'}" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded hover:bg-slate-50"><i class="fa-solid ${document.fullscreenElement ? 'fa-compress' : 'fa-expand'}"></i> ${document.fullscreenElement ? 'Salir' : 'Pantalla completa'}</button>`;
     el.querySelectorAll('button[disabled]').forEach(b => b.disabled = true);
     dibujarCorte();
@@ -3004,6 +3042,10 @@ function iniciarMotor() {
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+    // Tarjeta de video perdida (reinicio del controlador, falta de memoria de video...):
+    // three detiene el dibujo y, al volver el contexto, sube de nuevo geometrías y texturas.
+    renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); contextoPerdido(); });
+    renderer.domElement.addEventListener('webglcontextrestored', () => contextoRecuperado());
     lienzo.prepend(renderer.domElement);
 
     const scene = new T.Scene();
@@ -3060,7 +3102,8 @@ function iniciarMotor() {
     raycaster.firstHitOnly = true;
     v = { renderer, scene, camera, controls, loader, modelos, selMat, marcador, raycaster, colorSel: acento.clone(),
           dprMax: Math.min(window.devicePixelRatio || 1, 2), dprActual: Math.min(window.devicePixelRatio || 1, 2), ultimoMov: 0, cuadros: [], fps: 0,
-          ultimo: performance.now(), sucio: true, raf: 0, teclas: new Set(), radio: 10, info: { calls: 0 } };
+          ultimo: performance.now(), sucio: true, raf: 0, teclas: new Set(), radio: 10, info: { calls: 0 },
+          fpsMax: leerFpsMax(), proximo: 0, navegando: false, perdido: false };
 
     iniciarCorte();
     v.ro = new ResizeObserver(() => ajustarTamano());
@@ -3074,17 +3117,28 @@ function iniciarMotor() {
     const bucle = () => {
         if (!v) return;
         v.raf = requestAnimationFrame(bucle);
+        if (v.perdido) return;
         const ahora = performance.now();
+        // Límite de cuadros: se salta este cuadro de pantalla (el tiempo se acumula en dt)
+        if (v.fpsMax) {
+            if (ahora < v.proximo - 1) return;
+            v.proximo += 1000 / v.fpsMax;
+            if (v.proximo < ahora) v.proximo = ahora + 1000 / v.fpsMax;
+        }
         const dt = Math.min((ahora - v.ultimo) / 1000, 0.1);
         v.ultimo = ahora;
         moverConTeclado(dt);
         const movio = v.controls.update(dt);
-        // Resolución adaptable: ×1 mientras se mueve, nitidez completa 200 ms después de parar
+        // Mientras se navega: resolución ×1 y sin transparentes; 200 ms después de parar vuelve todo
         if (movio) {
             v.ultimoMov = ahora;
             if (v.dprActual !== 1 && v.dprMax > 1) { v.dprActual = 1; v.renderer.setPixelRatio(1); }
-        } else if (v.dprActual !== v.dprMax && ahora - v.ultimoMov > 200) {
-            v.dprActual = v.dprMax; v.renderer.setPixelRatio(v.dprMax); v.sucio = true;
+            if (!v.navegando) { v.navegando = true; verFantasmas(false); }
+        } else if (v.navegando && ahora - v.ultimoMov > PAUSA_NAVEGAR_MS) {
+            v.navegando = false;
+            verFantasmas(true);
+            if (v.dprActual !== v.dprMax) { v.dprActual = v.dprMax; v.renderer.setPixelRatio(v.dprMax); }
+            v.sucio = true;
         }
         if (movio || v.sucio) {
             v.sucio = false;
@@ -3102,6 +3156,43 @@ function iniciarMotor() {
         }
     };
     bucle();
+}
+
+/** Muestra u oculta todos los lotes transparentes (se ocultan mientras se navega). */
+function verFantasmas(on) {
+    v?.modelos.traverse(o => { if (o.userData?.fantasma) o.visible = on; });
+}
+
+function contextoPerdido() {
+    if (!v) return;
+    v.perdido = true;
+    v.perdidas = (v.perdidas || 0) + 1;
+    const av = raiz?.querySelector('#vz-perdido');
+    if (!av) return;
+    av.querySelector('[data-k="msg"]').textContent = 'La tarjeta de video dejó de responder. Reiniciando la vista 3D…';
+    av.querySelector('[data-k="recargar"]').classList.add('hidden');
+    av.classList.remove('hidden');
+    av.classList.add('flex');
+    clearTimeout(v.tPerdido);
+    v.tPerdido = setTimeout(() => {   // el navegador no devolvió el contexto: ofrecer recargar
+        if (!v?.perdido) return;
+        av.querySelector('[data-k="msg"]').textContent = 'El navegador no devolvió la tarjeta de video. Recarga la página para volver a abrir el visor (los modelos del proyecto se abren rápido desde el caché).';
+        av.querySelector('[data-k="recargar"]').classList.remove('hidden');
+    }, 10000);
+}
+
+function contextoRecuperado() {
+    if (!v) return;
+    clearTimeout(v.tPerdido);
+    v.perdido = false;
+    v.ultimo = performance.now();
+    v.proximo = 0;
+    const av = raiz?.querySelector('#vz-perdido');
+    av?.classList.add('hidden');
+    av?.classList.remove('flex');
+    ajustarTamano();
+    v.sucio = true;
+    toast('La vista 3D se recuperó. Si vuelve a pasar, baja el límite a 30 fps o usa "Oculto" en lugar de "Transparente".');
 }
 
 function aplicarFondo() {
@@ -3238,26 +3329,27 @@ function agruparModelo(modelo, escena) {
         grupo.add(b);
         convertidas.forEach(g => g.dispose());
     });
-    // liberar las mallas originales (ya copiadas a los lotes)
+    // Soltar las mallas originales (ya copiadas a los lotes): dispose() solo libera la
+    // tarjeta de video; además se cambia la geometría por una vacía para que la memoria
+    // del navegador también se libere. La escena queda solo como árbol de datos.
     const geosOrig = new Set();
-    escena.traverse(o => { if (o.isMesh) geosOrig.add(o.geometry); });
+    const vacia = new T.BufferGeometry();
+    escena.traverse(o => { if (o.isMesh) { geosOrig.add(o.geometry); o.geometry = vacia; } });
     geosOrig.forEach(g => g.dispose());
     return grupo;
 }
 
-/** Copia una geometría a un formato común (Float32, con índice y normales) para poder agruparla. */
+/**
+ * Copia una geometría a un formato común para poder agruparla: posiciones Float32
+ * (exactas, para choques y medidas), normales en 8 bits (Int8 normalizado: 4 veces
+ * menos memoria, la diferencia de luz no se nota) e índice Uint32.
+ */
 function convertirGeometria(geo, conUv) {
     const pos = geo.attributes.position, n = pos.count;
     const g = new T.BufferGeometry();
     const P = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); }
     g.setAttribute('position', new T.BufferAttribute(P, 3));
-    const nor = geo.attributes.normal;
-    if (nor) {
-        const N = new Float32Array(n * 3);
-        for (let i = 0; i < n; i++) { N[i * 3] = nor.getX(i); N[i * 3 + 1] = nor.getY(i); N[i * 3 + 2] = nor.getZ(i); }
-        g.setAttribute('normal', new T.BufferAttribute(N, 3));
-    }
     if (conUv) {
         const uv = geo.attributes.uv, U = new Float32Array(n * 2);
         if (uv) for (let i = 0; i < n; i++) { U[i * 2] = uv.getX(i); U[i * 2 + 1] = uv.getY(i); }
@@ -3265,7 +3357,12 @@ function convertirGeometria(geo, conUv) {
     }
     if (geo.index) g.setIndex(new T.BufferAttribute(new Uint32Array(geo.index.array), 1));
     else g.setIndex(new T.BufferAttribute(Uint32Array.from({ length: n }, (_, i) => i), 1));
-    if (!nor) g.computeVertexNormals();
+    let nor = geo.attributes.normal;
+    if (!nor) { g.computeVertexNormals(); nor = g.attributes.normal; }
+    const N = new Int8Array(n * 3);
+    const q = x => Math.max(-127, Math.min(127, Math.round(x * 127)));
+    for (let i = 0; i < n; i++) { N[i * 3] = q(nor.getX(i)); N[i * 3 + 1] = q(nor.getY(i)); N[i * 3 + 2] = q(nor.getZ(i)); }
+    g.setAttribute('normal', new T.BufferAttribute(N, 3, true));
     return g;
 }
 
@@ -4137,6 +4234,8 @@ function conectarEventos() {
             d.filtroNivel = t.value;
             aplicarVisibilidad(); dibujarArbol();
             encajar(null);
+        } else if (t.id === 'vz-fps-max') {
+            guardarFpsMax(Number(t.value) || 0);
         } else if (t.id === 'vz-ocultar-vacios') {
             d.ocultarVacios = t.checked; dibujarPanel();
         }
